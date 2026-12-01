@@ -42,6 +42,10 @@ export class CommerceController {
   @Post("sphere-stones/types") @admin("catalog.write") createSphereStoneType(@Body() body: Record<string, any>) { return this.commerce.saveSphereStoneType(body); }
   @Patch("sphere-stones/types/:id") @admin("catalog.write") updateSphereStoneType(@Param("id") id: string, @Body() body: Record<string, any>) { return this.commerce.saveSphereStoneType(body, id); }
 
+  @Get("catalog/products/page")
+  @Header("Cache-Control", "no-store")
+  storefrontCatalogPage(@Query() query: Record<string, string | string[]>) { return this.commerce.storefrontCatalogPage(query); }
+
   @Get("products")
   products(@Query() query: Record<string, string>) {
     const publicQuery: Record<string, string> = {};
@@ -140,6 +144,7 @@ export class CommerceController {
     return needsFullCatalog;
   }
 
+  @Get("inventory/list") @admin("inventory.read") inventoryProductPage(@Query() query: Record<string, string>) { return this.commerce.inventoryProductPage(query); }
   @Get("inventory") @admin("inventory.read") inventory() { return this.commerce.inventory(); }
   @Get("inventory/movements") @admin("inventory.read") inventoryMovements(@Query("limit") limit?: string) { return this.commerce.inventoryMovements(limit); }
   @Get("inventory/sku-rules") @admin("inventory.read") inventorySkuRules() { return this.commerce.inventorySkuRules(); }

@@ -4,10 +4,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CatalogEditorialGrid } from "./catalog-editorial-grid";
 import { ProductPagination } from "./product-pagination";
 import { useProductListReturnState } from "./use-product-list-return-state";
-import type { StoreCatalogEditorialPromo, StoreCategory, StoreMaterial, StoreProduct, StorePromotion } from "../lib/store-api";
+import type { StoreCatalogEditorialPromo, StoreCatalogPageFacets, StoreCategory, StoreMaterial, StoreProduct, StorePromotion } from "../lib/store-api";
 
 type CollectionProps = {
   products: StoreProduct[];
+  total: number;
+  initialFacets: StoreCatalogPageFacets;
   categories: StoreCategory[];
   materials: StoreMaterial[];
   connected: boolean;
@@ -19,7 +21,6 @@ type CollectionProps = {
   initialStoneName?: string;
   initialSearch?: string;
   initialSort?: string;
-  bestSellerOrder?: string[];
 };
 
 const PRODUCTS_PER_PAGE = 40;
@@ -40,23 +41,6 @@ const priceOptions = [
   ["over10", "Trên 10.000.000 ₫"],
 ] as const;
 
-function compareNewestByGemstone(a: StoreProduct, b: StoreProduct) {
-  const newProductOrder = Number(b.isNew) - Number(a.isNew);
-  if (newProductOrder) return newProductOrder;
-
-  const stoneA = (a.materialOption?.kind === "STONE" ? a.materialOption.name : a.gemstoneType?.name || "").trim();
-  const stoneB = (b.materialOption?.kind === "STONE" ? b.materialOption.name : b.gemstoneType?.name || "").trim();
-  if (!stoneA && stoneB) return 1;
-  if (stoneA && !stoneB) return -1;
-
-  const gemstoneOrder = stoneA.localeCompare(stoneB, "vi", { sensitivity: "base", numeric: true });
-  if (gemstoneOrder) return gemstoneOrder;
-
-  const dateA = new Date(a.createdAt || 0).getTime() || 0;
-  const dateB = new Date(b.createdAt || 0).getTime() || 0;
-  return dateB - dateA || a.id.localeCompare(b.id);
-}
-
 function resolveProductCategoryContext(categoryIds: string[], categoriesById: Map<string, StoreCategory>) {
   if (!categoryIds.length) return undefined;
   const roots = categoryIds.map((id) => {
@@ -73,11 +57,23 @@ function resolveProductCategoryContext(categoryIds: string[], categoriesById: Ma
   return root && roots.every((item) => item?.id === root.id) ? root : undefined;
 }
 
-function FilterChevron() {
-  return <svg className="catalog-facet-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 6 4 4 4-4" stroke="currentColor" strokeWidth="1.25" /></svg>;
+function catalogPageUrl(options: { categoryIds: string[]; stoneSlugs: string[]; sizes?: string[]; priceRange?: string; sort: string; search: string; page?: number; facetsOnly?: boolean }) {
+  const params = new URLSearchParams({ kind: "JEWELRY", sort: options.sort, search: options.search, page: String(options.page || 1) });
+  for (const id of options.categoryIds) params.append("categoryIds", id);
+  for (const slug of options.stoneSlugs) params.append("stoneSlugs", slug);
+  for (const size of options.sizes || []) params.append("sizes", size);
+  if (options.priceRange) params.set("priceRange", options.priceRange);
+  if (options.facetsOnly) params.set("facetsOnly", "true");
+  return `/api/products/catalog?${params.toString()}`;
 }
 
-export function OpalCollection({ products, categories, materials, connected, promotions, editorialPromos = [], initialCategoryId, initialCategory, initialStoneSlug, initialStoneName, initialSearch = "", initialSort = "newest", bestSellerOrder = [] }: CollectionProps) {
+export function OpalCollection({ products: initialProducts, total: initialTotal, initialFacets, categories, materials, connected: initiallyConnected, promotions, editorialPromos = [], initialCategoryId, initialCategory, initialStoneSlug, initialStoneName, initialSearch = "", initialSort = "newest" }: CollectionProps) {
+  const [products, setProducts] = useState(initialProducts);
+  const [total, setTotal] = useState(initialTotal);
+  const [facets, setFacets] = useState(initialFacets);
+  const [draftFacets, setDraftFacets] = useState(initialFacets);
+  const [connected, setConnected] = useState(initiallyConnected);
+  const [catalogLoading, setCatalogLoading] = useState(false);
   const [selectedTypes, setSelectedTypes] = useState<string[]>(initialCategoryId ? [initialCategoryId] : []);
   const [selectedStones, setSelectedStones] = useState<string[]>(initialStoneSlug ? [initialStoneSlug] : []);
   const [selectedSizes, setSelectedSizes] = useState<string[]>([]);
@@ -156,7 +152,6 @@ export function OpalCollection({ products, categories, materials, connected, pro
     };
   }, [filtersOpen, isMobile]);
 
-  const bestSellerRanks = useMemo(() => new Map(bestSellerOrder.map((id, index) => [id, index])), [bestSellerOrder]);
   const selectedCatalogRoot = useMemo(() => {
     let current = categories.find((category) => category.id === (selectedTypes[0] || initialCategoryId));
     while (current?.parentId) current = categories.find((category) => category.id === current?.parentId);
@@ -166,22 +161,12 @@ export function OpalCollection({ products, categories, materials, connected, pro
   const enabledCategories = useMemo(() => categories
     .filter((category) => category.status === "ACTIVE" && category.usage === "PRODUCT_CATEGORY" && category.kind === categoryKind && category.level > 1)
     .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, "vi")), [categories, categoryKind]);
-  const enabledStones = useMemo(() => {
-    const catalogProducts = categoryKind === "OTHER" ? products.filter((product) => product.kind === "OTHER") : products.filter((product) => product.kind === "JEWELRY");
-    const usedMaterialIds = new Set(catalogProducts.map((product) => product.materialOption?.id).filter((id): id is string => Boolean(id)));
-    const materialStones = materials
-      .filter((item) => item.active && item.kind === "STONE" && (categoryKind === "OTHER" ? usedMaterialIds.has(item.id) : item.scope === "JEWELRY"))
-      .map((item) => ({ id: item.id, slug: item.slug, name: item.name, sortOrder: item.sortOrder }));
-    if (categoryKind !== "OTHER") return materialStones.sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, "vi"));
-    const sphereStones = new Map<string, { id: string; slug: string; name: string; sortOrder: number }>();
-    for (const product of catalogProducts) {
-      const stone = product.sphereStoneType;
-      if (stone) sphereStones.set(stone.id, { id: stone.id, slug: stone.slug, name: stone.name, sortOrder: 0 });
-      else if (product.gemstoneType) sphereStones.set(product.gemstoneType.id, { ...product.gemstoneType, sortOrder: 0 });
-    }
-    return [...new Map([...materialStones, ...sphereStones.values()].map((stone) => [stone.id, stone])).values()]
-      .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, "vi"));
-  }, [materials, products, categoryKind]);
+  const activeFacets = filtersOpen ? draftFacets : facets;
+  const stoneCounts = useMemo(() => new Map(activeFacets.stones.map((stone) => [stone.slug, stone.count])), [activeFacets]);
+  const enabledStones = useMemo(() => materials
+    .filter((item) => item.active && item.kind === "STONE" && item.scope === (categoryKind === "OTHER" ? "OTHER" : categoryKind === "GEMSTONE" ? "GEMSTONE" : "JEWELRY"))
+    .map((item) => ({ id: item.id, slug: item.slug, name: item.name, sortOrder: item.sortOrder }))
+    .sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, "vi")), [materials, categoryKind]);
   const categoryDescendants = useMemo(() => new Map(categories.map((root) => {
     const found = new Set([root.id]);
     let changed = true;
@@ -196,10 +181,7 @@ export function OpalCollection({ products, categories, materials, connected, pro
     }
     return [root.id, found];
   })), [categories]);
-  const sizeScopeTypes = filtersOpen ? draftTypes : selectedTypes;
-  const sizeScopedProducts = useMemo(() => sizeScopeTypes.length
-    ? products.filter((product) => sizeScopeTypes.some((categoryId) => categoryDescendants.get(categoryId)?.has(product.categoryId || "")))
-    : [], [products, categoryDescendants, sizeScopeTypes]);
+  const categoryFacetCounts = useMemo(() => new Map(activeFacets.categories.map((category) => [category.id, category.count])), [activeFacets]);
   const categoryOptions = useMemo(() => {
     const ids = new Set(enabledCategories.map((category) => category.id));
     const visited = new Set<string>();
@@ -207,13 +189,13 @@ export function OpalCollection({ products, categories, materials, connected, pro
     const visit = (category: StoreCategory, depth: number) => {
       if (visited.has(category.id)) return;
       visited.add(category.id);
-      options.push({ category, depth, count: products.filter((product) => categoryDescendants.get(category.id)?.has(product.categoryId || "")).length });
+      options.push({ category, depth, count: categoryFacetCounts.get(category.id) || 0 });
       enabledCategories.filter((child) => child.parentId === category.id).forEach((child) => visit(child, depth + 1));
     };
     enabledCategories.filter((category) => !category.parentId || !ids.has(category.parentId)).forEach((category) => visit(category, 0));
     enabledCategories.forEach((category) => visit(category, 0));
     return options.filter((option) => option.count > 0);
-  }, [enabledCategories, products, categoryDescendants]);
+  }, [enabledCategories, categoryFacetCounts]);
   const enabledCategoryMap = useMemo(() => new Map(enabledCategories.map((category) => [category.id, category])), [enabledCategories]);
   const categoryContext = useMemo(() => resolveProductCategoryContext(selectedTypes, enabledCategoryMap), [selectedTypes, enabledCategoryMap]);
   const draftCategoryContext = useMemo(() => resolveProductCategoryContext(filtersOpen ? draftTypes : selectedTypes, enabledCategoryMap), [filtersOpen, draftTypes, selectedTypes, enabledCategoryMap]);
@@ -234,16 +216,6 @@ export function OpalCollection({ products, categories, materials, connected, pro
       ? categoryOptions.filter(({ category }) => category.parentId === categoryContext.parentId)
       : categoryContextChildren
     : mainCategoryOptions;
-  // A category tab represents a fresh collection view. Scope stone choices to
-  // products in that collection so the filter never offers stones that cannot
-  // produce a result for the selected category.
-  const stoneScopeTypes = filtersOpen ? draftTypes : selectedTypes;
-  const stoneCounts = useMemo(() => {
-    const scopedProducts = stoneScopeTypes.length
-      ? products.filter((product) => stoneScopeTypes.some((categoryId) => categoryDescendants.get(categoryId)?.has(product.categoryId || "")))
-      : products;
-    return new Map(enabledStones.map((stone) => [stone.slug, scopedProducts.filter((product) => product.materialOption?.slug === stone.slug || product.gemstoneType?.slug === stone.slug || product.sphereStoneType?.slug === stone.slug).length]));
-  }, [enabledStones, products, categoryDescendants, stoneScopeTypes]);
   const availableStones = useMemo(() => enabledStones.filter((stone) => (stoneCounts.get(stone.slug) || 0) > 0), [enabledStones, stoneCounts]);
   const normalizedStoneSearch = useMemo(() => stoneSearch.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[đĐ]/g, "d").toLocaleLowerCase("vi").trim(), [stoneSearch]);
   const visibleStones = useMemo(() => availableStones.filter((stone) => {
@@ -256,38 +228,21 @@ export function OpalCollection({ products, categories, materials, connected, pro
     name: slug === initialStoneSlug && initialStoneName ? initialStoneName : slug,
     sortOrder: 0,
   }), [draftStones, enabledStones, initialStoneName, initialStoneSlug]);
-  const sizeOptions = useMemo(() => {
-    const sizes = new Set(sizeScopedProducts.flatMap((product) => product.variants.map((variant) => variant.beadSize).filter((size): size is string => Boolean(size?.trim()))));
-    return [...sizes].sort((a, b) => a.localeCompare(b, "vi", { numeric: true })).map((size) => ({ size, count: sizeScopedProducts.filter((product) => product.variants.some((variant) => variant.beadSize === size)).length }));
-  }, [sizeScopedProducts]);
+  const sizeOptions = activeFacets.sizes;
   useEffect(() => {
     const available = new Set(sizeOptions.map(({ size }) => size));
     if (filtersOpen) setDraftSizes((current) => current.filter((size) => available.has(size)));
     else setSelectedSizes((current) => current.filter((size) => available.has(size)));
   }, [filtersOpen, sizeOptions]);
-  const selectedSizeSet = useMemo(() => new Set(selectedTypes.length
-    ? products
-      .filter((product) => selectedTypes.some((categoryId) => categoryDescendants.get(categoryId)?.has(product.categoryId || "")))
-      .flatMap((product) => product.variants.map((variant) => variant.beadSize).filter((size): size is string => Boolean(size?.trim())))
-    : []), [products, selectedTypes, categoryDescendants]);
+  const selectedSizeSet = useMemo(() => new Set(facets.sizes.map(({ size }) => size)), [facets]);
   const appliedSizes = useMemo(() => selectedTypes.length ? selectedSizes.filter((size) => selectedSizeSet.has(size)) : [], [selectedTypes.length, selectedSizes, selectedSizeSet]);
-  const filteredProducts = useMemo(() => {
-    const normalizedSearch = search.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[đĐ]/g, "d").toLocaleLowerCase("vi").trim();
-    const filtered = products.filter((product) => {
-      const matchesType = selectedTypes.length === 0 || selectedTypes.some((categoryId) => categoryDescendants.get(categoryId)?.has(product.categoryId || ""));
-      const productStones = [product.materialOption?.slug, product.gemstoneType?.slug, product.sphereStoneType?.slug].filter(Boolean);
-      const matchesStone = selectedStones.length === 0 || selectedStones.some((slug) => productStones.includes(slug));
-      const matchesSize = appliedSizes.length === 0 || product.variants.some((variant) => appliedSizes.includes(variant.beadSize || ""));
-      const matchesPrice = !priceRange || (!product.isPremiumGemstone && (priceRange === "under2" ? product.price < 2_000_000 : priceRange === "2to5" ? product.price >= 2_000_000 && product.price <= 5_000_000 : priceRange === "5to10" ? product.price > 5_000_000 && product.price <= 10_000_000 : product.price > 10_000_000));
-      const searchable = `${product.name} ${product.sku} ${product.variants.map((variant) => variant.sku || "").join(" ")}`.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[đĐ]/g, "d").toLocaleLowerCase("vi");
-      const matchesSearch = !normalizedSearch || searchable.includes(normalizedSearch);
-      return matchesType && matchesStone && matchesSize && matchesPrice && matchesSearch;
-    });
-    return filtered.sort((a, b) => sort === "price-asc" ? Number(a.isPremiumGemstone) - Number(b.isPremiumGemstone) || a.price - b.price : sort === "price-desc" ? Number(a.isPremiumGemstone) - Number(b.isPremiumGemstone) || b.price - a.price : sort === "best-selling" ? (bestSellerRanks.get(a.id) ?? Number.MAX_SAFE_INTEGER) - (bestSellerRanks.get(b.id) ?? Number.MAX_SAFE_INTEGER) : compareNewestByGemstone(a, b));
-  }, [products, categoryDescendants, selectedTypes, selectedStones, appliedSizes, priceRange, sort, bestSellerRanks, search]);
-  const pageCount = Math.max(1, Math.ceil(filteredProducts.length / PRODUCTS_PER_PAGE));
+  const pageCount = Math.max(1, Math.ceil(total / PRODUCTS_PER_PAGE));
   const currentPage = Math.min(page, pageCount);
-  const visibleProducts = useMemo(() => filteredProducts.slice((currentPage - 1) * PRODUCTS_PER_PAGE, currentPage * PRODUCTS_PER_PAGE), [filteredProducts, currentPage]);
+  const visibleProducts = products;
+
+  useEffect(() => {
+    if (page > pageCount) setPage(pageCount);
+  }, [page, pageCount]);
 
   const filterStateKey = JSON.stringify([selectedTypes, selectedStones, appliedSizes, priceRange, sort, search]);
   const previousFilterStateKey = useRef(filterStateKey);
@@ -297,6 +252,62 @@ export function OpalCollection({ products, categories, materials, connected, pro
     if (restoringListRef.current) return;
     setPage(1);
   }, [filterStateKey, restoringListRef]);
+
+  const requestKey = JSON.stringify([selectedTypes, selectedStones, appliedSizes, priceRange, sort, search, page]);
+  const initialRequestKey = useRef<string | null>(requestKey);
+  useEffect(() => {
+    if (initialRequestKey.current !== null) {
+      const initialKey = initialRequestKey.current;
+      initialRequestKey.current = null;
+      if (initialKey === requestKey) return;
+    }
+    let active = true;
+    const controller = new AbortController();
+    setCatalogLoading(true);
+    const url = catalogPageUrl({ categoryIds: selectedTypes, stoneSlugs: selectedStones, sizes: appliedSizes, priceRange, sort, search, page });
+    void fetch(url, { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Không thể tải danh sách sản phẩm.");
+        return await response.json() as { products: StoreProduct[]; total: number; facets: StoreCatalogPageFacets };
+      })
+      .then((result) => {
+        if (!active) return;
+        setProducts(Array.isArray(result.products) ? result.products : []);
+        setTotal(Math.max(0, Number(result.total) || 0));
+        setFacets(result.facets || { categories: [], stones: [], sizes: [] });
+        setDraftFacets(result.facets || { categories: [], stones: [], sizes: [] });
+        setConnected(true);
+      })
+      .catch(() => {
+        if (active && !controller.signal.aborted) setConnected(false);
+      })
+      .finally(() => { if (active) setCatalogLoading(false); });
+    return () => { active = false; controller.abort(); };
+  }, [requestKey, selectedTypes, selectedStones, appliedSizes, priceRange, sort, search, page]);
+
+  const draftCategoryKey = JSON.stringify(draftTypes);
+  const selectedCategoryKey = JSON.stringify(selectedTypes);
+  useEffect(() => {
+    if (!filtersOpen) {
+      setDraftFacets(facets);
+      return;
+    }
+    if (draftCategoryKey === selectedCategoryKey) {
+      setDraftFacets(facets);
+      return;
+    }
+    let active = true;
+    const controller = new AbortController();
+    const url = catalogPageUrl({ categoryIds: draftTypes, stoneSlugs: [], sort, search, facetsOnly: true });
+    void fetch(url, { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error("Không thể tải bộ lọc sản phẩm.");
+        return await response.json() as { facets: StoreCatalogPageFacets };
+      })
+      .then((result) => { if (active && result.facets) setDraftFacets(result.facets); })
+      .catch(() => undefined);
+    return () => { active = false; controller.abort(); };
+  }, [filtersOpen, draftCategoryKey, selectedCategoryKey, draftTypes, sort, search, facets]);
 
   const toggle = (value: string, current: string[], update: (next: string[]) => void) => update(current.includes(value) ? current.filter((item) => item !== value) : [...current, value]);
   const toggleContextCategory = (categoryId: string) => {
@@ -319,6 +330,7 @@ export function OpalCollection({ products, categories, materials, connected, pro
     setDraftStones(selectedStones);
     setDraftSizes(selectedSizes);
     setDraftPriceRange(priceRange);
+    setDraftFacets(facets);
     setFiltersOpen((open) => !open);
   };
   const applyFilters = () => {
@@ -345,11 +357,11 @@ export function OpalCollection({ products, categories, materials, connected, pro
   const selectedStoneName = selectedStones.length === 1 ? enabledStones.find((stone) => stone.slug === selectedStones[0])?.name || initialStoneName : undefined;
   const title = search ? `Kết quả tìm kiếm · ${search}` : selectedCategoryName ? selectedCategoryName + (selectedStoneName ? ` · ${selectedStoneName}` : "") : selectedStoneName ? `Trang sức ${selectedStoneName}` : sort === "best-selling" ? "Sản phẩm bán chạy" : "Tất cả sản phẩm";
 
-  return <section className="catalog-shell catalog-jewelry-toolbar" id="san-pham" aria-label="Danh sách sản phẩm">
+  return <section className="catalog-shell catalog-jewelry-toolbar" id="san-pham" aria-label="Danh sách sản phẩm" aria-busy={catalogLoading}>
     <div className="new-arrivals-toolbar">
       <div className="new-arrivals-heading-row">
         <h2>{title}</h2>
-        <p role="status" aria-live="polite">{connected ? `${filteredProducts.length} sản phẩm` : "Không thể tải dữ liệu sản phẩm"}</p>
+        <p role="status" aria-live="polite">{catalogLoading ? "Đang tải sản phẩm…" : connected ? `${total} sản phẩm` : "Không thể tải dữ liệu sản phẩm"}</p>
       </div>
       <div className="new-arrivals-tabs" role="group" aria-label="Lọc theo loại trang sức">
         <button type="button" className={categoryContext ? selectedTypes.length === 1 && selectedTypes[0] === categoryContext.id ? "is-selected" : "" : !selectedTypes.length ? "is-selected" : ""} aria-pressed={categoryContext ? selectedTypes.length === 1 && selectedTypes[0] === categoryContext.id : !selectedTypes.length} onClick={() => {
@@ -431,9 +443,9 @@ export function OpalCollection({ products, categories, materials, connected, pro
     </>}
 
     <div className="catalog-results">
-      {filteredProducts.length === 0 && products.length > 0 && activeFilterCount > 0
-        ? <CatalogEditorialGrid products={[]} promotions={promotions} connected={connected} editorialPromos={editorialPromos} activeFilters catalogProductCount={products.length} showEditorialPromos={currentPage === 1} />
-        : <CatalogEditorialGrid products={visibleProducts} promotions={promotions} connected={connected} editorialPromos={editorialPromos} activeFilters={activeFilterCount > 0} catalogProductCount={products.length} showEditorialPromos={currentPage === 1} />}
+      {total === 0 && activeFilterCount > 0
+        ? <CatalogEditorialGrid products={[]} promotions={promotions} connected={connected} editorialPromos={editorialPromos} activeFilters catalogProductCount={0} showEditorialPromos={currentPage === 1} />
+        : <CatalogEditorialGrid products={visibleProducts} promotions={promotions} connected={connected} editorialPromos={editorialPromos} activeFilters={activeFilterCount > 0} catalogProductCount={total} showEditorialPromos={currentPage === 1} />}
     </div>
     <ProductPagination page={currentPage} pageCount={pageCount} onPageChange={(nextPage) => {
       setPage(nextPage);

@@ -110,6 +110,21 @@ export type StoreProduct = {
   updatedAt?: string;
 };
 
+export type StoreCatalogPageFacets = {
+  categories: Array<{ id: string; count: number }>;
+  stones: Array<{ slug: string; count: number }>;
+  sizes: Array<{ size: string; count: number }>;
+};
+
+export type StoreCatalogPage = {
+  products: StoreProduct[];
+  total: number;
+  page: number;
+  pageSize: number;
+  facets: StoreCatalogPageFacets;
+  connected: boolean;
+};
+
 export type StoreJewelryStoneGroup = {
   id: string;
   slug: string;
@@ -181,8 +196,6 @@ const STOREFRONT_REVALIDATE_SECONDS = (() => {
   return Number.isInteger(configured) && configured >= 1 && configured <= 60 ? configured : 5;
 })();
 const STOREFRONT_CACHE_TAG = "storefront-catalog";
-const STOREFRONT_PRODUCT_PAGE_SIZE = 500;
-const STOREFRONT_PRODUCT_MAX_PAGES = 20;
 
 const requestApi = cache(async (path: string, revalidateSeconds = 0, cacheTag = ""): Promise<{ data: unknown | null; connected: boolean; status?: number }> => {
   try {
@@ -622,30 +635,38 @@ export async function getStoreFacets() {
   };
 }
 
-export async function getStoreCatalog(search = "") {
-  const [products, facets] = await Promise.all([
-    search.trim() ? getStoreProducts({ search: search.trim(), limit: 500 }) : getAllStorefrontProducts(),
-    getStoreFacets(),
-  ]);
-  return { ...products, ...facets };
-}
-
-async function getAllStorefrontProducts() {
-  const products: StoreProduct[] = [];
-
-  for (let page = 0; page < STOREFRONT_PRODUCT_MAX_PAGES; page += 1) {
-    const offset = page * STOREFRONT_PRODUCT_PAGE_SIZE;
-    const result = await getStoreProducts({ limit: STOREFRONT_PRODUCT_PAGE_SIZE, offset });
-    if (!result.connected) return { products: [] as StoreProduct[], connected: false };
-
-    products.push(...result.products);
-    if (result.products.length < STOREFRONT_PRODUCT_PAGE_SIZE) {
-      return { products, connected: true };
-    }
-  }
-
-  // Do not render an apparently complete catalog if it exceeds the pagination safety limit.
-  return { products: [] as StoreProduct[], connected: false };
+export async function getStoreCatalogPage(options: {
+  kind?: StoreProduct["kind"];
+  categoryIds?: string[];
+  stoneSlugs?: string[];
+  sizes?: string[];
+  priceRange?: string;
+  search?: string;
+  sort?: string;
+  page?: number;
+  facetsOnly?: boolean;
+} = {}): Promise<StoreCatalogPage> {
+  const params = new URLSearchParams({ kind: options.kind || "JEWELRY", sort: options.sort || "newest", page: String(Math.max(1, Math.floor(options.page || 1))) });
+  for (const id of options.categoryIds || []) params.append("categoryIds", id);
+  for (const slug of options.stoneSlugs || []) params.append("stoneSlugs", slug);
+  for (const size of options.sizes || []) params.append("sizes", size);
+  if (options.priceRange) params.set("priceRange", options.priceRange);
+  if (options.search?.trim()) params.set("search", options.search.trim().slice(0, 100));
+  if (options.facetsOnly) params.set("facetsOnly", "true");
+  const result = await readApi<Omit<StoreCatalogPage, "connected" | "products"> & { products?: any[] }>(`/catalog/products/page?${params.toString()}`, { cacheTag: STOREFRONT_CACHE_TAG });
+  const data = result.data;
+  return {
+    products: Array.isArray(data?.products) ? data.products.map(asStoreProduct) : [],
+    total: Math.max(0, Number(data?.total) || 0),
+    page: Math.max(1, Number(data?.page) || options.page || 1),
+    pageSize: Math.max(1, Number(data?.pageSize) || 40),
+    facets: {
+      categories: Array.isArray(data?.facets?.categories) ? data.facets.categories.map((item) => ({ id: String(item.id), count: Math.max(0, Number(item.count) || 0) })) : [],
+      stones: Array.isArray(data?.facets?.stones) ? data.facets.stones.map((item) => ({ slug: String(item.slug), count: Math.max(0, Number(item.count) || 0) })) : [],
+      sizes: Array.isArray(data?.facets?.sizes) ? data.facets.sizes.map((item) => ({ size: String(item.size), count: Math.max(0, Number(item.count) || 0) })) : [],
+    },
+    connected: result.connected,
+  };
 }
 
 export async function getStoreProduct(slug: string) {

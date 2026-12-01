@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { apiBaseUrl } from "../lib/api";
 import type { AdminCategory } from "./categories-workspace";
 import type { MaterialOption } from "./materials-workspace";
@@ -28,6 +28,18 @@ type InventoryStockConsistency = {
     productId: string; sku: string; name: string; category: string; stoneGroup: string; stoneType: string; quality: string;
     problems: string[]; expectedCount: number | null; actualCount: number; expectedKg: number | null; actualKg: number;
   }>;
+};
+type InventoryPageResult = {
+  products: InventoryProduct[];
+  total: number;
+  page: number;
+  pageSize: number;
+  weightProducts: InventoryProduct[];
+  categoryOptions: Array<{ id: string; name: string }>;
+  stoneOptions: string[];
+  summary: { total: number; available: number; low: number; empty: number };
+  stockConsistency?: InventoryStockConsistency;
+  recentMovements: Movement[];
 };
 type Movement = {
   id: string; productId?: string | null; productName: string; productSku: string; variantLabel?: string | null;
@@ -389,6 +401,8 @@ function csvMoney(value: string | undefined) {
 export default function InventoryWorkspace({ categories, materials, initialTab, onNavigate, onNotify, onCategoryCreated }: Props) {
   const [tab, setTab] = useState<Tab>(initialTab);
   const [products, setProducts] = useState<InventoryProduct[]>([]);
+  const [inventoryPageData, setInventoryPageData] = useState<InventoryPageResult | null>(null);
+  const [inventoryPageReloadKey, setInventoryPageReloadKey] = useState(0);
   const [stockConsistency, setStockConsistency] = useState<InventoryStockConsistency | null>(null);
   const [movements, setMovements] = useState<Movement[]>([]);
   const [loading, setLoading] = useState(true);
@@ -417,7 +431,7 @@ export default function InventoryWorkspace({ categories, materials, initialTab, 
   const [deleteReason, setDeleteReason] = useState("");
   const [deleteConfirmation, setDeleteConfirmation] = useState("");
 
-  const reload = async () => {
+  const loadAllProducts = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
@@ -429,9 +443,19 @@ export default function InventoryWorkspace({ categories, materials, initialTab, 
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Không tải được tồn kho.");
     } finally { setLoading(false); }
+  }, []);
+
+  const reload = async () => {
+    if (tab === "stock") {
+      setInventoryPageReloadKey((value) => value + 1);
+      return;
+    }
+    await loadAllProducts();
   };
 
-  useEffect(() => { void reload(); }, []);
+  useEffect(() => {
+    if (tab === "inbound" || tab === "outbound" || tab === "history") void loadAllProducts();
+  }, [tab, loadAllProducts]);
   useEffect(() => { setTab(initialTab); setPage(1); }, [initialTab]);
   const selectedResetIds = selectedRows.join(",");
   useEffect(() => {
@@ -448,32 +472,57 @@ export default function InventoryWorkspace({ categories, materials, initialTab, 
     return () => { active = false; };
   }, [resetOpen, resetScope, selectedResetIds, resetPreviewAttempt]);
 
-  const stoneOptions = useMemo(() => [...new Set(products.map(stoneNameOf).filter(Boolean))].sort((a, b) => a.localeCompare(b, "vi")), [products]);
-  const filtered = useMemo(() => products.filter((product) => {
-    const term = search.trim().toLocaleLowerCase("vi");
-    return (!term || `${product.name} ${product.sku} ${product.category?.name || ""} ${product.variants.map((variant) => variant.sku || "").join(" ")}`.toLocaleLowerCase("vi").includes(term))
-      && (!kindFilter || product.kind === kindFilter)
-      && (!categoryFilter || product.category?.id === categoryFilter)
-      && (!stoneFilter || stoneNameOf(product) === stoneFilter)
-      && (!statusFilter || statusOf(product) === statusFilter);
-  }), [products, search, kindFilter, categoryFilter, stoneFilter, statusFilter]);
-  const pageSize = 10;
-  const pageCount = Math.max(1, Math.ceil(filtered.length / pageSize));
-  const pageRows = filtered.slice((page - 1) * pageSize, page * pageSize);
+  useEffect(() => {
+    if (tab !== "stock") return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      setLoading(true);
+      setError("");
+      const params = new URLSearchParams({ page: String(page) });
+      if (search.trim()) params.set("search", search.trim());
+      if (kindFilter) params.set("kind", kindFilter);
+      if (categoryFilter) params.set("categoryId", categoryFilter);
+      if (stoneFilter) params.set("stone", stoneFilter);
+      if (statusFilter) params.set("status", statusFilter);
+      void request<InventoryPageResult>(`inventory/list?${params.toString()}`)
+        .then((result) => {
+          if (!active) return;
+          setInventoryPageData(result);
+          setStockConsistency(result.stockConsistency || null);
+          setMovements(result.recentMovements || []);
+          setSelectedId((current) => current && [...result.products, ...result.weightProducts].some((product) => product.id === current)
+            ? current
+            : result.products[0]?.id || result.weightProducts[0]?.id || "");
+        })
+        .catch((cause) => { if (active) setError(cause instanceof Error ? cause.message : "Không tải được tồn kho."); })
+        .finally(() => { if (active) setLoading(false); });
+    }, search.trim() ? 180 : 0);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [tab, page, search, kindFilter, categoryFilter, stoneFilter, statusFilter, inventoryPageReloadKey]);
+
+  const filtered = inventoryPageData?.products || [];
+  const weightProducts = inventoryPageData?.weightProducts || [];
+  const stoneOptions = inventoryPageData?.stoneOptions || [];
+  const categoryOptions = inventoryPageData?.categoryOptions || [];
+  const totalFiltered = inventoryPageData?.total || 0;
+  const pageSize = inventoryPageData?.pageSize || 10;
+  const pageCount = Math.max(1, Math.ceil(totalFiltered / pageSize));
+  const pageRows = filtered;
+  useEffect(() => {
+    if (tab === "stock" && inventoryPageData && page > pageCount) setPage(pageCount);
+  }, [tab, inventoryPageData, page, pageCount]);
   const groupedPageRows = useMemo(() => [...pageRows].sort((a, b) => {
     const groupA = `${productKindLabel(a)} · ${stoneNameOf(a) || "Chưa gắn loại đá"}`;
     const groupB = `${productKindLabel(b)} · ${stoneNameOf(b) || "Chưa gắn loại đá"}`;
     return groupA.localeCompare(groupB, "vi") || a.name.localeCompare(b.name, "vi");
   }), [pageRows]);
-  const selected = filtered.find((product) => product.id === selectedId) || filtered[0];
+  const selected = filtered.find((product) => product.id === selectedId)
+    || weightProducts.find((product) => product.id === selectedId)
+    || filtered[0]
+    || weightProducts[0];
   const resetSkuCount = resetPreview?.skuCount || 0;
   const resetUnitCount = resetPreview?.totalQuantity || 0;
-  const summary = {
-    total: products.length,
-    available: products.filter((product) => statusOf(product) === "Còn hàng" || statusOf(product) === "Sắp hết").length,
-    low: products.filter((product) => !isWeightBasedPhysicalItem(product) && product.stock > 0 && product.stock <= product.minimumStock).length,
-    empty: products.filter((product) => statusOf(product) === "Hết hàng").length,
-  };
+  const summary = inventoryPageData?.summary || { total: 0, available: 0, low: 0, empty: 0 };
   const selectedMovements = movements.filter((movement) => movement.productId === selected?.id).slice(0, 5);
   const saveMinimum = async () => {
     if (!selected) return;
@@ -481,6 +530,7 @@ export default function InventoryWorkspace({ categories, materials, initialTab, 
     try {
       const updated = await request<InventoryProduct>(`inventory/products/${encodeURIComponent(selected.id)}/minimum-stock`, { method: "PATCH", body: JSON.stringify({ minimumStock: Number(minimumDraft) }) });
       setProducts((current) => current.map((product) => product.id === updated.id ? { ...product, minimumStock: updated.minimumStock } : product));
+      if (tab === "stock") setInventoryPageReloadKey((value) => value + 1);
       setEditingMinimum(false);
       onNotify("Đã cập nhật mức tồn kho tối thiểu.");
     } catch (cause) { onNotify(cause instanceof Error ? cause.message : "Không thể lưu mức tồn tối thiểu."); }
@@ -528,17 +578,30 @@ export default function InventoryWorkspace({ categories, materials, initialTab, 
     finally { setSaving(false); }
   };
 
-  const exportExcel = () => exportInventoryExcel(filtered.map((product) => ({
-    ...product,
-    isWeightBased: isWeightBasedPhysicalItem(product),
-    status: statusOf(product),
-  })), {
-    kind: kindFilter ? productKindLabel({ kind: kindFilter } as InventoryProduct) : "",
-    category: categories.find((category) => category.id === categoryFilter)?.name || "",
-    stoneType: stoneFilter,
-    status: statusFilter,
-    search,
-  });
+  const exportExcel = async () => {
+    const params = new URLSearchParams({ all: "true" });
+    if (search.trim()) params.set("search", search.trim());
+    if (kindFilter) params.set("kind", kindFilter);
+    if (categoryFilter) params.set("categoryId", categoryFilter);
+    if (stoneFilter) params.set("stone", stoneFilter);
+    if (statusFilter) params.set("status", statusFilter);
+    try {
+      const result = await request<{ products: InventoryProduct[] }>(`inventory/list?${params.toString()}`);
+      exportInventoryExcel(result.products.map((product) => ({
+        ...product,
+        isWeightBased: isWeightBasedPhysicalItem(product),
+        status: statusOf(product),
+      })), {
+        kind: kindFilter ? productKindLabel({ kind: kindFilter } as InventoryProduct) : "",
+        category: categoryOptions.find((category) => category.id === categoryFilter)?.name || "",
+        stoneType: stoneFilter,
+        status: statusFilter,
+        search,
+      });
+    } catch (cause) {
+      onNotify(cause instanceof Error ? cause.message : "Không thể xuất báo cáo tồn kho.");
+    }
+  };
 
   const toggleRow = (id: string) => setSelectedRows((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
   const toggleAll = () => setSelectedRows((current) => pageRows.every((product) => current.includes(product.id)) ? current.filter((id) => !pageRows.some((product) => product.id === id)) : [...new Set([...current, ...pageRows.map((product) => product.id)])]);
@@ -560,11 +623,11 @@ export default function InventoryWorkspace({ categories, materials, initialTab, 
 
     {error && <div className="inventory-error" role="alert">{error}<button onClick={() => void reload()}>Thử tải lại</button></div>}
     {tab === "history" ? <section className="inventory-history-panel"><div className="inventory-panel-title"><div><h2>Lịch sử nhập / xuất kho</h2><p>Các điều chỉnh đã được ghi trong database.</p></div><button className="button button-quiet" onClick={() => void reload()}>Làm mới</button></div><MovementTable movements={movements} empty={loading ? "Đang tải lịch sử…" : "Chưa có lượt nhập hoặc xuất kho."}/></section> : tab === "receipts" ? <InventoryReceiptsWorkspace /> : tab === "inbound" ? <InboundReceiptPage products={products} categories={categories} materials={materials} onCategoryCreated={onCategoryCreated} onCancel={() => { setTab("stock"); onNavigate("stock"); }} onComplete={async () => { await reload(); setTab("stock"); onNavigate("stock"); }} onNotify={onNotify}/> : tab === "outbound" ? <OutboundIssuePage products={products} onCancel={() => { setTab("stock"); onNavigate("stock"); }} onComplete={async () => { await reload(); }} onNotify={onNotify}/> : <>
-      <div className="inventory-toolbar"><label className="inventory-search"><span>⌕</span><input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Tìm theo tên sản phẩm, mã SKU, mã vạch..."/></label><label className="inventory-filter">Nhóm sản phẩm<select value={kindFilter} onChange={(event) => { setKindFilter(event.target.value); setCategoryFilter(""); setStoneFilter(""); setPage(1); setSelectedRows([]); }}><option value="">Tất cả nhóm hàng</option><option value="JEWELRY">Trang sức</option><option value="GEMSTONE">Đá quý</option><option value="OTHER">Vật phẩm</option></select></label><label className="inventory-filter">Danh mục<select value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setStoneFilter(""); setPage(1); setSelectedRows([]); }}><option value="">Tất cả</option>{categories.filter((category) => !kindFilter || products.some((product) => product.kind === kindFilter && product.category?.id === category.id)).map((category) => <option value={category.id} key={category.id}>{category.name}</option>)}</select></label><label className="inventory-filter">Loại đá<select value={stoneFilter} onChange={(event) => { setStoneFilter(event.target.value); setPage(1); setSelectedRows([]); }}><option value="">Tất cả loại đá</option>{stoneOptions.filter((stone) => products.some((product) => (!kindFilter || product.kind === kindFilter) && (!categoryFilter || product.category?.id === categoryFilter) && stoneNameOf(product) === stone)).map((stone) => <option value={stone} key={stone}>{stone}</option>)}</select></label><label className="inventory-filter">Trạng thái tồn kho<select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(1); setSelectedRows([]); }}><option value="">Tất cả trạng thái</option><option>Còn hàng</option><option>Sắp hết</option><option>Hết hàng</option></select></label><label className="inventory-filter">Kho<select defaultValue="main"><option value="main">Kho chính</option></select></label><div className="inventory-toolbar-actions"><button className="button button-danger" onClick={openReset}>↺ Reset kho</button><button className="button button-quiet" onClick={() => { setTab("inbound"); onNavigate("inbound"); }}>＋ Nhập kho</button><button className="button button-primary" onClick={() => { setTab("outbound"); onNavigate("outbound"); }}>⇧ Xuất kho</button></div></div>
+      <div className="inventory-toolbar"><label className="inventory-search"><span>⌕</span><input type="search" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Tìm theo tên sản phẩm, mã SKU, mã vạch..."/></label><label className="inventory-filter">Nhóm sản phẩm<select value={kindFilter} onChange={(event) => { setKindFilter(event.target.value); setCategoryFilter(""); setStoneFilter(""); setPage(1); setSelectedRows([]); }}><option value="">Tất cả nhóm hàng</option><option value="JEWELRY">Trang sức</option><option value="GEMSTONE">Đá quý</option><option value="OTHER">Vật phẩm</option></select></label><label className="inventory-filter">Danh mục<select value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setStoneFilter(""); setPage(1); setSelectedRows([]); }}><option value="">Tất cả</option>{categoryOptions.map((category) => <option value={category.id} key={category.id}>{category.name}</option>)}</select></label><label className="inventory-filter">Loại đá<select value={stoneFilter} onChange={(event) => { setStoneFilter(event.target.value); setPage(1); setSelectedRows([]); }}><option value="">Tất cả loại đá</option>{stoneOptions.map((stone) => <option value={stone} key={stone}>{stone}</option>)}</select></label><label className="inventory-filter">Trạng thái tồn kho<select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(1); setSelectedRows([]); }}><option value="">Tất cả trạng thái</option><option>Còn hàng</option><option>Sắp hết</option><option>Hết hàng</option></select></label><label className="inventory-filter">Kho<select defaultValue="main"><option value="main">Kho chính</option></select></label><div className="inventory-toolbar-actions"><button className="button button-danger" onClick={openReset}>↺ Reset kho</button><button className="button button-quiet" onClick={() => { setTab("inbound"); onNavigate("inbound"); }}>＋ Nhập kho</button><button className="button button-primary" onClick={() => { setTab("outbound"); onNavigate("outbound"); }}>⇧ Xuất kho</button></div></div>
 
       {stockConsistency?.issueCount ? <details className="inventory-stock-health"><summary>Đối soát tồn: phát hiện {money(stockConsistency.issueCount)} sản phẩm lệch trong {money(stockConsistency.checkedProducts)} sản phẩm đã kiểm tra</summary><div className="inventory-stock-health-list">{stockConsistency.issues.map((issue) => <article key={issue.productId}><strong>{issue.name} <small>SKU {issue.sku}</small></strong><span>{[issue.category, issue.stoneGroup, issue.stoneType, issue.quality].filter(Boolean).join(" · ")}</span><p>{issue.problems.join(" ")}</p><small>Số lượng: {issue.expectedCount === null ? "—" : `${issue.actualCount} / ${issue.expectedCount}`} · Kg: {kg(issue.actualKg)} / {issue.expectedKg === null ? "—" : `${kg(issue.expectedKg)} kg`}</small></article>)}</div>{stockConsistency.issueCount > stockConsistency.issues.length && <small>Đang hiển thị {stockConsistency.issues.length} mục đầu tiên. Hãy xuất báo cáo hoặc lọc kho để rà tiếp.</small>}</details> : null}
 
-      <WeightInventoryHierarchy products={filtered} onSelectProduct={(product) => { setSelectedId(product.id); setEditingMinimum(false); }} />
+      <WeightInventoryHierarchy products={weightProducts} onSelectProduct={(product) => { setSelectedId(product.id); setEditingMinimum(false); }} />
 
       <div className="inventory-main-grid"><section className="inventory-table-panel"><div className="inventory-table-scroll"><table className="inventory-table"><thead><tr><th><input type="checkbox" aria-label="Chọn tất cả" checked={pageRows.length > 0 && pageRows.every((product) => selectedRows.includes(product.id))} onChange={toggleAll}/></th><th>Sản phẩm</th><th>Mã SKU</th><th>Danh mục</th><th>Khả dụng ↕</th><th>Đang giữ</th><th>Tồn thực</th><th>Đã bán (tháng) ↕</th><th>Trạng thái</th></tr></thead><tbody>{loading ? <tr><td colSpan={9} className="inventory-empty">Đang tải sản phẩm…</td></tr> : pageRows.length ? groupedPageRows.map((product, index) => {
         const previous = groupedPageRows[index - 1];
@@ -584,7 +647,7 @@ export default function InventoryWorkspace({ categories, materials, initialTab, 
             <td><span className={`inventory-status ${statusOf(product) === "Còn hàng" ? "ok" : statusOf(product) === "Sắp hết" ? "low" : "out"}`}>{statusOf(product)}</span></td>
           </tr>
         </Fragment>;
-      }) : <tr><td colSpan={9} className="inventory-empty">{error ? "Không lấy được dữ liệu từ API." : "Không có sản phẩm phù hợp."}</td></tr>}</tbody></table></div><div className="inventory-pagination"><span>Hiển thị {filtered.length ? (page - 1) * pageSize + 1 : 0}–{Math.min(page * pageSize, filtered.length)} / {money(filtered.length)} sản phẩm</span><div><button disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>‹</button><strong>{page}</strong><button disabled={page >= pageCount} onClick={() => setPage((value) => value + 1)}>›</button></div></div></section>
+      }) : <tr><td colSpan={9} className="inventory-empty">{error ? "Không lấy được dữ liệu từ API." : "Không có sản phẩm phù hợp."}</td></tr>}</tbody></table></div><div className="inventory-pagination"><span>Hiển thị {totalFiltered ? (page - 1) * pageSize + 1 : 0}–{Math.min(page * pageSize, totalFiltered)} / {money(totalFiltered)} sản phẩm</span><div><button disabled={page <= 1} onClick={() => setPage((value) => value - 1)}>‹</button><strong>{page}</strong><button disabled={page >= pageCount} onClick={() => setPage((value) => value + 1)}>›</button></div></div></section>
 
       <aside className="inventory-detail-panel">{selected ? <><div className="inventory-detail-heading"><div><h2>Chi tiết tồn kho</h2><span className={`inventory-status ${statusOf(selected) === "Còn hàng" ? "ok" : statusOf(selected) === "Sắp hết" ? "low" : "out"}`}>{statusOf(selected)}</span></div><button className="inventory-refresh" title="Làm mới" onClick={() => void reload()}>↻</button></div><div className="inventory-detail-product">{selected.images?.[0]?.url ? <img src={selected.images[0].url} alt={selected.name}/> : <span className="inventory-product-placeholder">◇</span>}<div><strong>{selected.name}</strong><small>{selected.sku}</small><small>{productKindLabel(selected)} · {selected.category?.name || "Chưa phân loại"}</small>{stoneNameOf(selected) && <small>Loại đá: {stoneNameOf(selected)}</small>}</div></div><div className="inventory-detail-metrics"><div><small>Khả dụng</small><strong>{inventoryStockText(selected, selected.availableStock, selected.availableStockKg)}</strong></div><div><small>Đang giữ</small><strong>{inventoryStockText(selected, selected.reservedStock, selected.reservedStockKg)}</strong></div><div><small>Tồn thực</small><strong>{inventoryStockText(selected, selected.onHandStock, selected.onHandStockKg)}</strong></div><div><small>Đã bán (tháng)</small><strong>{isWeightBasedPhysicalItem(selected) ? "—" : money(selected.soldThisMonth)}</strong></div><div className="minimum-metric"><small>Tồn kho tối thiểu</small>{isWeightBasedPhysicalItem(selected) ? <strong>—</strong> : editingMinimum ? <div className="minimum-edit"><input type="number" min="0" value={minimumDraft} onChange={(event) => setMinimumDraft(event.target.value)}/><button disabled={saving} onClick={() => void saveMinimum()}>Lưu</button></div> : <strong>{money(selected.minimumStock)} <button className="minimum-pencil" title="Sửa mức tồn tối thiểu" onClick={() => { setMinimumDraft(String(selected.minimumStock)); setEditingMinimum(true); }}>✎</button></strong>}</div></div>
         {isSphereStockProduct(selected) ? <section className="inventory-variants inventory-sphere-details"><div className="inventory-subheading"><h3>Phân cấp vật phẩm</h3><span>{selected.sphereItems?.length || 0} món</span></div><SphereInventoryBreakdown product={selected}/></section> : <section className="inventory-variants"><div className="inventory-subheading"><h3>Theo kích thước / phân loại</h3><span>{selected.variants.length || 1}</span></div><div className="inventory-variant-head"><span>Kích thước / phân loại</span><span>Khả dụng</span><span>Đang giữ</span><span>Tồn thực</span></div>{selected.variants.length ? selected.variants.map((variant) => <div className="inventory-variant-row" key={variant.id}><span>{variantLabel(variant) || "Tiêu chuẩn"}{variant.sku && <small>{variant.sku}</small>}</span><b>{money(variant.availableStock ?? variant.stock)}</b><b>{money(variant.reservedStock ?? 0)}</b><b>{money(variant.onHandStock ?? variant.stock)}</b></div>) : <div className="inventory-variant-row"><span>Tồn kho chung</span><b>{inventoryStockText(selected, selected.availableStock, selected.availableStockKg)}</b><b>{inventoryStockText(selected, selected.reservedStock, selected.reservedStockKg)}</b><b>{inventoryStockText(selected, selected.onHandStock, selected.onHandStockKg)}</b></div>}</section>}

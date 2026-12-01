@@ -716,6 +716,129 @@ export class CommerceService implements OnModuleInit, OnModuleDestroy {
     this.categoryLoad = null;
   }
 
+  async storefrontCatalogPage(query: Record<string, string | string[] | undefined>) {
+    const list = (key: string, max = 80) => {
+      const raw = query[key];
+      const values = (Array.isArray(raw) ? raw : typeof raw === "string" ? raw.split(",") : [])
+        .flatMap((value) => value.split(","))
+        .map((value) => value.trim())
+        .filter(Boolean);
+      return [...new Set(values)].slice(0, max);
+    };
+    const categoryIds = list("categoryIds");
+    const stoneSlugs = new Set(list("stoneSlugs").map((value) => value.toLocaleLowerCase("vi")));
+    const sizes = new Set(list("sizes").map((value) => value.toLocaleLowerCase("vi")));
+    const search = (typeof query.search === "string" ? query.search : "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[đĐ]/g, "d").toLocaleLowerCase("vi").trim().slice(0, 100);
+    const sort = typeof query.sort === "string" ? query.sort : "newest";
+    const priceRange = typeof query.priceRange === "string" ? query.priceRange : "";
+    const page = Math.max(1, Math.min(10_000, Math.floor(Number(query.page) || 1)));
+    const pageSize = 40;
+    const kind = ["JEWELRY", "GEMSTONE", "OTHER"].includes(String(query.kind)) ? String(query.kind) : "JEWELRY";
+    const categories = await this.categories(true);
+    const categoriesById = new Map(categories.map((category) => [category.id, category]));
+    const descendants = (roots: string[]) => {
+      const found = new Set(roots.filter((id) => categoriesById.has(id)));
+      let changed = true;
+      while (changed) {
+        changed = false;
+        for (const category of categories) {
+          if (category.parentId && found.has(category.parentId) && !found.has(category.id)) {
+            found.add(category.id);
+            changed = true;
+          }
+        }
+      }
+      return found;
+    };
+    const categoryScope = descendants(categoryIds);
+    const invalidCategoryScope = categoryIds.length > 0 && categoryScope.size === 0;
+    const visibility = await this.storefrontProductVisibilityWhere();
+    const rows = await this.cachedPublicProductRead(`storefront-catalog-page:${kind}`, () => this.prisma.product.findMany({
+      where: { kind: kind as any, status: "ACTIVE", AND: [visibility] },
+      select: {
+        id: true, sku: true, name: true, kind: true, categoryId: true,
+        isNew: true, isFeatured: true, isPremiumGemstone: true, price: true, createdAt: true,
+        gemstoneType: { select: { name: true, slug: true } },
+        materialOption: { select: { name: true, slug: true, kind: true } },
+        sphereStoneType: { select: { slug: true } },
+        variants: { select: { sku: true, beadSize: true } },
+      },
+      orderBy: [{ isNew: "desc" }, { createdAt: "desc" }, { id: "asc" }],
+      take: 20_001,
+    }));
+    if (rows.length > 20_000) throw new BadRequestException("Danh mục sản phẩm vượt giới hạn đọc an toàn; hãy chia theo danh mục rồi thử lại.");
+
+    const stonesOf = (product: typeof rows[number]) => [...new Set([product.materialOption?.slug, product.gemstoneType?.slug, product.sphereStoneType?.slug].filter((value): value is string => Boolean(value)))];
+    const categoryMatches = (product: typeof rows[number], scope: Set<string>) => !scope.size || Boolean(product.categoryId && scope.has(product.categoryId));
+    const categoryOptions = categories
+      .filter((category) => category.kind === kind && category.status === "ACTIVE" && category.usage === "PRODUCT_CATEGORY" && category.level > 1)
+      .map((category) => ({ id: category.id, count: rows.filter((product) => categoryMatches(product, descendants([category.id]))).length }))
+      .filter((facet) => facet.count > 0);
+    const facetRows = rows.filter((product) => categoryMatches(product, categoryScope));
+    const stoneCounts = new Map<string, number>();
+    const sizeCounts = new Map<string, number>();
+    for (const product of facetRows) {
+      for (const slug of stonesOf(product)) stoneCounts.set(slug, (stoneCounts.get(slug) || 0) + 1);
+      if (categoryIds.length > 0) {
+        for (const size of new Set<string>(product.variants.map((variant) => String(variant.beadSize || "").trim()).filter((size) => size.length > 0))) {
+          sizeCounts.set(size, (sizeCounts.get(size) || 0) + 1);
+        }
+      }
+    }
+    const facets = {
+      categories: categoryOptions,
+      stones: [...stoneCounts].map(([slug, count]) => ({ slug, count })),
+      sizes: [...sizeCounts].map(([size, count]) => ({ size, count })).sort((a, b) => a.size.localeCompare(b.size, "vi", { numeric: true })),
+    };
+    if (query.facetsOnly === "true") return { products: [], total: 0, page, pageSize, facets };
+
+    const normalize = (value: unknown) => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[đĐ]/g, "d").toLocaleLowerCase("vi");
+    const matchesPrice = (price: number, premium: boolean) => !priceRange || (!premium && (priceRange === "under2" ? price < 2_000_000 : priceRange === "2to5" ? price >= 2_000_000 && price <= 5_000_000 : priceRange === "5to10" ? price > 5_000_000 && price <= 10_000_000 : price > 10_000_000));
+    const matchesSearch = (product: typeof rows[number]) => !search || normalize(`${product.name} ${product.sku} ${product.variants.map((variant) => variant.sku || "").join(" ")}`).includes(search);
+    const filtered = rows.filter((product) => {
+      const matchesCategory = !categoryIds.length || (!invalidCategoryScope && Boolean(product.categoryId && categoryScope.has(product.categoryId)));
+      const matchesStone = !stoneSlugs.size || stonesOf(product).some((slug) => stoneSlugs.has(slug.toLocaleLowerCase("vi")));
+      const matchesSize = !sizes.size || product.variants.some((variant) => sizes.has(String(variant.beadSize || "").toLocaleLowerCase("vi")));
+      return matchesCategory && matchesStone && matchesSize && matchesPrice(Number(product.price) || 0, product.isPremiumGemstone) && matchesSearch(product);
+    });
+    if (sort === "price-asc" || sort === "price-desc") {
+      filtered.sort((a, b) => Number(a.isPremiumGemstone) - Number(b.isPremiumGemstone) || (sort === "price-asc" ? Number(a.price) - Number(b.price) : Number(b.price) - Number(a.price)));
+    } else if (sort === "best-selling") {
+      const { products: sales } = await this.storefrontSalesOverview();
+      const soldBySku = new Map(sales.map((item) => [item.sku, item.sold]));
+      const ranked = [...filtered].sort((a, b) => (soldBySku.get(b.sku) || 0) - (soldBySku.get(a.sku) || 0));
+      const featured = await this.prisma.product.findMany({
+        where: { status: "ACTIVE", isFeatured: true, AND: [visibility] },
+        select: { id: true },
+        orderBy: [{ isNew: "desc" }, { createdAt: "desc" }, { id: "asc" }],
+        take: 8,
+      });
+      const featuredIds = new Set(featured.map((product) => product.id));
+      const order = new Map<string, typeof filtered[number]>();
+      for (const product of [...ranked.filter((item) => (soldBySku.get(item.sku) || 0) > 0), ...filtered.filter((item) => featuredIds.has(item.id)), ...ranked]) order.set(product.id, product);
+      filtered.splice(0, filtered.length, ...order.values());
+    } else {
+      filtered.sort((a, b) => {
+        const fresh = Number(b.isNew) - Number(a.isNew);
+        if (fresh) return fresh;
+        const stoneA = (a.materialOption?.kind === "STONE" ? a.materialOption.name : a.gemstoneType?.name || "").trim();
+        const stoneB = (b.materialOption?.kind === "STONE" ? b.materialOption.name : b.gemstoneType?.name || "").trim();
+        if (!stoneA && stoneB) return 1;
+        if (stoneA && !stoneB) return -1;
+        return stoneA.localeCompare(stoneB, "vi", { sensitivity: "base", numeric: true })
+          || b.createdAt.getTime() - a.createdAt.getTime()
+          || a.id.localeCompare(b.id);
+      });
+    }
+    const total = filtered.length;
+    const pageRows = filtered.slice((page - 1) * pageSize, page * pageSize);
+    const pageIds = pageRows.map((product) => product.id);
+    const detailed = pageIds.length ? await this.prisma.product.findMany({ where: { id: { in: pageIds } }, select: selectStorefrontListing }) : [];
+    const detailedById = new Map(detailed.map((product) => [product.id, product]));
+    const orderedDetails = pageIds.map((id) => detailedById.get(id)).filter(Boolean);
+    return { products: await this.mapStorefrontProductsWithOfflineReserve(orderedDetails), total, page, pageSize, facets };
+  }
+
   private categoryData(input: Input) {
     const name = String(input.name || "").trim();
     if (!name) throw new BadRequestException("Tên danh mục không được để trống.");
@@ -1871,6 +1994,60 @@ export class CommerceService implements OnModuleInit, OnModuleDestroy {
       })),
       recentMovements: movements,
       warehouse: "Kho chính",
+    };
+  }
+
+  async inventoryProductPage(query: Record<string, string | undefined>) {
+    const inventory = await this.inventory();
+    const products = inventory.products as any[];
+    const kind = String(query.kind || "");
+    const categoryId = String(query.categoryId || "");
+    const stone = String(query.stone || "");
+    const status = String(query.status || "");
+    const term = String(query.search || "").trim().toLocaleLowerCase("vi").slice(0, 120);
+    const stoneName = (product: any) => product.kind === "GEMSTONE"
+      ? product.gemstoneType?.name || product.materialOption?.name || ""
+      : product.sphereStoneType?.name || (product.materialOption?.kind === "STONE" ? product.materialOption.name : "");
+    const statusOf = (product: any) => {
+      if (usesPhysicalItemInventory(product)) return Number(product.stock) <= 0 || Number(product.stockKg) <= 0 ? "Hết hàng" : "Còn hàng";
+      if (Number(product.stock) <= 0) return "Hết hàng";
+      return Number(product.stock) <= Number(product.minimumStock) ? "Sắp hết" : "Còn hàng";
+    };
+    const kindRows = products.filter((product) => !kind || product.kind === kind);
+    const categoryOptions = [...new Map(kindRows.map((product) => [product.category?.id || "__uncategorized__", product.category?.name || "Chưa có danh mục"])).entries()]
+      .map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name, "vi"));
+    const categoryRows = kindRows.filter((product) => !categoryId || (product.category?.id || "__uncategorized__") === categoryId);
+    const stoneOptions = [...new Set(categoryRows.map((product) => stoneName(product) || product.materialOption?.name || "").filter(Boolean))]
+      .sort((a, b) => a.localeCompare(b, "vi"));
+    const matching = categoryRows.filter((product) => {
+      const searchable = `${product.name} ${product.sku} ${product.category?.name || ""} ${product.variants.map((variant: any) => variant.sku || "").join(" ")}`.toLocaleLowerCase("vi");
+      return (!term || searchable.includes(term))
+        && (!stone || (stoneName(product) || product.materialOption?.name || "__no_stone__") === stone)
+        && (!status || statusOf(product) === status);
+    });
+    const page = Math.max(1, Math.min(10_000, Math.floor(Number(query.page) || 1)));
+    const pageSize = 10;
+    const all = query.all === "true";
+    const weightProducts = matching.filter((product) => usesPhysicalItemInventory(product) && (product.sphereStoneType || product.sphereQuality || product.sphereItems?.length));
+    const summary = {
+      total: products.length,
+      available: products.filter((product) => ["Còn hàng", "Sắp hết"].includes(statusOf(product))).length,
+      low: products.filter((product) => !usesPhysicalItemInventory(product) && product.stock > 0 && product.stock <= product.minimumStock).length,
+      empty: products.filter((product) => statusOf(product) === "Hết hàng").length,
+    };
+    return {
+      products: all ? matching : matching.slice((page - 1) * pageSize, page * pageSize),
+      total: matching.length,
+      page,
+      pageSize,
+      weightProducts,
+      categoryOptions,
+      stoneOptions,
+      summary,
+      stockConsistency: inventory.stockConsistency,
+      recentMovements: inventory.recentMovements,
+      warehouse: inventory.warehouse,
     };
   }
 

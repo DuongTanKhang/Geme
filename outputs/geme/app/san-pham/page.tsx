@@ -3,7 +3,7 @@ import { SiteHeader } from "../components/site-header";
 import { OpalCollection } from "../components/opal-collection";
 import { CollectionBanner } from "../components/collection-banner";
 import { SiteFooter } from "../components/site-footer";
-import { getStoreBanner, getStoreCatalog, getStoreCatalogEditorialPromos, getStoreFacets, getStoreJewelryCarouselBanners, getStoreProducts, getStorePromotions, getStoreSalesOverview, getStoreSiteSettings, orderStoreProductsForBestSelling } from "../lib/store-api";
+import { getStoreCatalogPage, getStoreCatalogEditorialPromos, getStoreFacets, getStoreJewelryCarouselBanners, getStorePromotions, getStoreSiteSettings, type StoreCategory } from "../lib/store-api";
 import { StructuredData } from "../components/structured-data";
 import { absoluteSiteUrl, plainText } from "../lib/seo";
 
@@ -18,7 +18,7 @@ export async function generateMetadata({ searchParams }: ProductsPageProps): Pro
   const sort = firstValue(params.sort);
   const search = firstValue(params.search).trim();
   const hasFilters = Boolean(categorySlug || stoneSlug || sort || search);
-  let category: Awaited<ReturnType<typeof getStoreCatalog>>["categories"][number] | undefined;
+  let category: StoreCategory | undefined;
   let stoneName = "";
   if (categorySlug || stoneSlug) {
     const facets = await getStoreFacets();
@@ -38,16 +38,17 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
   const sortParam = Array.isArray(params.sort) ? params.sort[0] : params.sort;
   const search = firstValue(params.search).trim().slice(0, 100);
   const bestSelling = sortParam === "best-selling";
-  const [catalog, promotions, site, sales, featured] = await Promise.all([
-    getStoreCatalog(search),
+  const [facets, promotions, site] = await Promise.all([
+    getStoreFacets(),
     getStorePromotions(),
     getStoreSiteSettings(),
-    bestSelling ? getStoreSalesOverview() : Promise.resolve({ products: [], connected: false }),
-    bestSelling ? getStoreProducts({ featuredOnly: true, limit: 8 }) : Promise.resolve({ products: [], connected: false }),
   ]);
-  const { products, categories, materials, connected } = catalog;
-  if (!connected || !catalog.catalogConnected) throw new Error("Không thể tải danh sách sản phẩm từ GEME API.");
-  const bestSellerOrder = bestSelling ? orderStoreProductsForBestSelling(products, featured.products, sales.products).map((product) => product.id) : [];
+  const { categories, materials } = facets;
+  const selectedCategory = categories.find((category) => category.slug === categorySlug && category.status === "ACTIVE" && category.usage === "PRODUCT_CATEGORY");
+  const selectedStone = materials.find((material) => material.slug === stoneSlug && material.scope === "JEWELRY" && material.kind === "STONE" && material.active);
+  const catalog = await getStoreCatalogPage({ kind: "JEWELRY", categoryIds: selectedCategory ? [selectedCategory.id] : [], stoneSlugs: selectedStone ? [selectedStone.slug] : [], search, sort: bestSelling ? "best-selling" : "newest", page: 1 });
+  if (!catalog.connected || !facets.catalogConnected) throw new Error("Không thể tải danh sách sản phẩm từ GEME API.");
+  const { products, total, facets: productFacets } = catalog;
   const configuredCollectionSlides = getStoreJewelryCarouselBanners(site.settings).map((banner, index) => ({
     id: banner.id || banner.position,
     src: banner.imageUrl,
@@ -61,8 +62,6 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
     href: banner.href,
   }));
   const editorialPromos = getStoreCatalogEditorialPromos(site.settings);
-  const selectedCategory = categories.find((category) => category.slug === categorySlug && category.status === "ACTIVE" && category.usage === "PRODUCT_CATEGORY");
-  const selectedStone = materials.find((material) => material.slug === stoneSlug && material.scope === "JEWELRY" && material.kind === "STONE" && material.active);
   const breadcrumbSchema = { "@context": "https://schema.org", "@type": "BreadcrumbList", itemListElement: [{ "@type": "ListItem", position: 1, name: "Trang chủ", item: absoluteSiteUrl("/") }, { "@type": "ListItem", position: 2, name: "Sản phẩm", item: absoluteSiteUrl("/san-pham") }] };
   return <>
     <StructuredData value={breadcrumbSchema} />
@@ -70,7 +69,7 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
       <SiteHeader />
       <CollectionBanner slides={selectedCategory?.bannerUrl ? [{ id: `category-${selectedCategory.id}`, src: selectedCategory.bannerUrl, alt: selectedCategory.name, eyebrow: "COLLECTION / GEME", title: selectedCategory.name, description: selectedCategory.description || "Trang sức bạc tinh tế kết hợp đá quý thiên nhiên, lưu giữ vẻ đẹp riêng trong từng khoảnh khắc.", ctaLabel: "Khám phá trang sức", href: "#san-pham", position: "68% 50%" }] : configuredCollectionSlides.length ? configuredCollectionSlides : undefined} />
       <div className="catalog-breadcrumb catalog-breadcrumb-inline"><a href="/">Trang chủ</a><span>/</span><span>Sản phẩm</span><span>/</span><span>{selectedCategory?.name || "Tất cả sản phẩm"}</span></div>
-      <OpalCollection key={`${categorySlug ?? ""}-${stoneSlug ?? ""}-${sortParam ?? ""}-${search}`} products={products} categories={categories} materials={materials} connected={connected} promotions={promotions.promotions} editorialPromos={editorialPromos} initialCategoryId={selectedCategory?.id} initialCategory={selectedCategory?.name} initialStoneSlug={selectedStone?.slug} initialStoneName={selectedStone?.name} initialSearch={search} initialSort={bestSelling ? "best-selling" : "newest"} bestSellerOrder={bestSellerOrder} />
+      <OpalCollection key={`${categorySlug ?? ""}-${stoneSlug ?? ""}-${sortParam ?? ""}-${search}`} products={products} total={total} initialFacets={productFacets} categories={categories} materials={materials} connected={catalog.connected} promotions={promotions.promotions} editorialPromos={editorialPromos} initialCategoryId={selectedCategory?.id} initialCategory={selectedCategory?.name} initialStoneSlug={selectedStone?.slug} initialStoneName={selectedStone?.name} initialSearch={search} initialSort={bestSelling ? "best-selling" : "newest"} />
     </main>
     <SiteFooter variant="catalog" />
   </>;
