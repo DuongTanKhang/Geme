@@ -1,6 +1,6 @@
 # Rà soát dữ liệu Mặt Đá Quý từ SQL cũ
 
-Nguồn: `exports/legacy-products.csv`. Đây là danh sách đối chiếu, chưa nhập kho và không tạo SKU mới.
+Nguồn: `exports/legacy-products.csv`. Đây là ảnh chụp dữ liệu SQL cũ để đối chiếu; không phải trạng thái DB GEME hiện tại.
 
 ## Tổng quan
 
@@ -16,7 +16,13 @@ Nguồn: `exports/legacy-products.csv`. Đây là danh sách đối chiếu, ch�
 
 ## Quy tắc SKU Mặt Đá Quý
 
-Mặt đá quý có quy tắc SKU và đơn vị tính riêng: `NCT` theo carat, `NSG` theo gram, `NSC` theo viên. Xem [QUY_TAC_SKU_MAT_DA_QUY.md](QUY_TAC_SKU_MAT_DA_QUY.md). File Emerald bên dưới là bản chuẩn bị theo nhánh `NCT`.
+Quy tắc mới và câu hỏi còn chờ được ghi tại [QUY_TAC_SKU_MAT_DA_QUY.md](QUY_TAC_SKU_MAT_DA_QUY.md). Đơn vị `NCT` (carat), `NSG` (gram), `NSC` (viên/cái) đã được xác định; mapping đơn vị theo từng loại đá và ví dụ mã Garnet vẫn cần chốt.
+
+## Trạng thái GEME local — 27/11/2026
+
+- 27 mặt Emerald đã có trong DB local; đã chuyển sang **Bản nháp** vì chưa có carat. Tồn 1 món và chiều dài/rộng được giữ nguyên; không nhập lại.
+- 732 dòng còn lại chưa được nhập. Chưa có mapping đơn vị cho các nhóm này và SQL cũ không ghi số tồn.
+- Không đổi SKU hay tạo phiếu nhập mới cho các nhóm còn chờ xác nhận.
 
 ## Danh sách theo loại đá
 

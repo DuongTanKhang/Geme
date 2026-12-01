@@ -271,7 +271,7 @@ const selectStorefrontListing = {
   materialOption: { select: { id: true, name: true, slug: true, scope: true, kind: true, active: true, sortOrder: true } },
   jewelryStoneGroup: { select: { id: true, name: true, slug: true, active: true, sortOrder: true, pinnedOrder: true } },
   images: { orderBy: [{ isPrimary: "desc" }, { sortOrder: "asc" }], take: 2, select: { url: true, alt: true, sortOrder: true, isPrimary: true } },
-  variants: { select: { quality: true, shape: true, beadSize: true, carat: true, gemstoneQuality: true, price: true } },
+  variants: { select: { sku: true, quality: true, shape: true, beadSize: true, carat: true, gemstoneQuality: true, price: true, stock: true } },
   sphereItems: { where: { status: "AVAILABLE" }, orderBy: { sortOrder: "asc" }, select: { id: true, label: true, weightKg: true, price: true, imageUrls: true, status: true, sortOrder: true } },
   _count: { select: { sphereItems: true } },
 } satisfies Prisma.ProductSelect;
@@ -547,6 +547,37 @@ export class CommerceService implements OnModuleInit, OnModuleDestroy {
     }).finally(() => { if (this.productReadLoads.get(key) === request) this.productReadLoads.delete(key); });
     this.productReadLoads.set(key, request);
     return request;
+  }
+
+  private async mapStorefrontProductsWithOfflineReserve(records: any[]) {
+    const setting = await this.prisma.siteSetting.findUnique({ where: { key: "pos.offlineStockReserves" }, select: { value: true } });
+    const reserveMap = (((setting?.value as any)?.reserves || {}) as Record<string, unknown>);
+    const reserve = (sku: string | null | undefined) => Math.max(0, Math.floor(Number(sku ? reserveMap[sku] : 0) || 0));
+    const adjusted = records.map((product) => {
+      const variants = Array.isArray(product.variants) ? product.variants : [];
+      const sphereItems = Array.isArray(product.sphereItems) ? product.sphereItems : [];
+      if (variants.length) {
+        const reserveTotal = variants.reduce((sum: number, variant: any) => sum + reserve(variant.sku), 0);
+        const mappedVariants = variants.map((variant: any) => ({ ...variant, stock: Math.max(0, Number(variant.stock) - reserve(variant.sku)) }));
+        return { ...product, variants: mappedVariants, stock: Math.max(0, Number(product.stock) - reserveTotal) };
+      }
+      if (sphereItems.length) {
+        const reserveCount = Math.min(sphereItems.length, reserve(product.sku));
+        const held = reserveCount ? sphereItems.slice(-reserveCount) : [];
+        const sellable = reserveCount ? sphereItems.slice(0, -reserveCount) : sphereItems;
+        const heldKg = held.reduce((sum: number, item: any) => sum + Number(item.weightKg || 0), 0);
+        return {
+          ...product,
+          sphereItems: sellable,
+          stock: Math.max(0, Number(product.stock) - reserveCount),
+          stockKg: Math.max(0, Number(product.stockKg) - heldKg),
+          _count: product._count ? { ...product._count, sphereItems: sellable.length } : product._count,
+        };
+      }
+      const reserveCount = reserve(product.sku);
+      return { ...product, stock: Math.max(0, Number(product.stock) - reserveCount) };
+    });
+    return mapStorefrontProducts(adjusted);
   }
 
   private async ensureRequiredJewelryCategories() {
@@ -855,12 +886,12 @@ export class CommerceService implements OnModuleInit, OnModuleDestroy {
       return this.cachedPublicProductRead(cacheKey, loadSitemapEntries);
     }
     const load = () => query.view === "storefront-list"
-      ? this.prisma.product.findMany({ where, select: selectStorefrontListing, orderBy, take, skip }).then(mapStorefrontProducts)
+      ? this.prisma.product.findMany({ where, select: selectStorefrontListing, orderBy, take, skip }).then((records) => this.mapStorefrontProductsWithOfflineReserve(records))
       : query.view === "admin-summary"
         ? this.prisma.product.findMany({ where, select: selectAdminProductSummary, orderBy, take, skip }).then((records) => records.map((record) => ({ ...record, adminSummary: true })))
         : query.view === "admin-list"
           ? this.prisma.product.findMany({ where, select: selectAdminProductList, orderBy, take, skip }).then((records) => records.map((record) => ({ ...record, adminSummary: true })))
-        : this.prisma.product.findMany({ where, include: query.view === "storefront" ? includeStorefrontProduct : includeProduct, orderBy, take, skip }).then((records) => query.view === "storefront" ? mapStorefrontProducts(records) : records);
+        : this.prisma.product.findMany({ where, include: query.view === "storefront" ? includeStorefrontProduct : includeProduct, orderBy, take, skip }).then((records) => query.view === "storefront" ? this.mapStorefrontProductsWithOfflineReserve(records) : records);
     if (query.all === "true" || search || !["storefront", "storefront-list"].includes(query.view)) return load();
     const cacheKey = JSON.stringify(Object.entries(query).sort(([left], [right]) => left.localeCompare(right)));
     return this.cachedPublicProductRead(cacheKey, load);
@@ -876,7 +907,7 @@ export class CommerceService implements OnModuleInit, OnModuleDestroy {
     const visibility = await this.storefrontProductVisibilityWhere();
     const record = await this.prisma.product.findFirst({ where: { slug, status: "ACTIVE", ...visibility }, include: includeStorefrontProductDetail });
     if (!record) throw new NotFoundException("Không tìm thấy sản phẩm.");
-    return mapStorefrontProducts([record])[0];
+    return (await this.mapStorefrontProductsWithOfflineReserve([record]))[0];
   }
 
   async relatedProducts(slug: string, limitInput?: string) {
@@ -897,7 +928,7 @@ export class CommerceService implements OnModuleInit, OnModuleDestroy {
       orderBy: [{ isNew: "desc" }, { createdAt: "desc" }],
       take: limit,
     });
-    return mapStorefrontProducts(records);
+    return this.mapStorefrontProductsWithOfflineReserve(records);
   }
 
   private productData(input: Input) {
@@ -1671,6 +1702,79 @@ export class CommerceService implements OnModuleInit, OnModuleDestroy {
     }
     this.publishCatalogChange("product", "deleted", id);
     return { id, sku: product.sku, deletedPosSkus: posResult.deleted, retainedHistory: true, adjustmentIssueNo };
+  }
+
+  async claimOfflinePosDevice(deviceIdInput: unknown) {
+    const deviceId = String(deviceIdInput || "").trim().toLowerCase();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(deviceId)) {
+      throw new BadRequestException("Mã thiết bị POS offline không hợp lệ.");
+    }
+    const rows = await this.prisma.$queryRaw<Array<{ value: unknown }>>`
+      INSERT INTO site_settings (key, value, updated_at)
+      VALUES ('pos.offlineDevice', jsonb_build_object('deviceId', ${deviceId}, 'registeredAt', to_jsonb(now())), now())
+      ON CONFLICT (key) DO UPDATE SET updated_at = now()
+      WHERE site_settings.value->>'deviceId' = ${deviceId}
+      RETURNING value
+    `;
+    if (!rows.length) throw new ConflictException("Máy POS offline đã được đăng ký trên một thiết bị khác. Chỉ một máy được phép bán offline.");
+    return { authorized: true, deviceId, registeredAt: (rows[0].value as any)?.registeredAt ?? null };
+  }
+
+  async releaseOfflinePosDevice() {
+    await this.prisma.siteSetting.deleteMany({ where: { key: "pos.offlineDevice" } });
+    return { released: true };
+  }
+
+  async offlinePosStockReserves() {
+    const setting = await this.prisma.siteSetting.findUnique({ where: { key: "pos.offlineStockReserves" }, select: { value: true, updatedAt: true } });
+    const value = setting?.value as { reserves?: unknown } | undefined;
+    const reserves = value?.reserves && typeof value.reserves === "object" && !Array.isArray(value.reserves) ? value.reserves : {};
+    return { reserves, updatedAt: setting?.updatedAt ?? null };
+  }
+
+  async saveOfflinePosStockReserves(raw: unknown) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new BadRequestException("Danh sách tồn dự phòng theo SKU không hợp lệ.");
+    const requested = raw as Record<string, unknown>;
+    const entries = Object.entries(requested);
+    if (entries.length > 5000) throw new BadRequestException("Chỉ cấu hình tối đa 5.000 SKU trong một lần lưu.");
+    const normalized: Record<string, number> = {};
+    for (const [skuInput, value] of entries) {
+      const sku = skuInput.trim();
+      const count = Number(value);
+      if (!sku || !Number.isInteger(count) || count < 0 || count > 10000) throw new BadRequestException(`Số dự phòng của SKU ${sku || "không rõ"} phải là số nguyên từ 0 đến 10.000.`);
+      if (count > 0) normalized[sku] = count;
+    }
+    const products = await this.prisma.product.findMany({
+      where: { OR: [{ sku: { in: Object.keys(normalized) } }, { variants: { some: { sku: { in: Object.keys(normalized) } } } }] },
+      select: { id: true, sku: true, stock: true, stockKg: true, variants: { select: { sku: true, stock: true } }, sphereItems: { where: { status: "AVAILABLE" }, select: { weightKg: true } } },
+    });
+    const skuProduct = new Map<string, { product: typeof products[number]; stock: number }>();
+    for (const product of products) {
+      skuProduct.set(product.sku, { product, stock: product.stock });
+      for (const variant of product.variants) if (variant.sku) skuProduct.set(variant.sku, { product, stock: variant.stock });
+    }
+    const missing = Object.keys(normalized).filter((sku) => !skuProduct.has(sku));
+    if (missing.length) throw new BadRequestException(`Không tìm thấy SKU để cấu hình: ${missing.slice(0, 10).join(", ")}${missing.length > 10 ? "…" : ""}.`);
+    for (const [sku, count] of Object.entries(normalized)) {
+      const row = skuProduct.get(sku)!;
+      const hasVariants = row.product.variants.some((variant) => variant.sku === sku);
+      const sphereManaged = row.product.sphereItems.length > 0;
+      if (count > row.stock) throw new BadRequestException(`Tồn dự phòng ${sku} (${count}) vượt tồn hiện có (${row.stock}).`);
+      if (sphereManaged && count > row.product.sphereItems.length) throw new BadRequestException(`Tồn dự phòng ${sku} vượt số món cân kg đang sẵn có.`);
+      if (hasVariants && sku === row.product.sku) throw new BadRequestException(`SKU cha ${sku} có biến thể; hãy cấu hình dự phòng trên từng SKU biến thể.`);
+    }
+    for (const product of products) {
+      const variantReserveTotal = product.variants.reduce((sum, variant) => sum + (variant.sku ? normalized[variant.sku] || 0 : 0), 0);
+      if (variantReserveTotal > product.stock) throw new BadRequestException(`Tồn dự phòng các biến thể của ${product.sku} (${variantReserveTotal}) vượt tồn SKU cha (${product.stock}).`);
+    }
+    const setting = await this.prisma.siteSetting.upsert({
+      where: { key: "pos.offlineStockReserves" },
+      create: { key: "pos.offlineStockReserves", value: { reserves: normalized } },
+      update: { value: { reserves: normalized } },
+      select: { updatedAt: true },
+    });
+    this.publishCatalogChange("product", "updated");
+    return { reserves: normalized, updatedAt: setting.updatedAt };
   }
 
   async inventory() {
@@ -4264,10 +4368,15 @@ export class CommerceService implements OnModuleInit, OnModuleDestroy {
       requestedQrPayment: input.qrPayment === true,
       requestedPaid: input.paid === true,
     });
-    const orderStartedAt = new Date();
+    const offlineClientOrderId = trustedStoreSale ? String(input.offlineClientOrderId || "").trim().toLowerCase() : "";
+    const offlineCreatedAtInput = trustedStoreSale && offlineClientOrderId ? new Date(String(input.offlineCreatedAt || "")) : null;
+    const isOfflineQueuedOrder = Boolean(offlineClientOrderId && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(offlineClientOrderId));
+    if (offlineClientOrderId && !isOfflineQueuedOrder) throw new BadRequestException("Mã đơn POS offline không hợp lệ.");
+    if (isOfflineQueuedOrder && (!offlineCreatedAtInput || !Number.isFinite(offlineCreatedAtInput.getTime()) || offlineCreatedAtInput.getTime() > Date.now() + 5 * 60_000)) throw new BadRequestException("Thời điểm tạo đơn POS offline không hợp lệ.");
+    const orderStartedAt = isOfflineQueuedOrder ? offlineCreatedAtInput! : new Date();
     const qrPaymentWindow = qrPayment ? getQrPaymentWindow(orderStartedAt) : null;
     const inventoryReservationExpiresAt = qrPaymentWindow?.expiresAt ?? getInventoryReservationExpiry(method, paid, orderStartedAt);
-    const code = `GME-${orderStartedAt.getTime().toString(36).toUpperCase()}-${randomUUID().slice(0, 5).toUpperCase()}`;
+    const code = isOfflineQueuedOrder ? `OFF-${offlineClientOrderId.replace(/-/g, "").toUpperCase()}` : `GME-${orderStartedAt.getTime().toString(36).toUpperCase()}-${randomUUID().slice(0, 5).toUpperCase()}`;
     const customerId = String(authenticatedCustomerId || input.customerId || "");
     const idempotencyKey = String(idempotencyKeyInput || "").trim();
     if (!idempotencyKey) throw new BadRequestException("Thiếu mã chống tạo đơn trùng. Hãy tải lại màn hình rồi thử lại.");
@@ -4326,6 +4435,9 @@ export class CommerceService implements OnModuleInit, OnModuleDestroy {
       }
       const promotions = storeSale ? [] : await this.activeStorePromotions(tx);
       const orderVisibility = storeSale ? null : await this.storefrontProductVisibilityWhere();
+      const offlineReserveSetting = storeSale ? null : await tx.siteSetting.findUnique({ where: { key: "pos.offlineStockReserves" }, select: { value: true } });
+      const offlineReserves = ((offlineReserveSetting?.value as any)?.reserves || {}) as Record<string, unknown>;
+      const reserveForSku = (sku: string | null | undefined) => Math.max(0, Math.floor(Number(sku ? offlineReserves[sku] : 0) || 0));
       const placedItems: Array<{ productId: string; variantId: string | null; sphereItemId: string | null; productName: string; productSku: string; shape: string | null; quality: string | null; beadSize: string | null; carat: number | null; gemstoneQuality: string | null; quantity: number; quantityKg: number | null; unitPrice: number; lineTotal: number }> = [];
       const outboundItems = new Map<string, {
         productId: string;
@@ -4370,6 +4482,23 @@ export class CommerceService implements OnModuleInit, OnModuleDestroy {
         const quantity = Number(line.quantity);
         if (sphereItem && quantity !== 1) throw new BadRequestException(`Mỗi quả ${product.name} chỉ được đặt một lần.`);
         if (!Number.isInteger(quantity) || quantity < 1 || quantity > 99) throw new BadRequestException("Số lượng mỗi dòng phải từ 1 đến 99.");
+        if (!storeSale) {
+          if (sphereItem) {
+            const reserveCount = reserveForSku(product.sku);
+            const heldItems = reserveCount ? product.sphereItems.slice(-reserveCount) : [];
+            if (heldItems.some((item: any) => item.id === sphereItem.id)) throw new ConflictException(`Món ${product.name} được giữ riêng cho POS offline.`);
+            if (product.sphereItems.length - reserveCount < 1) throw new ConflictException(`Tồn ${product.name} đang được giữ cho POS offline.`);
+          } else if (variant) {
+            const variantReserve = reserveForSku(variant.sku);
+            const productReserve = product.variants.reduce((sum: number, row: any) => sum + reserveForSku(row.sku), 0);
+            if (variant.stock < variantReserve + quantity || product.stock < productReserve + quantity) {
+              throw new ConflictException(`Tồn SKU ${variant.sku || product.sku} có phần dự phòng cho POS offline; vui lòng giảm số lượng.`);
+            }
+          } else {
+            const reserve = reserveForSku(product.sku);
+            if (product.stock < reserve + quantity) throw new ConflictException(`Tồn SKU ${product.sku} có ${reserve} sản phẩm dự phòng cho POS offline; vui lòng giảm số lượng.`);
+          }
+        }
         const weightKg = sphereItem ? Number(sphereItem.weightKg) : null;
         const requestedWeightKg = line.quantityKg == null ? null : Number(line.quantityKg);
         if (sphereItem && requestedWeightKg != null && Math.abs(requestedWeightKg - weightKg!) > 0.0005) throw new BadRequestException(`Khối lượng quả ${product.name} vừa thay đổi. Hãy tải lại trang.`);
@@ -4401,15 +4530,18 @@ export class CommerceService implements OnModuleInit, OnModuleDestroy {
             stockBeforeKg = stockAfterKg + weightKg!;
             await tx.product.update({ where: { id: product.id }, data: { soldOutAt: stockAfter > 0 && stockAfterKg > 0 ? null : product.soldOutAt ?? new Date() } });
           } else if (variant) {
-            const updatedVariant = await tx.productPriceVariant.updateMany({ where: { id: variant.id, productId: product.id, stock: { gte: quantity } }, data: { stock: { decrement: quantity } } });
+            const variantReserve = storeSale ? 0 : reserveForSku(variant.sku);
+            const productReserve = storeSale ? 0 : product.variants.reduce((sum: number, row: any) => sum + reserveForSku(row.sku), 0);
+            const updatedVariant = await tx.productPriceVariant.updateMany({ where: { id: variant.id, productId: product.id, stock: { gte: quantity + variantReserve } }, data: { stock: { decrement: quantity } } });
             if (updatedVariant.count !== 1) throw new BadRequestException(`Tồn kho ${product.name} (${variantLabel}) vừa thay đổi hoặc không đủ. Tải lại và thử lại.`);
             const freshVariant = await tx.productPriceVariant.findUniqueOrThrow({ where: { id: variant.id }, select: { stock: true } });
             stockAfter = freshVariant.stock;
             stockBefore = stockAfter + quantity;
-            const updatedProduct = await tx.product.updateMany({ where: { id: product.id, stock: { gte: quantity } }, data: { stock: { decrement: quantity } } });
+            const updatedProduct = await tx.product.updateMany({ where: { id: product.id, stock: { gte: quantity + productReserve } }, data: { stock: { decrement: quantity } } });
             if (updatedProduct.count !== 1) throw new BadRequestException(`Tồn kho tổng của ${product.name} vừa thay đổi hoặc không đủ. Tải lại và thử lại.`);
           } else {
-            const updatedProduct = await tx.product.updateMany({ where: { id: product.id, stock: { gte: quantity } }, data: { stock: { decrement: quantity } } });
+            const productReserve = storeSale ? 0 : reserveForSku(product.sku);
+            const updatedProduct = await tx.product.updateMany({ where: { id: product.id, stock: { gte: quantity + productReserve } }, data: { stock: { decrement: quantity } } });
             if (updatedProduct.count !== 1) throw new BadRequestException(`Tồn kho ${product.name} vừa thay đổi hoặc không đủ. Tải lại và thử lại.`);
             const freshProduct = await tx.product.findUniqueOrThrow({ where: { id: product.id }, select: { stock: true } });
             stockAfter = freshProduct.stock;

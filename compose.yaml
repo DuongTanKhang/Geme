@@ -119,6 +119,7 @@ services:
       GEME_ORDER_EMAIL_API_KEY: ${GEME_ORDER_EMAIL_API_KEY:?Set GEME_ORDER_EMAIL_API_KEY in .env.docker}
       # POS365 credentials stay on the API container; never expose them to storefront/admin browsers.
       POS365_ENABLED: ${POS365_ENABLED:-false}
+      POS365_ORDER_SYNC_ENABLED: ${POS365_ORDER_SYNC_ENABLED:-false}
       POS365_API_BASE_URL: ${POS365_API_BASE_URL:-}
       POS365_USERNAME: ${POS365_USERNAME:-}
       POS365_PASSWORD: ${POS365_PASSWORD:-}

@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Header, Headers, NotFoundException, Param, Patch, Post, Query, Req, Res, Sse, UseGuards, applyDecorators } from "@nestjs/common";
+import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Header, Headers, NotFoundException, Param, Patch, Post, Put, Query, Req, Res, Sse, UseGuards, applyDecorators } from "@nestjs/common";
 import { AdminAuthGuard } from "../admin-auth/admin-auth.guard.js";
 import { AdminAuthService } from "../admin-auth/admin-auth.service.js";
 import { AdminPermissionService, RequireAdminPermissions, type AdminPermission } from "../admin-auth/admin-permissions.js";
@@ -171,6 +171,10 @@ export class CommerceController {
   @Post("loyalty/customers/:customerId/adjustment") @admin("customers.write") adjustLoyaltyPoints(@Req() request: AdminRequest, @Param("customerId") customerId: string, @Body() body: Record<string, unknown>) { return this.loyalty.adjustCustomer(customerId, body.points, body.note, request.adminIdentity); }
 
   @Get("orders") @admin("orders.read") orders(@Query() query: Record<string, string>) { return this.commerce.orders(query); }
+  @Post("admin/pos/offline-device") @admin("orders.write") claimOfflinePosDevice(@Body("deviceId") deviceId: unknown) { return this.commerce.claimOfflinePosDevice(deviceId); }
+  @Delete("admin/pos/offline-device") @admin("orders.write") releaseOfflinePosDevice() { return this.commerce.releaseOfflinePosDevice(); }
+  @Get("admin/pos/offline-stock-reserves") @admin("orders.read") offlinePosStockReserves() { return this.commerce.offlinePosStockReserves(); }
+  @Put("admin/pos/offline-stock-reserves") @admin("inventory.write") saveOfflinePosStockReserves(@Body("reserves") reserves: unknown) { return this.commerce.saveOfflinePosStockReserves(reserves); }
   @Get("admin/orders/:id/payment-qr") @admin("orders.read")
   @Header("Cache-Control", "private, no-store, max-age=0")
   async adminOrderPaymentQr(@Param("id") id: string) {

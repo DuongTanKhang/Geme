@@ -1,0 +1,12 @@
+{
+  "id": "/",
+  "name": "GEME Admin POS",
+  "short_name": "GEME POS",
+  "description": "GEME quản lý và bán hàng tại cửa hàng",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f5f7f5",
+  "theme_color": "#0f4c3a",
+  "lang": "vi"
+}

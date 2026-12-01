@@ -358,6 +358,7 @@ export class SePayService implements OnModuleInit, OnModuleDestroy {
   private async processEvent(id: string) {
     const event = await this.prisma.sePayWebhookEvent.findUnique({ where: { id } });
     if (!event) return;
+    let awaitingOfflineOrderSync = false;
     try {
       const idempotencyKey = `SEPAY_WEBHOOK_EVENT:${event.transactionId}`;
       const priorPayment = await this.prisma.payment.findUnique({ where: { idempotencyKey } });
@@ -395,6 +396,10 @@ export class SePayService implements OnModuleInit, OnModuleDestroy {
         WHERE regexp_replace(upper(code), '[^A-Z0-9]', '', 'g') = ${candidate}
         LIMIT 2
       `;
+      if (!matches.length && candidate.startsWith("OFF")) {
+        awaitingOfflineOrderSync = true;
+        throw new Error("Đơn POS offline chưa đồng bộ; SePay sẽ tự thử ghép lại sau.");
+      }
       if (matches.length !== 1) throw new NeedsReviewError(matches.length ? "Mã thanh toán khớp nhiều đơn hàng; cần kiểm tra thủ công." : "Không tìm thấy đơn hàng khớp mã thanh toán.");
 
       const order = await this.prisma.order.findUnique({
@@ -435,9 +440,9 @@ export class SePayService implements OnModuleInit, OnModuleDestroy {
       const message = error instanceof Error ? error.message : "Lỗi không xác định khi xử lý giao dịch SePay.";
       const needsReview = error instanceof NeedsReviewError || error instanceof BadRequestException || error instanceof ConflictException || (error instanceof HttpException && error.getStatus() < 500);
       const attempts = event.attempts;
-      const exhausted = attempts >= 10;
-      const status = needsReview || exhausted ? "REVIEW" : "RETRYING";
-      const delayMs = Math.min(30 * 60_000, 2_000 * 2 ** Math.min(attempts, 10));
+      const exhausted = attempts >= (awaitingOfflineOrderSync ? 1440 : 10);
+      const status = (needsReview && !awaitingOfflineOrderSync) || exhausted ? "REVIEW" : "RETRYING";
+      const delayMs = awaitingOfflineOrderSync ? 60_000 : Math.min(30 * 60_000, 2_000 * 2 ** Math.min(attempts, 10));
       await this.prisma.$transaction(async (tx) => {
         await tx.sePayWebhookEvent.update({
           where: { id },

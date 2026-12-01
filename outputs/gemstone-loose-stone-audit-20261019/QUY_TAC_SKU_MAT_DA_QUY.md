@@ -1,47 +1,67 @@
-# Quy tắc SKU riêng cho Mặt Đá Quý
+# Quy ước SKU và nhập kho Mặt Đá Quý
 
-Phạm vi: mặt đá rời/đá quý rời. Quy tắc này tách biệt với SKU Trang sức và Kiềng.
+Cập nhật: 27/11/2026
+Phạm vi: mặt đá quý rời trong nhóm dữ liệu 759 dòng SQL cũ.
+Đây là ghi chú quy tắc nghiệp vụ; các mục **Chờ xác nhận** chưa được tự áp dụng.
 
-## 1. Mã đơn vị tính
+## Đã chốt
 
-Chọn đúng một tiền tố theo đơn vị quản lý và tính giá của mặt đá:
+### Đơn vị bán
 
-| Mã | Đơn vị tính | Áp dụng khi |
-| --- | --- | --- |
-| `NCT` | Carat (`ct`) | Sản phẩm được quản lý hoặc tính giá theo carat. |
-| `NSG` | Gram (`g`) | Sản phẩm được quản lý hoặc tính giá theo gram. |
-| `NSC` | Viên | Sản phẩm được quản lý hoặc tính giá theo từng viên. |
+| Mã đầu SKU | Đơn vị |
+| --- | --- |
+| `NCT` | Carat |
+| `NSG` | Gram |
+| `NSC` | Viên/cái |
 
-Không chọn tiền tố theo cảm tính hoặc chỉ dựa vào tên loại đá. Nếu chưa xác định đơn vị tính từ dữ liệu nghiệp vụ, để chờ xác minh thay vì tự gán mã. Emerald trong danh sách hiện tại dùng `NCT` theo chỉ định.
+Mỗi sản phẩm/nhóm đá phải được gán đúng đơn vị trước khi tạo SKU.
 
-## 2. Các thành phần SKU
+### Cấu trúc SKU
 
-Mẫu mã:
-
-```text
-<Mã đơn vị><Mã đá><Mã dáng><Mã chất lượng><Mã size><Dài><Rộng>[-hậu tố trùng]
-```
-
-- **Mã đá:** dùng từ điển mã đá đã được GEME xác nhận. Emerald hiện dùng `EM`; loại đá chưa có mã thì chờ xác nhận, không tự viết tắt.
-- **Mã dáng:** Tròn `C`, Chữ nhật `R`, Oval `O`, Vuông `S`. Những dáng khác cần được xác nhận trước khi cấp mã.
-- **Mã chất lượng:** `4A` → `04`; tên không ghi cấp A → `01`. Danh sách Emerald tạm ánh xạ `5A` → `05` theo số cấp; cần xác minh nếu quy ước POS khác trước khi nhập.
-- **Mã size:** lấy số đo đầu tiên (chiều dài) theo milimét. Phần thập phân từ `0.8` trở lên làm tròn lên; dưới `0.8` lấy phần nguyên. Ví dụ `8 mm` → `S08`, `10.8 mm` → `S11`.
-- **Dài/rộng:** mọi SKU đều mang đủ hai số đo chính xác đến 0.1 mm. `L` là chiều dài, `W` là chiều rộng; phần số là số đo mm nhân 10 và điền đủ 3 chữ số. Ví dụ `10.8 × 8.5 mm` → `L108W085`.
-- **Trùng hoàn toàn:** nếu hai dòng có cùng đơn vị, loại đá, dáng, chất lượng, size, chiều dài và chiều rộng, giữ cả hai dòng và thêm hậu tố tuần tự `-01`, `-02` theo thứ tự ID nguồn. Không tự gộp/xóa bản ghi.
-
-### Ví dụ Emerald
-
-Mặt đá Emerald 4A, chữ nhật, kích thước `7 × 10 mm`:
+Mẫu thành phần đã chốt:
 
 ```text
-NCT + EM + R + 04 + S07 + L070W100
-= NCTEMR04S07L070W100
+<Mã đơn vị><Mã đá><Mã chất lượng><Mã dáng><Mã size>
 ```
 
-## 3. Thông số kỹ thuật
+Ví dụ người dùng đưa: `NCTFN05S06`; trong ví dụ, `NCT` là bán theo carat, `05` là chất lượng 5A, `S` là dáng vuông và `06` là size.
 
-Nhập chiều dài và chiều rộng vào hai trường thông số tương ứng. Nếu Admin lưu kích thước theo cm, đổi mm sang cm bằng cách chia 10; ví dụ `10.8 × 8.5 mm` thành dài `1.08 cm`, rộng `0.85 cm`. Không lấy giá trị đã làm tròn trong mã size để thay thế kích thước chính xác.
+> **Chưa tạo mã hàng loạt:** phần `FN` trong ví dụ chưa khớp với mô tả mã Garnet là `GN`. Cần chốt ví dụ đúng trước khi sinh SKU cho các dòng khác.
 
-## 4. Kiểm tra trước khi nhập kho
+### Xử lý SKU trùng
 
-Mỗi dòng phải có đơn vị tính, loại đá, dáng (nếu nhận diện được), chất lượng theo dữ liệu, chiều dài, chiều rộng và SKU duy nhất. Riêng danh sách Emerald cao cấp, nếu SQL cũ có giá bán thì giá nhập dự kiến bằng `giá bán / 3`, làm tròn đến đồng gần nhất; không có giá bán thì để trống. Quy tắc này chỉ tính đơn giá nhập, không suy ra số lượng hoặc carat. Khi thiếu số lượng/carat thì chưa lập phiếu nhập, chưa tăng tồn. Tên, ảnh và các dòng lịch sử không được tự gộp khi mã nguồn trùng.
+- Khi mã cơ sở bị trùng, lúc nhập kho bắt buộc nhập **chiều dài và chiều rộng** để phân biệt từng món.
+- Lưu cả hai số đo vào hồ sơ mặt đá; dữ liệu SQL cũ chủ yếu ghi kích thước theo mm.
+- Cách mã hóa kích thước vào SKU cuối cùng chưa chốt. DB GEME yêu cầu SKU duy nhất và POS365 đang ghép hàng theo SKU; không lưu hai sản phẩm với cùng một SKU.
+
+### Carat chưa có
+
+- Mỗi viên có carat riêng.
+- Nếu chưa cân được carat, để trường carat trống và đặt sản phẩm ở trạng thái **Bản nháp**.
+- Cập nhật carat thực tế sau; không lấy kích thước dài/rộng để suy ra carat.
+- Không tăng số carat tồn khi chưa có số đo.
+
+## Trạng thái local hiện tại
+
+- Có **27 mặt Emerald** đã được nhập trước đó, mỗi món tồn 1, có chiều dài/rộng nhưng chưa có carat.
+- 27 món này hiện đã được chuyển sang **Bản nháp** ở DB local; carat vẫn trống, tồn và phiếu nhập cũ được giữ nguyên.
+- SKU của 27 món vẫn đang theo mẫu cũ. Chưa đổi SKU vì các mã này đã đồng bộ POS365; đổi một bên sẽ làm lệch đối soát.
+- Chưa nhập thêm loại đá nào trong lượt rà soát này. Trong 759 dòng nguồn còn **732 dòng** chưa có trong GEME local.
+
+## Chờ người dùng xác nhận trước khi nhập tiếp
+
+1. Mã Garnet trong ví dụ là `GN` hay `FN`; ví dụ có phải là `NCTGN05S06` không?
+2. Loại đá nào trong 18 nhóm còn lại dùng `NCT`, `NSG`, hoặc `NSC`? Chỉ Emerald hiện có cấu hình `NCT` được xác nhận trong GEME.
+3. Topaz London, Topaz Swiss và White Topaz dùng chung mã đá `BT` hay cần mã riêng?
+4. Những hình dáng ngoài vuông `S`, chất lượng ngoài 5A `05`, và cách biểu diễn hai chiều dài/rộng trong SKU cần mã nào?
+5. SQL cũ không có số tồn; không tự suy ra số lượng nhập cho 732 dòng còn lại.
+
+Chỉ nhập dòng có đủ đơn vị, mã đá, chất lượng, dáng, size, chiều dài/rộng khi cần phân biệt và số lượng được người dùng chốt. Nếu thiếu riêng carat thì lưu carat trống và để nháp theo quy tắc trên. Với thông tin bắt buộc khác còn thiếu, dừng dòng đó để hỏi; không tự đặt mã hay số tồn.
+
+## Đối chiếu dữ liệu nguồn
+
+Danh sách nguồn có 759 dòng, 19 nhóm đá; toàn bộ thiếu SKU nguồn và `SizeID`. Có 738 dòng có dấu hiệu kích thước trong tên, 672 dòng có gợi ý hình dáng, 87 dòng chưa xác định được hình dáng, 39 dòng giá bán nguồn bằng 0. Tham khảo:
+
+- [Rà soát 759 mặt đá quý](README.md)
+- [Danh sách 759 sản phẩm nguồn](mat-da-quy-759-san-pham.csv)
+- [Gợi ý hình dáng theo từng sản phẩm](mat-da-quy-cut-goi-y-tung-san-pham.csv)

@@ -6,6 +6,7 @@ import "./social-workspace.css";
 export const metadata: Metadata = {
   title: "GEME Admin — Quản trị cửa hàng",
   description: "Bảng quản trị riêng cho cửa hàng GEME.",
+  manifest: "/manifest.webmanifest",
 };
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
