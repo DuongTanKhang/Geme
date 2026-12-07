@@ -48,9 +48,9 @@ export class InventoryManagementService {
     }
     const rows = await this.prisma.$queryRaw<Array<{ value: unknown }>>`
       INSERT INTO site_settings (key, value, updated_at)
-      VALUES ('pos.offlineDevice', jsonb_build_object('deviceId', ${deviceId}, 'registeredAt', to_jsonb(now())), now())
+      VALUES ('pos.offlineDevice', jsonb_build_object('deviceId', ${deviceId}::text, 'registeredAt', to_jsonb(now())), now())
       ON CONFLICT (key) DO UPDATE SET updated_at = now()
-      WHERE site_settings.value->>'deviceId' = ${deviceId}
+      WHERE site_settings.value->>'deviceId' = ${deviceId}::text
       RETURNING value
     `;
     if (!rows.length) throw new ConflictException("Máy POS offline đã được đăng ký trên một thiết bị khác. Chỉ một máy được phép bán offline.");

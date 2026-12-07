@@ -1,6 +1,6 @@
 import { BadRequestException } from "@nestjs/common";
 
-const ONLINE_PAYMENT_METHODS = new Set(["COD", "BANK_TRANSFER", "BANK_TRANSFER_QR", "MOMO", "CREDIT_CARD"]);
+const ONLINE_PAYMENT_METHODS = new Set(["COD", "BANK_TRANSFER_QR"]);
 
 function onlineOrderItems(body: Record<string, any>) {
   if (!body || typeof body !== "object" || Array.isArray(body)) throw new BadRequestException("Thông tin đặt hàng không hợp lệ.");
