@@ -139,14 +139,11 @@ function isGemstoneCut(category: AdminCategory, categories: AdminCategory[]) {
   return category.kind === "Đá quý" && categoryLevel(category) === 3 && parent?.kind === "Đá quý" && categoryLevel(parent) === 2;
 }
 
-const requiredJewelryChildSlugs = new Set(["nhan", "vong-tay", "mat-day-chuyen", "lac-tay"]);
-
-function isFixedJewelryCategory(category: AdminCategory, categories: AdminCategory[]) {
-  const level = categoryLevel(category);
-  if (category.kind !== "Trang sức") return false;
-  if (level === 1 && category.slug === "trang-suc") return true;
-  const root = categories.find((item) => item.kind === "Trang sức" && categoryLevel(item) === 1 && item.slug === "trang-suc");
-  return level === 2 && Boolean(root && category.parentId === root.id && requiredJewelryChildSlugs.has(category.slug));
+function isFixedPrimaryCategory(category: AdminCategory) {
+  if (categoryLevel(category) !== 1) return false;
+  return (category.kind === "Trang sức" && category.slug === "trang-suc")
+    || (category.kind === "Vật phẩm" && category.slug === "vat-pham")
+    || (category.kind === "Đá quý" && category.slug === "da-quy");
 }
 
 function categoryImageUrl(url?: string) {
@@ -175,7 +172,7 @@ export default function CategoriesWorkspace({ categories, onSave, onDelete, onNo
 
   const selected = categories.find((category) => category.id === selectedId);
   const category = draft ?? selected;
-  const categoryIsFixed = category ? isFixedJewelryCategory(category, categories) : false;
+  const categoryIsFixed = category ? isFixedPrimaryCategory(category) : false;
   const tabCounts = useMemo(() => ({ "Tất cả": categories.length, "Trang sức": categories.filter((item) => item.kind === "Trang sức").length, "Đá quý": categories.filter((item) => item.kind === "Đá quý").length, "Vật phẩm": categories.filter((item) => item.kind === "Vật phẩm").length }), [categories]);
   const tree = useMemo(() => {
     const query = search.trim().toLocaleLowerCase("vi");
@@ -226,15 +223,15 @@ export default function CategoriesWorkspace({ categories, onSave, onDelete, onNo
       onNotify("Danh mục đã ở cấp sâu nhất cho nhóm này.");
       return;
     }
-    const requestsJewelry = !parent && (kindFilter === "Tất cả" || kindFilter === "Trang sức");
-    const defaultJewelryRoot = requestsJewelry
-      ? categories.find((item) => item.kind === "Trang sức" && categoryLevel(item) === 1 && item.slug === "trang-suc" && item.status === "Hoạt động")
-      : undefined;
-    if (requestsJewelry && !defaultJewelryRoot) {
-      onNotify("Hãy hiện danh mục gốc Trang sức trước khi thêm danh mục con.");
+    const requestedKind = kindFilter === "Tất cả" ? undefined : kindFilter;
+    const defaultRoot = parent ? undefined : categories
+      .filter((item) => isFixedPrimaryCategory(item) && item.status === "Hoạt động" && (!requestedKind || item.kind === requestedKind))
+      .sort((left, right) => Number(left.sortOrder) - Number(right.sortOrder))[0];
+    if (!parent && !defaultRoot) {
+      onNotify("Hãy chọn nhóm ngành hàng đang hoạt động trước khi thêm danh mục con.");
       return;
     }
-    const effectiveParent = parent ?? defaultJewelryRoot;
+    const effectiveParent = parent ?? defaultRoot;
     const level = effectiveParent ? categoryLevel(effectiveParent) + 1 : 1;
     const next: AdminCategory = {
       id: `DM${String(Date.now()).slice(-6)}`,
@@ -274,7 +271,7 @@ export default function CategoriesWorkspace({ categories, onSave, onDelete, onNo
       return;
     }
     if (level === 1) {
-      setDraft({ ...category, level, parentId: undefined, usage: undefined, pricingMode: "FIXED", sortOrder: "1" });
+      onNotify("Các nhóm cấp 1 Trang sức, Vật phẩm và Đá quý là cố định; chỉ có thể ẩn hoặc hiện.");
       return;
     }
     const allowedParentLevel = level - 1;
@@ -349,8 +346,8 @@ export default function CategoriesWorkspace({ categories, onSave, onDelete, onNo
   };
 
   const deleteCategory = async (item: AdminCategory) => {
-    if (isFixedJewelryCategory(item, categories)) {
-      onNotify("Danh mục trang sức bắt buộc không được xóa; chỉ có thể ẩn hoặc hiện.");
+    if (isFixedPrimaryCategory(item)) {
+      onNotify("Ba danh mục cấp 1 Trang sức, Vật phẩm và Đá quý không thể xóa hoặc đổi cấu trúc; chỉ có thể ẩn hoặc hiện.");
       return;
     }
     const descendantIds = new Set<string>([item.id]);
@@ -375,8 +372,8 @@ export default function CategoriesWorkspace({ categories, onSave, onDelete, onNo
 
   const duplicate = async () => {
     if (!category) return;
-    if (isFixedJewelryCategory(category, categories)) {
-      onNotify("Danh mục trang sức bắt buộc không thể sao chép hoặc chỉnh sửa.");
+    if (isFixedPrimaryCategory(category)) {
+      onNotify("Danh mục cấp 1 cố định không thể sao chép hoặc chỉnh sửa; chỉ có thể ẩn hoặc hiện.");
       return;
     }
     const copy = { ...category, id: `DM${String(Date.now()).slice(-6)}`, name: `${category.name} (Bản sao)`, slug: `${category.slug}-ban-sao`, products: 0, sortOrder: `${category.sortOrder}.1` };
@@ -429,7 +426,7 @@ export default function CategoriesWorkspace({ categories, onSave, onDelete, onNo
 
       <section className="category-table-panel">
         <div className="category-toolbar"><div className="category-tabs" role="tablist" aria-label="Lọc loại danh mục">{(["Tất cả", "Trang sức", "Đá quý", "Vật phẩm"] as KindFilter[]).map((kind) => <button key={kind} role="tab" aria-selected={kindFilter === kind} className={kindFilter === kind ? "active" : ""} onClick={() => { setKindFilter(kind); setPage(1); }}>{kind === "Vật phẩm" ? "Vật Phẩm" : kind} <span>({tabCounts[kind]})</span></button>)}</div><div className="category-filters"><label className="category-search"><Icon name="search"/><input aria-label="Tìm kiếm danh mục" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Tìm kiếm danh mục..."/></label><button className="category-filter-button" aria-label="Bộ lọc" onClick={() => onNotify("Bộ lọc nâng cao sẽ được bổ sung khi kết nối dữ liệu.")}><Icon name="filter"/></button></div></div>
-        <div className="category-table-scroll"><table className="category-table"><thead><tr><th><input type="checkbox" aria-label="Chọn tất cả danh mục" checked={rows.length > 0 && rows.every(({ item }) => checked.includes(item.id))} onChange={(event) => setChecked(event.target.checked ? [...new Set([...checked, ...rows.map(({ item }) => item.id)])] : checked.filter((id) => !rows.some(({ item }) => item.id === id)))}/></th><th>Hình ảnh</th><th>Tên danh mục</th><th>Slug</th><th>Số sản phẩm</th><th>Trạng thái</th><th>Thứ tự</th><th>Thao tác</th></tr></thead><tbody>{rows.length ? rows.map(({ item, level }) => { const children = categories.some((candidate) => candidate.parentId === item.id); const descendants = new Set([item.id]); for (const parentId of descendants) categories.filter((candidate) => candidate.parentId === parentId).forEach((child) => descendants.add(child.id)); const dependentProducts = categories.filter((candidate) => descendants.has(candidate.id)).reduce((sum, candidate) => sum + candidate.products, 0); const cannotDelete = children || dependentProducts > 0 || isFixedJewelryCategory(item, categories); return <tr key={item.id} className={`category-level-${level} ${selectedId === item.id ? "selected" : ""} ${isFixedJewelryCategory(item, categories) ? "is-fixed-category" : ""}`} onClick={() => selectCategory(item)}><td onClick={(event) => event.stopPropagation()}><input type="checkbox" aria-label={`Chọn danh mục ${item.name}`} checked={checked.includes(item.id)} onChange={(event) => setChecked((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))}/></td><td><span className={`category-row-image category-row-placeholder ${level > 1 ? "child" : ""}`}>{item.image ? <img src={item.image} alt=""/> : <Icon name={item.kind === "Đá quý" ? "gem" : "tag"}/>}</span></td><td><div className={`category-name-block ${level > 1 ? "is-child" : ""} ${level === 3 ? "is-grandchild" : ""}`} style={{ paddingLeft: `${(level - 1) * 18}px` }}>{children ? <button className="category-tree-toggle" aria-label={collapsedIds.has(item.id) ? `Mở ${item.name}` : `Thu gọn ${item.name}`} aria-expanded={!collapsedIds.has(item.id)} onClick={(event) => { event.stopPropagation(); setCollapsedIds((current) => { const next = new Set(current); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next; }); }}>{collapsedIds.has(item.id) ? "▸" : "▾"}</button> : <span className="category-tree-spacer"/>}<strong>{item.name}</strong>{item.isHot && <b className="category-hot">HOT</b>}</div></td><td className="category-slug">{item.slug}</td><td>{item.products}</td><td><button className="category-status-toggle" aria-label={`${item.status === "Hoạt động" ? "Ẩn" : "Hiện"} ${item.name}`} title={`${item.status === "Hoạt động" ? "Ẩn" : "Hiện"} danh mục trên website`} onClick={(event) => { event.stopPropagation(); void toggleVisibility(item); }}><CategoryStatus status={item.status}/></button></td><td className="category-order-cell">{item.sortOrder}</td><td className="category-row-actions" onClick={(event) => event.stopPropagation()}><button aria-label={`Sửa ${item.name}`} onClick={() => selectCategory(item)}><Icon name="edit"/></button><button className="danger" aria-label={`Xóa danh mục ${item.name}`} title={cannotDelete ? "Không thể xóa khi còn sản phẩm hoặc danh mục con phụ thuộc" : "Xóa danh mục"} disabled={cannotDelete} onClick={() => void deleteCategory(item)}><Icon name="trash"/></button></td></tr>; }) : <tr><td className="category-empty" colSpan={8}>Không tìm thấy danh mục phù hợp.</td></tr>}</tbody></table></div>
+        <div className="category-table-scroll"><table className="category-table"><thead><tr><th><input type="checkbox" aria-label="Chọn tất cả danh mục" checked={rows.length > 0 && rows.every(({ item }) => checked.includes(item.id))} onChange={(event) => setChecked(event.target.checked ? [...new Set([...checked, ...rows.map(({ item }) => item.id)])] : checked.filter((id) => !rows.some(({ item }) => item.id === id)))}/></th><th>Hình ảnh</th><th>Tên danh mục</th><th>Slug</th><th>Số sản phẩm</th><th>Trạng thái</th><th>Thứ tự</th><th>Thao tác</th></tr></thead><tbody>{rows.length ? rows.map(({ item, level }) => { const children = categories.some((candidate) => candidate.parentId === item.id); const descendants = new Set([item.id]); for (const parentId of descendants) categories.filter((candidate) => candidate.parentId === parentId).forEach((child) => descendants.add(child.id)); const dependentProducts = categories.filter((candidate) => descendants.has(candidate.id)).reduce((sum, candidate) => sum + candidate.products, 0); const cannotDelete = children || dependentProducts > 0 || isFixedPrimaryCategory(item); return <tr key={item.id} className={`category-level-${level} ${selectedId === item.id ? "selected" : ""} ${isFixedPrimaryCategory(item) ? "is-fixed-category" : ""}`} onClick={() => selectCategory(item)}><td onClick={(event) => event.stopPropagation()}><input type="checkbox" aria-label={`Chọn danh mục ${item.name}`} checked={checked.includes(item.id)} onChange={(event) => setChecked((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))}/></td><td><span className={`category-row-image category-row-placeholder ${level > 1 ? "child" : ""}`}>{item.image ? <img src={item.image} alt=""/> : <Icon name={item.kind === "Đá quý" ? "gem" : "tag"}/>}</span></td><td><div className={`category-name-block ${level > 1 ? "is-child" : ""} ${level === 3 ? "is-grandchild" : ""}`} style={{ paddingLeft: `${(level - 1) * 18}px` }}>{children ? <button className="category-tree-toggle" aria-label={collapsedIds.has(item.id) ? `Mở ${item.name}` : `Thu gọn ${item.name}`} aria-expanded={!collapsedIds.has(item.id)} onClick={(event) => { event.stopPropagation(); setCollapsedIds((current) => { const next = new Set(current); if (next.has(item.id)) next.delete(item.id); else next.add(item.id); return next; }); }}>{collapsedIds.has(item.id) ? "▸" : "▾"}</button> : <span className="category-tree-spacer"/>}<strong>{item.name}</strong>{item.isHot && <b className="category-hot">HOT</b>}</div></td><td className="category-slug">{item.slug}</td><td>{item.products}</td><td><button className="category-status-toggle" aria-label={`${item.status === "Hoạt động" ? "Ẩn" : "Hiện"} ${item.name}`} title={`${item.status === "Hoạt động" ? "Ẩn" : "Hiện"} danh mục trên website`} onClick={(event) => { event.stopPropagation(); void toggleVisibility(item); }}><CategoryStatus status={item.status}/></button></td><td className="category-order-cell">{item.sortOrder}</td><td className="category-row-actions" onClick={(event) => event.stopPropagation()}><button aria-label={`Sửa ${item.name}`} onClick={() => selectCategory(item)}><Icon name="edit"/></button><button className="danger" aria-label={`Xóa danh mục ${item.name}`} title={cannotDelete ? "Không thể xóa khi còn sản phẩm hoặc danh mục con phụ thuộc" : "Xóa danh mục"} disabled={cannotDelete} onClick={() => void deleteCategory(item)}><Icon name="trash"/></button></td></tr>; }) : <tr><td className="category-empty" colSpan={8}>Không tìm thấy danh mục phù hợp.</td></tr>}</tbody></table></div>
         <div className="category-pagination"><span>Hiển thị {rows.length} danh mục · {tree.rootCount} danh mục cấp 1{checked.length > 0 && ` · Đã chọn ${checked.length}`}</span><div><button aria-label="Trang trước" disabled={page === 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>‹</button>{Array.from({ length: pages }, (_, index) => index + 1).map((number) => <button key={number} className={number === page ? "current" : ""} onClick={() => setPage(number)}>{number}</button>)}<button aria-label="Trang sau" disabled={page === pages} onClick={() => setPage((value) => Math.min(pages, value + 1))}>›</button><select value={pageSize} aria-label="Số danh mục cấp 1 mỗi trang" onChange={() => setPage(1)}><option value={10}>10 nhóm / trang</option></select></div></div>
       </section>
     </main>

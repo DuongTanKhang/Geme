@@ -99,7 +99,7 @@ export function ContactForm({ supportEmail }: { supportEmail: string }) {
       </>}
       <label className="contact-honeypot" aria-hidden="true" tabIndex={-1}>Website<input name="website" type="text" autoComplete="off" tabIndex={-1} /></label>
       <button className="contact-submit" type="submit" disabled={submitting || !sessionResolved}>{submitting ? "Đang gửi…" : "Gửi tin nhắn"} <span aria-hidden="true">→</span></button>
-      {message && <p className={`contact-form-note${sent ? " contact-form-success" : ""}`} role="status">{message}{!sent && <> Bạn cũng có thể <a href={`mailto:${supportEmail}`}>gửi email cho GEME</a>.</>}</p>}
+      {message && <p className={`contact-form-note${sent ? " contact-form-success" : ""}`} role="status">{message}{!sent && supportEmail && <> Bạn cũng có thể <a href={`mailto:${supportEmail}`}>gửi email cho GEME</a>.</>}</p>}
     </div>
   </form>;
 }

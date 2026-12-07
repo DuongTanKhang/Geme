@@ -24,9 +24,13 @@ type Banner = {
 type FooterLink = { label: string; href: string };
 type FooterContent = {
   brandDescription: string;
+  businessName: string;
+  taxId: string;
   address: string;
+  addressNote: string;
   phone: string;
   email: string;
+  emailResponseNote: string;
   openingHours: string;
   aboutLinks: FooterLink[];
   supportLinks: FooterLink[];
@@ -246,18 +250,22 @@ const loginBannerFallback: Banner = {
 };
 
 const defaultFooter: FooterContent = {
-  brandDescription: "Natural Gemstones · Fine Jewelry · For You",
+  brandDescription: "",
+  businessName: "",
+  taxId: "",
   address: "",
+  addressNote: "",
   phone: "",
-  email: "support@geme.vn",
-  openingHours: "08:00 - 22:00 (Tất cả các ngày)",
-  aboutLinks: [{ label: "Câu chuyện thương hiệu", href: "/ve-geme" }, { label: "Cẩm nang đá quý", href: "/cam-nang-da-quy" }, { label: "Chính sách bảo mật", href: "/ve-geme" }, { label: "Điều khoản sử dụng", href: "/ve-geme" }, { label: "Liên hệ", href: "/lien-he" }],
-  supportLinks: [{ label: "Hướng dẫn mua hàng", href: "/san-pham" }, { label: "Chính sách đổi trả", href: "/san-pham" }, { label: "Bảo hành & chăm sóc", href: "/san-pham" }, { label: "Câu hỏi thường gặp", href: "/san-pham" }],
-  socialLinks: [{ label: "Facebook", href: "" }, { label: "Instagram", href: "" }, { label: "TikTok", href: "" }, { label: "YouTube", href: "" }],
-  paymentMethods: ["VISA", "Mastercard", "MoMo", "ZaloPay"],
+  email: "",
+  emailResponseNote: "",
+  openingHours: "",
+  aboutLinks: [],
+  supportLinks: [],
+  socialLinks: [],
+  paymentMethods: [],
   logoImageUrl: "",
   backgroundImageUrl: "",
-  copyright: "© 2025 GEME. All rights reserved.",
+  copyright: "",
 };
 
 function normalizeBanners(value: unknown): Banner[] {
@@ -286,7 +294,27 @@ function normalizeBanners(value: unknown): Banner[] {
 
 function normalizeFooter(value: unknown): FooterContent {
   const record = value && typeof value === "object" ? value as Partial<FooterContent> : {};
-  return { ...defaultFooter, ...record, aboutLinks: Array.isArray(record.aboutLinks) ? record.aboutLinks : defaultFooter.aboutLinks, supportLinks: Array.isArray(record.supportLinks) ? record.supportLinks : defaultFooter.supportLinks, socialLinks: Array.isArray(record.socialLinks) ? record.socialLinks : defaultFooter.socialLinks, paymentMethods: Array.isArray(record.paymentMethods) ? record.paymentMethods : defaultFooter.paymentMethods };
+  const text = (key: keyof FooterContent) => typeof record[key] === "string" ? String(record[key]) : "";
+  return {
+    ...defaultFooter,
+    ...record,
+    brandDescription: text("brandDescription"),
+    businessName: text("businessName"),
+    taxId: text("taxId"),
+    address: text("address"),
+    addressNote: text("addressNote"),
+    phone: text("phone"),
+    email: text("email"),
+    emailResponseNote: text("emailResponseNote"),
+    openingHours: text("openingHours"),
+    logoImageUrl: text("logoImageUrl"),
+    backgroundImageUrl: text("backgroundImageUrl"),
+    copyright: text("copyright"),
+    aboutLinks: Array.isArray(record.aboutLinks) ? record.aboutLinks : [],
+    supportLinks: Array.isArray(record.supportLinks) ? record.supportLinks : [],
+    socialLinks: Array.isArray(record.socialLinks) ? record.socialLinks : [],
+    paymentMethods: Array.isArray(record.paymentMethods) ? record.paymentMethods : [],
+  };
 }
 
 function apiImageUrl(url: string) {
@@ -652,8 +680,10 @@ export default function BannerFooterWorkspace({ onNotify }: { onNotify: (message
       </aside>
     </div> : tab === "footer" ? <div className="bf-footer-editor">
       <div className="bf-footer-grid">
-        <section className="bf-footer-card"><div className="bf-footer-card-heading"><div><h2>Thông tin liên hệ</h2><p>Hiển thị dưới chân tất cả trang.</p></div></div>
-          {([["Địa chỉ", "address"], ["Hotline", "phone"], ["Email", "email"], ["Thời gian làm việc", "openingHours"]] as const).map(([label, key]) => <label className="bf-field" key={key}><span>{label}</span><input value={footer[key]} onChange={(event) => setFooter((old) => ({ ...old, [key]: event.target.value }))}/></label>)}
+        <section className="bf-footer-card"><div className="bf-footer-card-heading"><div><h2>Thông tin liên hệ</h2><p>Thông tin liên hệ hiển thị dưới chân trang; tên pháp nhân và MST chỉ lưu nội bộ, không công khai.</p></div></div>
+          <label className="bf-field"><span>Tên pháp nhân</span><input value={footer.businessName} onChange={(event) => setFooter((old) => ({ ...old, businessName: event.target.value }))}/></label>
+          <label className="bf-field"><span>Mã số thuế</span><input value={footer.taxId} onChange={(event) => setFooter((old) => ({ ...old, taxId: event.target.value }))}/></label>
+          {([["Địa chỉ", "address"], ["Ghi chú địa chỉ", "addressNote"], ["Hotline", "phone"], ["Email", "email"], ["Ghi chú phản hồi email", "emailResponseNote"], ["Thời gian làm việc", "openingHours"]] as const).map(([label, key]) => <label className="bf-field" key={key}><span>{label}</span><input value={footer[key]} onChange={(event) => setFooter((old) => ({ ...old, [key]: event.target.value }))}/></label>)}
           <label className="bf-field"><span>Mô tả thương hiệu</span><input value={footer.brandDescription} onChange={(event) => setFooter((old) => ({ ...old, brandDescription: event.target.value }))}/></label>
           <label className="bf-field"><span>Bản quyền</span><input value={footer.copyright} onChange={(event) => setFooter((old) => ({ ...old, copyright: event.target.value }))}/></label>
         </section>

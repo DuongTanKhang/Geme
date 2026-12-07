@@ -215,7 +215,7 @@ function ShopCategoryMenu({ roots, categories, compact = false, editorialMedia, 
     return rank(left) - rank(right) || (left.sortOrder ?? 0) - (right.sortOrder ?? 0) || left.name.localeCompare(right.name, "vi");
   });
 
-  return <div className={`shop-mega-grid${compact ? " is-compact" : ""}`}>
+  return <div className={`shop-mega-grid${compact ? " is-compact" : ""}${editorialMedia.enabled ? " has-editorial" : ""}`} style={{ "--shop-menu-root-count": Math.max(1, orderedRoots.length) } as CSSProperties}>
     {orderedRoots.map((root) => {
       // Show only the categories directly under each primary category. Nested
       // subcategories (for example Charm đá under Charm) stay out of this menu.

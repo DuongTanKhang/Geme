@@ -105,12 +105,13 @@ function safeFacebookMessengerHref(value: unknown) {
 export default async function ContactPage() {
   const { settings } = await getStoreSiteSettings();
   const footer = asRecord(settings.footerContent);
-  const address = displayText(settings.address ?? footer.address);
-  const addressNote = displayText(settings.addressNote ?? footer.addressNote);
-  const phone = displayText(settings.phone ?? footer.phone);
-  const email = displayText(settings.supportEmail ?? footer.email) || "support@geme.vn";
-  const supportHours = displayText(settings.openingHours ?? footer.openingHours) || "08:00 - 22:00 (Tất cả các ngày)";
-  const socials = socialItems(footer.socialLinks ?? settings.socialLinks);
+  const address = displayText(footer.address);
+  const addressNote = displayText(footer.addressNote);
+  const phone = displayText(footer.phone);
+  const email = displayText(footer.email);
+  const emailResponseNote = displayText(footer.emailResponseNote);
+  const supportHours = displayText(footer.openingHours);
+  const socials = socialItems(footer.socialLinks);
   const zaloUrl = zaloHref(phone);
   const facebookChatUrl = safeFacebookMessengerHref(settings.facebookMessengerUrl) || facebookMessageHref(socials);
   const otherSocials = socials.filter((item) => !/facebook|messenger/i.test(item.label));
@@ -121,7 +122,7 @@ export default async function ContactPage() {
     { icon: "gem", title: "Thông tin sản phẩm", copy: "Chất liệu, ý nghĩa, cách bảo quản...", href: "/san-pham" },
     { icon: "shield", title: "Chính sách mua hàng", copy: "Đặt hàng, thanh toán, giao hàng...", href: "/san-pham" },
     { icon: "return", title: "Đổi trả & bảo hành", copy: "Quy định đổi trả, bảo hành sản phẩm...", href: "/san-pham" },
-    { icon: "help", title: "Câu hỏi thường gặp", copy: "Giải đáp các thắc mắc phổ biến...", href: `mailto:${email}` },
+    { icon: "help", title: "Câu hỏi thường gặp", copy: "Giải đáp các thắc mắc phổ biến...", href: email ? `mailto:${email}` : "/lien-he#contact-form" },
   ];
 
   return <><SiteHeader /><main className="contact-page">
@@ -133,20 +134,20 @@ export default async function ContactPage() {
     <section className="contact-main contact-container" aria-label="Thông tin và biểu mẫu liên hệ">
       <div className="contact-information"><div className="contact-section-heading"><h2>Thông tin liên hệ</h2><p>Kết nối với GEME qua các kênh dưới đây.</p></div>
         <div className="contact-details">
-          <article className="contact-detail"><span className="contact-detail-icon"><ContactIcon name="location" /></span><div><h3>Địa chỉ</h3><p>{address || "Địa chỉ cửa hàng chưa được cấu hình."}</p><p className="contact-detail-note">{addressNote || (address ? "Vui lòng liên hệ trước khi ghé thăm." : "Vui lòng xác nhận địa điểm với GEME trước khi ghé thăm.")}</p></div></article>
+          <article className="contact-detail"><span className="contact-detail-icon"><ContactIcon name="location" /></span><div><h3>Địa chỉ</h3><p>{address || "Chưa có địa chỉ được cấu hình."}</p>{addressNote && <p className="contact-detail-note">{addressNote}</p>}</div></article>
           <article className="contact-detail"><span className="contact-detail-icon"><ContactIcon name="phone" /></span><div><h3>Điện thoại</h3><p>{phone ? <a href={`tel:${phone.replace(/[^+\d]/g, "")}`}>{phone}</a> : "Số điện thoại chưa được cấu hình."}</p><p className="contact-detail-note">{supportHours}</p></div></article>
-          <article className="contact-detail"><span className="contact-detail-icon"><ContactIcon name="mail" /></span><div><h3>Email</h3><p><a href={`mailto:${email}`}>{email}</a></p><p className="contact-detail-note">Phản hồi trong vòng 24h</p></div></article>
+          <article className="contact-detail"><span className="contact-detail-icon"><ContactIcon name="mail" /></span><div><h3>Email</h3><p>{email ? <a href={`mailto:${email}`}>{email}</a> : "Chưa có email được cấu hình."}</p>{emailResponseNote && <p className="contact-detail-note">{emailResponseNote}</p>}</div></article>
           <article className="contact-detail contact-detail-social"><span className="contact-detail-icon"><ContactIcon name="chat" /></span><div><h3>Mạng xã hội</h3><div className="contact-social-actions">
             {zaloUrl ? <a className="contact-social-action" href={zaloUrl} aria-label="Mở cuộc trò chuyện Zalo với GEME" target="_blank" rel="noopener noreferrer"><SocialIcon label="Zalo" /><span>Zalo</span></a> : <span className="contact-social-action is-disabled" title="Cấu hình số điện thoại trong Cài đặt quản trị để bật Zalo" aria-disabled="true"><SocialIcon label="Zalo" /><span>Zalo</span></span>}
             {facebookChatUrl ? <a className="contact-social-action" href={facebookChatUrl} aria-label="Nhắn tin cho GEME trên Facebook" target="_blank" rel="noopener noreferrer"><SocialIcon label="Facebook" /><span>Facebook</span></a> : <span className="contact-social-action is-disabled" title="Cấu hình link trang Facebook trong Cài đặt → Banner & Footer để bật Messenger" aria-disabled="true"><SocialIcon label="Facebook" /><span>Facebook</span></span>}
-          </div>{otherSocials.length > 0 && <div className="contact-socials">{otherSocials.map((item) => <a href={item.href} aria-label={item.label} key={`${item.label}-${item.href}`} target="_blank" rel="noopener noreferrer"><SocialIcon label={item.label} /></a>)}</div>}{!zaloUrl || !facebookChatUrl ? <p className="contact-detail-note">{!zaloUrl ? "Cấu hình số điện thoại trong Cài đặt quản trị để bật Zalo. " : ""}{!facebookChatUrl ? "Nhập link trang Facebook trong Cài đặt → Banner & Footer để bật Messenger." : ""}</p> : null}</div></article>
+          </div>{otherSocials.length > 0 && <div className="contact-socials">{otherSocials.map((item) => <a href={item.href} aria-label={item.label} key={`${item.label}-${item.href}`} target="_blank" rel="noopener noreferrer"><SocialIcon label={item.label} /></a>)}</div>}</div></article>
         </div>
       </div>
       <ContactForm supportEmail={email} />
     </section>
 
     <section className="contact-location" id="vi-tri" aria-labelledby="contact-location-title">
-      <div className="contact-location-heading contact-container"><h2 id="contact-location-title">Vị trí của chúng tôi</h2><div><p>{address || "Địa chỉ cửa hàng chưa được cấu hình."}</p><p>{addressNote || "Vui lòng liên hệ trước khi đến để được hỗ trợ tốt nhất."}</p></div>{directionsUrl ? <a href={directionsUrl} target="_blank" rel="noreferrer">Xem đường đi <span aria-hidden="true">→</span></a> : <span className="contact-directions-unavailable">Chưa có địa chỉ bản đồ</span>}</div>
+      <div className="contact-location-heading contact-container"><h2 id="contact-location-title">Vị trí của chúng tôi</h2><div><p>{address || "Địa chỉ cửa hàng chưa được cấu hình."}</p>{addressNote && <p>{addressNote}</p>}</div>{directionsUrl ? <a href={directionsUrl} target="_blank" rel="noreferrer">Xem đường đi <span aria-hidden="true">→</span></a> : <span className="contact-directions-unavailable">Chưa có địa chỉ bản đồ</span>}</div>
       {mapEmbedUrl ? <iframe className="contact-map" title="Bản đồ địa chỉ GEME" src={mapEmbedUrl} loading="lazy" referrerPolicy="no-referrer-when-downgrade" /> : <div className="contact-map contact-map-empty" role="status"><p>Bản đồ sẽ hiển thị sau khi GEME cấu hình địa chỉ chính xác.</p></div>}
     </section>
 
