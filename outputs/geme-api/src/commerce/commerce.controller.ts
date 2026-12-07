@@ -4,6 +4,7 @@ import { AdminAuthService } from "../admin-auth/admin-auth.service.js";
 import { AdminPermissionService, RequireAdminPermissions, type AdminPermission } from "../admin-auth/admin-permissions.js";
 import type { AdminIdentity } from "../admin-auth/admin-auth.service.js";
 import { CommerceService } from "./commerce.service.js";
+import { InventoryReadService } from "./inventory-read.service.js";
 import { onlineOrderInput, onlineOrderQuoteInput } from "./online-order-input.js";
 import { MediaAssetsService } from "../media/media-assets.service.js";
 import { SePayBankAccountService } from "../sepay/sepay-bank-account.service.js";
@@ -21,7 +22,7 @@ const admin = (...permissions: AdminPermission[]) => permissions.length
 
 @Controller()
 export class CommerceController {
-  constructor(private readonly commerce: CommerceService, private readonly adminAuth: AdminAuthService, private readonly adminPermissions: AdminPermissionService, private readonly mediaStore: MediaAssetsService, private readonly sepayBankAccount: SePayBankAccountService, private readonly loyalty: LoyaltyService) {}
+  constructor(private readonly commerce: CommerceService, private readonly adminAuth: AdminAuthService, private readonly adminPermissions: AdminPermissionService, private readonly mediaStore: MediaAssetsService, private readonly sepayBankAccount: SePayBankAccountService, private readonly loyalty: LoyaltyService, private readonly inventoryRead: InventoryReadService) {}
 
   @Get("categories/public")
   @Header("Cache-Control", "no-store")
@@ -144,11 +145,11 @@ export class CommerceController {
     return needsFullCatalog;
   }
 
-  @Get("inventory/list") @admin("inventory.read") inventoryProductPage(@Query() query: Record<string, string>) { return this.commerce.inventoryProductPage(query); }
-  @Get("inventory") @admin("inventory.read") inventory() { return this.commerce.inventory(); }
-  @Get("inventory/movements") @admin("inventory.read") inventoryMovements(@Query("limit") limit?: string) { return this.commerce.inventoryMovements(limit); }
-  @Get("inventory/sku-rules") @admin("inventory.read") inventorySkuRules() { return this.commerce.inventorySkuRules(); }
-  @Get("inventory/spheres/catalog") @admin("inventory.read") sphereInventoryCatalog() { return this.commerce.sphereInventoryCatalog(); }
+  @Get("inventory/list") @admin("inventory.read") inventoryProductPage(@Query() query: Record<string, string>) { return this.inventoryRead.inventoryProductPage(query); }
+  @Get("inventory") @admin("inventory.read") inventory() { return this.inventoryRead.inventory(); }
+  @Get("inventory/movements") @admin("inventory.read") inventoryMovements(@Query("limit") limit?: string) { return this.inventoryRead.inventoryMovements(limit); }
+  @Get("inventory/sku-rules") @admin("inventory.read") inventorySkuRules() { return this.inventoryRead.inventorySkuRules(); }
+  @Get("inventory/spheres/catalog") @admin("inventory.read") sphereInventoryCatalog() { return this.inventoryRead.sphereInventoryCatalog(); }
   @Patch("inventory/sku-rules") @admin("inventory.write") saveInventorySkuRules(@Body() body: Record<string, any>) { return this.commerce.saveInventorySkuRules(body); }
   @Get("inventory/sku-next") @admin("inventory.read") nextInventorySku(@Query("categoryId") categoryId?: string, @Query("materialOptionId") materialOptionId?: string, @Query("sequence") sequence?: string, @Query("bangleShape") bangleShape?: string, @Query("bangleQuality") bangleQuality?: string, @Query("bangleSizeMm") bangleSizeMm?: string) { return this.commerce.nextInventorySku(categoryId || "", materialOptionId, sequence, { bangleShape, bangleQuality, bangleSizeMm }); }
   @Get("inventory/receipts/next-number") @admin("inventory.read") nextInventoryReceiptNumber(@Query("date") date?: string) { return this.commerce.nextInventoryReceiptNumber(date); }

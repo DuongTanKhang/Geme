@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import type { StoreProduct } from "../lib/store-api";
 import type { StorePromotion } from "../lib/store-api";
 import { formatStorePrice } from "../lib/store-format";
@@ -169,16 +170,16 @@ export function StoreProductCard({ product, promotions, compact = false, priorit
       </button>)}
     </div>}
     {favoriteError && <span className="product-favorite-feedback" role="status">{favoriteError}</span>}
-    <a className={`${photoClass}${secondaryImage ? " has-secondary-image" : ""}`} href={`/san-pham/${encodeURIComponent(product.slug)}`} aria-label={`Xem ${product.name}${product.isPremiumGemstone ? " — Hàng cao cấp, liên hệ GEME" : soldOut ? " — Hết hàng" : ""}`}>
+    <Link className={`${photoClass}${secondaryImage ? " has-secondary-image" : ""}`} href={`/san-pham/${encodeURIComponent(product.slug)}`} prefetch aria-label={`Xem ${product.name}${product.isPremiumGemstone ? " — Hàng cao cấp, liên hệ GEME" : soldOut ? " — Hết hàng" : ""}`}>
       {product.coverVideoUrl
         ? <ViewportVideo className="product-card-image product-cover-video" src={product.coverVideoUrl} poster={image} ariaLabel={`${product.name} · video bìa`} />
         : <Image className="product-card-image product-card-image-primary" src={imageSrc} alt={product.images[0]?.alt || product.name} fill sizes={compact ? "(max-width: 640px) 48vw, (max-width: 900px) 31vw, (max-width: 1440px) 24vw, 360px" : "(max-width: 640px) 48vw, (max-width: 1024px) 33vw, 25vw"} quality={80} loading={priority ? "eager" : "lazy"} fetchPriority={priority ? "high" : undefined} unoptimized={isStoreMediaProxyUrl(imageSrc)} />}
       {secondaryImage && secondaryImageSrc && <Image className="product-card-image product-card-image-secondary" src={secondaryImageSrc} alt={secondaryImage.alt || `${product.name} — ảnh thứ hai`} fill sizes={compact ? "(max-width: 640px) 48vw, (max-width: 900px) 31vw, (max-width: 1440px) 24vw, 360px" : "(max-width: 640px) 48vw, (max-width: 1024px) 33vw, 25vw"} quality={75} loading="lazy" unoptimized={isStoreMediaProxyUrl(secondaryImageSrc)} />}
       {product.kind === "GEMSTONE" && product.isPremiumGemstone ? <span className="catalog-badge catalog-badge-premium">Hàng cao cấp</span> : soldOut ? <span className="catalog-badge catalog-badge-sold-out">Hết hàng</span> : (product.newLabelActive ?? product.isNew) && <span className="catalog-badge">Mới</span>}
-    </a>
+    </Link>
     <div className={compact ? "product-meta" : "catalog-product-meta"}>
       <div>
-        <a href={`/san-pham/${encodeURIComponent(product.slug)}`} className={nameClass}>{product.name}</a>
+        <Link href={`/san-pham/${encodeURIComponent(product.slug)}`} prefetch className={nameClass}>{product.name}</Link>
         <div className={`store-product-prices${hasDiscount ? " has-promotion" : ""}`}>
           {hasDiscount && <span className="store-product-discount">−{new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 }).format(discountPercent)}%</span>}
           <strong className={compact ? "product-price" : undefined}>{salePrice ? `${product.hasWeightItems ? "Từ " : ""}${formatStorePrice(salePrice)}` : "Liên hệ"}</strong>
@@ -197,12 +198,93 @@ export function StoreProductGrid({ products, promotions = [], connected = true, 
   compact?: boolean;
   emptyMessage?: string;
 }) {
+  const gridRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const grid = gridRef.current;
+    if (compact || !grid || products.length < 2) return;
+    const network = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    if (network?.saveData || network?.effectiveType === "slow-2g" || network?.effectiveType === "2g") return;
+
+    // Warm the first three rows, in document order and one request at a time.
+    // Remaining images stay browser-lazy-loaded as the customer scrolls.
+    const queue = Array.from(grid.querySelectorAll<HTMLImageElement>(".product-card-image-primary")).slice(0, 12);
+    if (queue.length < 2) return;
+
+    let cancelled = false;
+    let started = false;
+    let index = 0;
+    let activeImage: HTMLImageElement | null = null;
+    let startTimer: number | undefined;
+    let nextTimer: number | undefined;
+    let requestTimeout: number | undefined;
+
+    const runNext = () => {
+      if (cancelled || document.hidden || activeImage) return;
+      while (index < queue.length) {
+        const sourceImage = queue[index++];
+        if (sourceImage.complete && sourceImage.naturalWidth > 0) continue;
+        const source = sourceImage.currentSrc || sourceImage.src;
+        if (!source || source.startsWith("data:") || source.startsWith("blob:")) continue;
+
+        const warmImage = new window.Image();
+        activeImage = warmImage;
+        warmImage.decoding = "async";
+        warmImage.fetchPriority = "low";
+        const finish = () => {
+          if (activeImage !== warmImage) return;
+          activeImage = null;
+          if (requestTimeout) window.clearTimeout(requestTimeout);
+          if (!cancelled) nextTimer = window.setTimeout(runNext, 180);
+        };
+        warmImage.onload = finish;
+        warmImage.onerror = finish;
+        requestTimeout = window.setTimeout(() => {
+          if (activeImage !== warmImage) return;
+          warmImage.onload = null;
+          warmImage.onerror = null;
+          warmImage.removeAttribute("src");
+          finish();
+        }, 15_000);
+        warmImage.src = source;
+        return;
+      }
+    };
+
+    const start = () => {
+      if (cancelled || started) return;
+      started = true;
+      // Let the visible page and its priority images settle before warming.
+      startTimer = window.setTimeout(runNext, 1_200);
+    };
+    const onVisibilityChange = () => {
+      if (!document.hidden && started && !activeImage) runNext();
+    };
+
+    if (document.readyState === "complete") start();
+    else window.addEventListener("load", start, { once: true });
+    document.addEventListener("visibilitychange", onVisibilityChange);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener("load", start);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      if (startTimer) window.clearTimeout(startTimer);
+      if (nextTimer) window.clearTimeout(nextTimer);
+      if (requestTimeout) window.clearTimeout(requestTimeout);
+      if (activeImage) {
+        activeImage.onload = null;
+        activeImage.onerror = null;
+      }
+    };
+  }, [compact, products]);
+
   if (!products.length) {
     return <div className={compact ? "product-empty-state" : "catalog-empty"} role="status">
       <p>{connected ? emptyMessage || "Chưa có sản phẩm đang bán." : "Chưa kết nối được cửa hàng. Vui lòng thử lại sau."}</p>
     </div>;
   }
-  return <div className={compact ? "product-grid" : "catalog-product-grid"}>
+  return <div ref={gridRef} className={compact ? "product-grid" : "catalog-product-grid"}>
     {products.map((product, index) => <StoreProductCard key={product.id} product={product} promotions={promotions} compact={compact} priority={index < 2} />)}
   </div>;
 }

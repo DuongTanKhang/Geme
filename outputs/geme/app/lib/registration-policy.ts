@@ -15,3 +15,7 @@ export function canRegisterWithPrivacyPolicy(value: unknown): value is Registrat
     && typeof policy.content === "string"
     && policy.content.trim().length > 0;
 }
+
+export function canSubmitRegistration(consent: unknown, policy: unknown): policy is RegistrationPrivacyPolicy {
+  return consent === true && canRegisterWithPrivacyPolicy(policy);
+}

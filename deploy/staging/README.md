@@ -1,15 +1,20 @@
 # GEME staging VPS
 
-This stack is isolated from the development `compose.yaml` and uses only the test hostnames:
+This stack is isolated from the development `compose.yaml` and uses the staging data services with these public routes:
 
-- Storefront: `https://test.geme.vn`
-- Admin: `https://testadmin.geme.vn`
+- Storefront: `https://geme.vn` and `https://test.geme.vn`
+- Admin path: `https://geme.vn/dashboard`
+- Admin test hostname: `https://testadmin.geme.vn`
+
+The two Admin routes use the same API and staging databases. `/dashboard` is a path on `geme.vn`, so it does not need a separate DNS record. The dashboard Admin has its own Next.js base path and session-cookie path; `testadmin.geme.vn` keeps the root-path Admin service.
+
+The database runs PostgreSQL major version 17 (`postgres:17-alpine`), matching CI and the production Compose configuration.
 
 It does not change DNS, connect to the production database, or enable Shopee, Viettel Post, or AI providers by default. Shopee can be enabled only with Sandbox credentials and a Sandbox shop; production credentials must not be placed in staging because real shop orders and customer data would be imported into the staging database. POS365 is disabled by default; credentials can be configured for read-only connection checks, while writes remain disabled unless `POS365_ENABLED=true` is explicitly set. PostgreSQL, Redis, and SQL Server stay on private Docker networks. The API and Aegis join a separate outbound network for POS365/R2 and OTP email calls; Aegis and SQL Server ports are not published on the VPS. Caddy obtains and renews HTTPS certificates after both DNS records resolve to this VPS and ports 80/443 are reachable.
 
 ## Setup
 
-Before **every update**, follow the backup/rollback rules in [NOTE-HOST-CHINH.md](../../NOTE-HOST-CHINH.md): preserve source and deployment configuration, tag the currently running images, and prepare a rollback command before replacing containers. Back up and plan restoration of the affected databases whenever migrations/data changes are part of the release. After the new backup and rollback path are verified, run `bash deploy/staging/retain-latest-backup.sh <backup-release-id>` on the VPS; it removes older backup directories and old `geme-staging-*` rollback image tags while retaining the image tags referenced by the selected backup's `rollback.sh`. Do this before replacing containers, so a failed rollout still has the immediately preceding state available. Keep that one latest rollback release while the owner tests the update.
+Before **every update**, follow the backup/rollback rules in [NOTE-HOST-CHINH.md](../../NOTE-HOST-CHINH.md): preserve source and deployment configuration, tag the currently running images, and prepare a rollback command before replacing containers. Back up and plan restoration of the affected databases whenever migrations/data changes are part of the release. Keep prior rollback releases until the owner confirms the production migration is stable; do not run the optional backup-retention cleanup during that period.
 
 1. From the repository root, copy `deploy/staging/.env.example` to `.env` on the VPS. Generate fresh values there for `POSTGRES_PASSWORD`, `ADMIN_AUTH_JWT_SECRET`, `GEME_ORDER_EMAIL_API_KEY`, `AEGIS_OTP_HASHING_KEY`, and `AEGIS_JWT_KEY` (`openssl rand -hex 32`). For `AEGIS_SQL_PASSWORD`, use at least 32 random characters and include uppercase, lowercase, a number, and a symbol; avoid semicolons because it is also used in a SQL connection string. Do not reuse production secrets.
 2. Optionally set `ADMIN_EMAIL` and `ADMIN_PASSWORD` to create a staging-only bootstrap Admin. Use a unique password of at least 12 characters.

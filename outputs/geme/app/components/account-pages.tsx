@@ -5,7 +5,7 @@ import { StoreProductCard } from "./store-product-grid";
 import { useWishlist } from "./wishlist-provider";
 import { getVietQrImageUrl, getVietQrTransferInfo, type BankQrSettings } from "../lib/bank-qr";
 import { normalizeApiBaseUrl } from "../lib/api-base";
-import { canRegisterWithPrivacyPolicy, type RegistrationPrivacyPolicy } from "../lib/registration-policy";
+import { canRegisterWithPrivacyPolicy, canSubmitRegistration, type RegistrationPrivacyPolicy } from "../lib/registration-policy";
 import { PaymentCountdown } from "./payment-countdown";
 
 type AccountMode = "login" | "register";
@@ -209,13 +209,11 @@ export function AuthPage({ mode, bannerImage, privacyPolicy }: { mode: AccountMo
     const submittedEmail = email.trim().toLowerCase();
     const password = String(values.get("password") || "");
 
-    if (isRegister && values.get("privacy-consent") !== "on") {
-      setMessage("Vui lòng đồng ý với Chính sách bảo mật để tiếp tục.");
-      setSubmitted(false);
-      return;
-    }
-    if (isRegister && !canRegisterWithPrivacyPolicy(privacyPolicy)) {
-      setMessage("Chính sách bảo mật chưa được công bố hoặc chưa tải được. Vui lòng thử lại sau.");
+    const privacyConsent = values.get("privacy-consent") === "on";
+    if (isRegister && !canSubmitRegistration(privacyConsent, privacyPolicy)) {
+      setMessage(privacyConsent
+        ? "Chính sách bảo mật chưa được công bố hoặc chưa tải được. Vui lòng thử lại sau."
+        : "Vui lòng đồng ý với Chính sách bảo mật để tiếp tục.");
       setSubmitted(false);
       return;
     }
@@ -857,7 +855,7 @@ function OrderList({ orders, bankQr, bankQrReady, payingOrderId, failedQrOrderId
         {qrOpen && canPayByQr && <section className="profile-order-qr" aria-label={`Thanh toán đơn ${order.id}`}>
           <h3>Quét mã để thanh toán</h3>
           <strong>{order.paymentBalance.toLocaleString("vi-VN")} ₫</strong>
-          {!bankQrReady ? <p>Đang tải thông tin thanh toán…</p> : !bankQr.enabled ? <p role="alert">GEME chưa lấy được tài khoản nhận từ SePay. Vui lòng liên hệ GEME để được hỗ trợ.</p> : qrImageUrl && failedQrOrderId !== order.id ? <img src={qrImageUrl} alt={`Mã QR thanh toán ${order.paymentBalance.toLocaleString("vi-VN")} đồng cho đơn ${order.id}`} onError={() => onQrError(order.id)} /> : <p role="alert">Không tải được mã QR. Vui lòng chuyển khoản thủ công đúng số tiền với nội dung <b>{getVietQrTransferInfo(order.id, bankQr.bankCode)}</b>.</p>}
+          {!bankQrReady ? <p>Đang tải thông tin thanh toán…</p> : !bankQr.enabled ? <p role="alert">GEME chưa lấy được tài khoản nhận từ SePay. Vui lòng liên hệ GEME để được hỗ trợ.</p> : qrImageUrl && failedQrOrderId !== order.id ? <img src={qrImageUrl} alt={`Mã QR thanh toán ${order.paymentBalance.toLocaleString("vi-VN")} đồng cho đơn ${order.id}`} onError={() => onQrError(order.id)} /> : <p role="alert">Không tải được mã QR. Vui lòng liên hệ GEME để được hỗ trợ.</p>}
           {bankQrReady && bankQr.enabled && <div><p>Ngân hàng: <b>{bankQr.bankCode}</b></p><p>Số tài khoản: <b>{bankQr.accountNumber}</b></p><p>Chủ tài khoản: <b>{bankQr.accountName}</b></p><p>Nội dung: <b>{getVietQrTransferInfo(order.id, bankQr.bankCode)}</b></p></div>}
           <p>GEME đang tự đối soát giao dịch. Khi nhận đủ tiền, mã QR sẽ tự ẩn và trạng thái thanh toán thành công sẽ hiện tại đây.</p>
         </section>}

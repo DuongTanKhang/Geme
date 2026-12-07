@@ -160,7 +160,7 @@ jobs:
       - run: npm test
 
   aegis:
-    name: AEGIS .NET build and tests
+    name: AEGIS build and registration validation tests
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -172,4 +172,4 @@ jobs:
           dotnet-version: 10.0.x
       - run: dotnet restore Aegis.slnx
       - run: dotnet build Aegis.slnx --configuration Release --no-restore
-      - run: dotnet test Aegis.slnx --configuration Release --no-build
+      - run: dotnet test Aegis.slnx --configuration Release --no-build --logger "console;verbosity=normal"

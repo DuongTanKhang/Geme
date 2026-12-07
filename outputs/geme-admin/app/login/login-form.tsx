@@ -1,6 +1,7 @@
 "use client";
 
 import { FormEvent, useState } from "react";
+import { adminPath } from "../../lib/api";
 
 export default function AdminLoginForm() {
   const [account, setAccount] = useState("");
@@ -14,7 +15,7 @@ export default function AdminLoginForm() {
     setBusy(true);
     setError("");
     try {
-      const response = await fetch("/api/admin/auth/login", {
+      const response = await fetch(adminPath("/api/admin/auth/login"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ account, password }),
@@ -22,7 +23,7 @@ export default function AdminLoginForm() {
       });
       const result = await response.json().catch(() => ({})) as { message?: string };
       if (!response.ok) throw new Error(result.message || "Email hoặc mật khẩu không đúng.");
-      window.location.assign("/");
+      window.location.assign(adminPath("/"));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Không đăng nhập được. Vui lòng thử lại.");
       setBusy(false);

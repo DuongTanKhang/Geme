@@ -9,6 +9,8 @@ This directory contains the production Compose, Caddy and sanitized environment 
 
 The Compose project is named `geme-production`. Its networks and named volumes are separate from `geme-staging`; it does not copy staging data or reuse staging secrets. Nothing in this procedure changes DNS or starts services on the production host until the operator runs the commands there.
 
+The production database uses PostgreSQL major version 17 (`postgres:17-alpine`), matching CI and the staging Compose configuration.
+
 ## Before first production start
 
 1. Point both DNS records to the production VPS. Allow inbound TCP 80/443 for Caddy certificate issuance and HTTPS, and restrict SSH at the firewall. Do not expose PostgreSQL, Redis, SQL Server, API or AEGIS ports publicly.

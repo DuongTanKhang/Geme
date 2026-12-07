@@ -5,6 +5,7 @@ export const dynamic = "force-dynamic";
 
 const ADMIN_COOKIE = "geme_admin_session";
 const SESSION_SECONDS = 8 * 60 * 60;
+const ADMIN_COOKIE_PATH = (process.env.NEXT_PUBLIC_BASE_PATH || "").replace(/\/+$/, "") || "/";
 type RouteContext = { params: Promise<{ path: string[] }> };
 
 function apiBaseUrl() {
@@ -41,7 +42,7 @@ async function login(request: NextRequest) {
       httpOnly: true,
       secure: process.env.NODE_ENV === "production",
       sameSite: "strict",
-      path: "/",
+      path: ADMIN_COOKIE_PATH,
       maxAge: Math.min(SESSION_SECONDS, Math.max(60, Number(result.expiresIn) || SESSION_SECONDS)),
     });
     return response;
@@ -57,7 +58,7 @@ async function logout(request: NextRequest) {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "strict",
-    path: "/",
+    path: ADMIN_COOKIE_PATH,
     maxAge: 0,
   });
   return response;

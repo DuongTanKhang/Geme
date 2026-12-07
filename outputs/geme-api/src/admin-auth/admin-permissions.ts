@@ -41,6 +41,7 @@ export const ADMIN_PAGE_ACCESS_CATALOG = [
   { id: "shipping", label: "Quản lý giao hàng", permissions: ["shipping.read", "shipping.manage"] },
   { id: "products", label: "Sản phẩm", permissions: ["catalog.read", "catalog.write", "catalog.content.write", "catalog.price.write", "catalog.publish", "catalog.delete"] },
   { id: "customers", label: "Khách hàng", permissions: ["customers.read", "customers.write"] },
+  { id: "warranty", label: "Bảo hành", permissions: ["returns.read", "returns.manage"] },
   { id: "loyalty", label: "Điểm thưởng", permissions: ["customers.read", "customers.write"] },
   { id: "contacts", label: "Tin nhắn liên hệ", permissions: ["contacts.read", "contacts.manage"] },
   { id: "gmail", label: "Gmail", permissions: ["settings.manage"] },

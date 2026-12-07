@@ -11,7 +11,10 @@ import { SePayBankAccountService } from "../sepay/sepay-bank-account.service.js"
 import { LoyaltyService } from "../loyalty/loyalty.service.js";
 import { OptionalAegisCustomerGuard } from "../auth/aegis-customer.guard.js";
 import { CustomerPoliciesService } from "./customer-policies.service.js";
+import { InventoryReadService } from "./inventory-read.service.js";
+import { CatalogReadService } from "./catalog-read.service.js";
+import { CatalogManagementService } from "./catalog-management.service.js";
 
-@Module({ imports: [Pos365Module, MediaModule], controllers: [CommerceController, NewArrivalsController, OperationsController], providers: [CommerceService, CustomerPoliciesService, NewArrivalsService, OperationsService, SePayBankAccountService, LoyaltyService, OptionalAegisCustomerGuard], exports: [CommerceService, NewArrivalsService, SePayBankAccountService, LoyaltyService] })
+@Module({ imports: [Pos365Module, MediaModule], controllers: [CommerceController, NewArrivalsController, OperationsController], providers: [CommerceService, CustomerPoliciesService, InventoryReadService, CatalogReadService, CatalogManagementService, NewArrivalsService, OperationsService, SePayBankAccountService, LoyaltyService, OptionalAegisCustomerGuard], exports: [CommerceService, NewArrivalsService, InventoryReadService, CatalogReadService, SePayBankAccountService, LoyaltyService] })
 export class CommerceModule {}
 

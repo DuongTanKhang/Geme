@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { callAegis, callGemePublicApi, upstreamError } from "../../../lib/customer-session";
-import { canRegisterWithPrivacyPolicy } from "../../../lib/registration-policy";
+import { canSubmitRegistration } from "../../../lib/registration-policy";
 
 type CustomerRecord = {
   id: string;
@@ -51,7 +51,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ message: "Chưa kiểm tra được Chính sách bảo mật. Vui lòng thử lại sau." }, { status: 503 });
     }
     const policy = await policyResponse.json().catch(() => null);
-    if (!canRegisterWithPrivacyPolicy(policy)) {
+    if (!canSubmitRegistration(body.privacyConsent, policy)) {
       return NextResponse.json({ message: "Chính sách bảo mật chưa được công bố. GEME tạm thời chưa nhận đăng ký." }, { status: 409 });
     }
     const name = String(body.name ?? "").trim();

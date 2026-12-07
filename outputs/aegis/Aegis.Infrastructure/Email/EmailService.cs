@@ -60,37 +60,71 @@ public sealed class EmailService : IEmailService
                 <meta name="color-scheme" content="light">
                 <title>Mã xác nhận tài khoản GEME</title>
               </head>
-              <body style="margin:0;padding:24px 12px;background:#FAFAF7;color:#103F35;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.6">
-                <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent">Sử dụng mã trong email để hoàn tất đăng ký tài khoản GEME.</div>
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="max-width:600px;margin:0 auto;border:1px solid #D9E2DD;border-collapse:separate;background:#FAFAF7">
-                  <tr>
-                    <td style="padding:28px 32px 24px;border-bottom:1px solid #D9E2DD">
-                      <div style="font-family:Georgia,'Times New Roman',serif;font-size:28px;letter-spacing:5px;color:#103F35">✦ GEME</div>
-                      <div style="margin-top:2px;font-size:11px;letter-spacing:1.2px;color:#63766F">Natural Gemstones · Fine Jewelry · For You</div>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td style="padding:28px 32px 32px">
-                      <h1 style="margin:0 0 18px;font-family:Georgia,'Times New Roman',serif;font-size:28px;font-weight:normal;line-height:1.25;color:#103F35">Xác nhận email của bạn</h1>
-                      <p style="margin:0 0 12px">Chào {{safeName}},</p>
-                      <p style="margin:0 0 12px">Cảm ơn bạn đã bắt đầu câu chuyện cùng GEME.</p>
-                      <p style="margin:0 0 20px">Vui lòng nhập mã dưới đây tại màn hình xác nhận để hoàn tất đăng ký tài khoản:</p>
-                      <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="width:100%;margin:0 0 18px;background:#EAF1EC;border:1px solid #D3E1D9">
-                        <tr><td align="center" style="padding:17px 12px;font-family:Arial,Helvetica,sans-serif;font-size:34px;font-weight:bold;letter-spacing:8px;line-height:1.3;color:#103F35;white-space:nowrap">{{safeOtp}}</td></tr>
-                      </table>
-                      <p style="margin:0 0 12px">Mã có hiệu lực trong {{duration}} và chỉ sử dụng một lần.</p>
-                      <p style="margin:0 0 12px">Để bảo vệ tài khoản, vui lòng không chia sẻ mã này với bất kỳ ai.</p>
-                      <p style="margin:0 0 22px">Nếu bạn không yêu cầu tạo tài khoản GEME, bạn có thể bỏ qua email này.</p>
-                      <p style="margin:0">Hẹn gặp bạn tại GEME,<br>Đội ngũ GEME</p>
-                      <p style="margin:22px 0 0;font-family:Georgia,'Times New Roman',serif;font-style:italic;color:#49665C">More than just jewelry. It’s a story of you.</p>
-                    </td>
-                  </tr>
-                  <tr>
-                    <td style="padding:16px 32px;border-top:1px solid #D9E2DD;font-size:13px;color:#63766F">
-                      Cần hỗ trợ? Liên hệ {{safeSupportEmail}}<br>
-                      © {{year}} GEME. All rights reserved.
-                    </td>
-                  </tr>
+              <body style="margin:0;padding:32px 12px;background:#F8F6F0;color:#344740;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.65">
+                <div style="display:none;max-height:0;overflow:hidden;opacity:0;color:transparent">Mã xác nhận tài khoản GEME của bạn có hiệu lực trong {{duration}}.</div>
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#F8F6F0">
+                  <tr><td align="center" style="padding:0 8px">
+                    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:600px;background:#FFFEFA;border:1px solid #E7E8E1;border-radius:18px;border-collapse:separate;overflow:hidden">
+                      <tr><td height="14" style="height:14px;background:#174F43;font-size:1px;line-height:1px">&nbsp;</td></tr>
+                      <tr><td style="padding:26px 32px 22px;border-bottom:1px solid #E7E8E1">
+                        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                          <tr>
+                            <td valign="middle" style="white-space:nowrap">
+                              <span style="color:#B89254;font-size:25px;line-height:1">✦</span>
+                              <span style="margin-left:10px;color:#12463C;font-family:Georgia,'Times New Roman',serif;font-size:28px;letter-spacing:7px;line-height:1">GEME</span>
+                            </td>
+                            <td align="right" valign="middle" style="color:#798780;font-size:10px;letter-spacing:1px;line-height:1.5;white-space:nowrap">NATURAL GEMSTONES · FINE JEWELRY</td>
+                          </tr>
+                        </table>
+                      </td></tr>
+                      <tr><td style="padding:34px 32px 36px">
+                        <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 28px;background:#EDF3EE;border-radius:17px">
+                          <tr><td style="padding:8px 15px;color:#2F6C5C;font-size:11px;font-weight:bold;letter-spacing:1.2px;white-space:nowrap">
+                            <span style="color:#347564;font-size:12px">●</span>&nbsp;&nbsp;XÁC NHẬN TÀI KHOẢN
+                          </td></tr>
+                        </table>
+                        <h1 style="margin:0 0 27px;color:#163F36;font-family:Georgia,'Times New Roman',serif;font-size:32px;font-weight:normal;line-height:1.25">Xác nhận email của bạn</h1>
+                        <p style="margin:0 0 18px;color:#334740;font-size:16px">Chào {{safeName}},</p>
+                        <p style="margin:0 0 12px;color:#53635D;font-size:15px">Cảm ơn bạn đã tạo tài khoản GEME. Nhập mã bên dưới tại màn hình đăng ký để hoàn tất xác nhận email.</p>
+
+                        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:26px 0 24px;background:#F1F5F0;border:1px solid #D8E4DC;border-radius:12px;border-collapse:separate">
+                          <tr><td align="center" style="padding:23px 12px 8px;color:#71817A;font-size:11px;letter-spacing:2px">MÃ XÁC NHẬN CỦA BẠN</td></tr>
+                          <tr><td align="center" style="padding:0 12px 24px;color:#12463C;font-family:Arial,Helvetica,sans-serif;font-size:42px;font-weight:bold;letter-spacing:12px;line-height:1.45;white-space:nowrap">{{safeOtp}}</td></tr>
+                        </table>
+
+                        <table role="presentation" cellspacing="0" cellpadding="0" border="0" style="margin:0 0 30px">
+                          <tr>
+                            <td valign="middle" style="padding-right:12px;color:#9B7B43;font-size:25px;line-height:1">◷</td>
+                            <td valign="middle" style="color:#59665F;font-size:14px;line-height:1.5">Mã có hiệu lực trong <strong style="color:#354A42">{{duration}}</strong> và chỉ dùng một lần.</td>
+                          </tr>
+                        </table>
+
+                        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background:#FBF8F0;border:1px solid #EBE4D5;border-radius:10px;border-collapse:separate">
+                          <tr>
+                            <td width="64" align="center" valign="middle" style="padding:20px 8px;color:#9B7B43;font-size:28px;line-height:1">◇</td>
+                            <td valign="middle" style="padding:18px 16px 18px 0">
+                              <p style="margin:0 0 6px;color:#3B4B44;font-size:14px;font-weight:bold">Giữ mã xác nhận an toàn</p>
+                              <p style="margin:0;color:#67746E;font-size:13px;line-height:1.6">Không chia sẻ mã này với bất kỳ ai. GEME sẽ không yêu cầu bạn đọc mã xác nhận qua điện thoại.</p>
+                            </td>
+                          </tr>
+                        </table>
+
+                        <p style="margin:34px 0 27px;color:#66736D;font-size:14px">Nếu bạn không yêu cầu tạo tài khoản, hãy bỏ qua email này.</p>
+                        <p style="margin:0;color:#344940;font-size:15px">Hẹn gặp bạn tại GEME,<br><strong>Đội ngũ GEME</strong></p>
+                      </td></tr>
+                      <tr><td style="padding:20px 32px 24px;border-top:1px solid #E7E8E1">
+                        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                          <tr>
+                            <td width="34" valign="top" style="padding-top:1px;color:#71817A;font-size:20px;line-height:1">✉</td>
+                            <td valign="top" style="color:#687770;font-size:13px;line-height:1.7">
+                              Cần hỗ trợ? <strong style="color:#285E50">{{safeSupportEmail}}</strong><br>
+                              <span style="color:#8A948E;font-size:11px">© {{year}} GEME · More than just jewelry. It’s a story of you.</span>
+                            </td>
+                          </tr>
+                        </table>
+                      </td></tr>
+                    </table>
+                  </td></tr>
                 </table>
               </body>
             </html>
@@ -98,32 +132,32 @@ public sealed class EmailService : IEmailService
 
         var greeting = string.IsNullOrWhiteSpace(customerName) ? "Chào bạn," : $"Chào {customerName.Trim()},";
         var plainText = $"""
-GEME
-Natural Gemstones · Fine Jewelry · For You
+✦ GEME
+NATURAL GEMSTONES · FINE JEWELRY
 
+XÁC NHẬN TÀI KHOẢN
 Xác nhận email của bạn
 
 {greeting}
 
 Cảm ơn bạn đã bắt đầu câu chuyện cùng GEME.
 
-Vui lòng nhập mã dưới đây tại màn hình xác nhận để hoàn tất đăng ký tài khoản:
+Nhập mã bên dưới tại màn hình đăng ký để hoàn tất xác nhận email:
 
 {otp}
 
-Mã có hiệu lực trong {duration} và chỉ sử dụng một lần.
+◷ Mã có hiệu lực trong {duration} và chỉ dùng một lần.
 
-Để bảo vệ tài khoản, vui lòng không chia sẻ mã này với bất kỳ ai.
+◇ Giữ mã xác nhận an toàn
+Không chia sẻ mã này với bất kỳ ai. GEME sẽ không yêu cầu bạn đọc mã xác nhận qua điện thoại.
 
 Nếu bạn không yêu cầu tạo tài khoản GEME, bạn có thể bỏ qua email này.
 
 Hẹn gặp bạn tại GEME,
 Đội ngũ GEME
 
-More than just jewelry. It’s a story of you.
-
-Cần hỗ trợ? Liên hệ {_options.SupportEmail}
-© {year} GEME. All rights reserved.
+Cần hỗ trợ? ✉ {_options.SupportEmail}
+© {year} GEME · More than just jewelry. It’s a story of you.
 """;
 
         return SendInternalAsync(email, "Mã xác nhận tài khoản GEME", html, plainText);

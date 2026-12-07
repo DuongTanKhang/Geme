@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { SyntheticEvent } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import type { StoreCategory, StoreProduct, StorePromotion } from "../lib/store-api";
 import { isStoreMediaProxyUrl, storeMediaDeliveryUrl } from "../lib/store-media";
 import { formatStorePrice } from "../lib/store-format";
@@ -29,11 +30,11 @@ function ProductPhoto({ url, alt, className = "", loading = "lazy", sizes = "(ma
 function RelatedProductCard({ product }: { product: StoreProduct }) {
   const image = product.images[0];
   return <article>
-    <a className="detail-related-photo" href={`/san-pham/${encodeURIComponent(product.slug)}`} aria-label={`Xem ${product.name}`}>
+    <Link className="detail-related-photo" href={`/san-pham/${encodeURIComponent(product.slug)}`} prefetch aria-label={`Xem ${product.name}`}>
       <ProductPhoto url={image?.url} alt={image?.alt || product.name} sizes="(max-width: 640px) 42vw, 200px" />
       {product.isNew && <span className="detail-related-new">Mới</span>}
-    </a>
-    <a className="detail-related-name" href={`/san-pham/${encodeURIComponent(product.slug)}`}>{product.name}</a>
+    </Link>
+    <Link className="detail-related-name" href={`/san-pham/${encodeURIComponent(product.slug)}`} prefetch>{product.name}</Link>
     <strong>{product.kind === "GEMSTONE" && product.isPremiumGemstone ? "Liên hệ" : product.price ? formatStorePrice(product.price) : "Liên hệ"}</strong>
     {product.materialOption?.name && <small>{product.materialOption.name}</small>}
   </article>;
@@ -339,13 +340,13 @@ export function StoreProductDetail({
           <div className="detail-stock-status" role="status">{product.isPremiumGemstone ? "Liên hệ để được tư vấn và kiểm tra tình trạng hàng" : product.hasWeightItems ? selectedSphereItem ? "Còn hàng" : "Các món đang chờ cập nhật ảnh hoặc giá" : stock > 0 ? "Còn hàng" : "Tạm hết hàng"}</div>
           {product.isPremiumGemstone
             ? <div className="detail-contact-only"><a href="/lien-he">LIÊN HỆ GEME ĐỂ ĐƯỢC TƯ VẤN</a></div>
-            : <div className="detail-buy-row">
-            {!product.hasWeightItems && <div className="detail-quantity" aria-label="Số lượng">
+          : <div className={`detail-buy-row${stock === 0 ? " detail-buy-row--sold-out" : ""}`}>
+            {stock > 0 && !product.hasWeightItems && <div className="detail-quantity" aria-label="Số lượng">
               <button type="button" onClick={() => setQuantity((value) => Math.max(1, value - 1))} aria-label="Giảm số lượng">−</button>
               <span>{quantity}</span>
               <button type="button" onClick={() => setQuantity((value) => Math.min(Math.max(stock, 1), value + 1))} aria-label="Tăng số lượng" disabled={stock === 0 || quantity >= stock}>+</button>
             </div>}
-            <button className="detail-buy-now" type="button" onClick={buyNow} disabled={stock === 0}>MUA NGAY</button>
+            {stock > 0 && <button className="detail-buy-now" type="button" onClick={buyNow}>MUA NGAY</button>}
             <button className="detail-add-cart" type="button" onClick={addToCart} disabled={stock === 0}>{stock > 0 ? "BỎ VÀO GIỎ HÀNG" : "TẠM HẾT HÀNG"}</button>
           </div>}
           {cartNotice && <p className="detail-cart-notice" role="status">{cartNotice}</p>}

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCollectionState, mergeSocialPage, socialPostStatusSummary, socialProductLinkWarning, socialUpdatedAtLabel, updateSocialProductLink } from "../lib/social-ui-state.mjs";
+import { adminPath } from "../lib/api";
 
 type Platform = "FACEBOOK_PAGE" | "INSTAGRAM";
 type Account = { id: string; platform: Platform; remoteAccountId: string; displayName: string; username?: string | null; selected: boolean; connectionId: string; connectionName: string; connectionStatus: string; scopes?: string[]; missingScopes?: string[] };
@@ -14,7 +15,7 @@ type Status = { configured: boolean; metaConfigured: boolean; encryptionConfigur
 type Composer = { id?: string; title: string; sourceProductId: string; sourceProductVariantId: string; targets: DraftTarget[]; scheduleLocal: string; commerceReviewed: boolean };
 type ResourceState = "loading" | "ready" | "error";
 
-const API = "/api/admin/social";
+const API = adminPath("/api/admin/social");
 const platformName = (platform: Platform) => platform === "FACEBOOK_PAGE" ? "Facebook Page" : "Instagram Professional";
 const statusName: Record<string, string> = { DRAFT: "Bản nháp", APPROVED: "Đã duyệt", SCHEDULED: "Đã lên lịch", PUBLISHING: "Đang đăng", PUBLISHED: "Đã đăng", PARTIAL: "Đăng một phần", FAILED: "Thất bại", UNKNOWN: "Cần đối soát", CANCELLED: "Đã hủy" };
 const formatDate = (value?: string | null) => value ? new Date(value).toLocaleString("vi-VN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }) : "—";

@@ -284,3 +284,12 @@ Theo yêu cầu chủ dự án: luôn sao lưu bản cũ trước khi cập nh�
 - Backup staging trước cập nhật: `/opt/geme-staging/backups/sync-latest-20261105-1329/` (source archive, Compose, `.env.before` mode 600, SHA256 và manifest). Rollback bằng `bash /opt/geme-staging/backups/sync-latest-20261105-1329/rollback.sh`; script tag lại image cũ và recreate riêng ba dịch vụ đã triển khai.
 - Build staging thành công; Docker phát cảnh báo môi trường không có buildx (đã dùng builder mặc định) và cảnh báo hiện hữu về `AEGIS_AUTH_API_URL` truyền qua Docker ARG/ENV. Hai cảnh báo không làm build thất bại; nên chuyển cấu hình nhạy cảm khỏi ARG/ENV trong đợt hardening riêng.
 - Chưa kiểm tra trực quan bằng đăng nhập admin hoặc giao dịch thực; đây là đồng bộ source/runtime và smoke HTTP trên staging test, không phải production. Không commit/push.
+
+## Tên pháp nhân và MST chỉ lưu nội bộ — local + VPS — 07/12/2026
+
+- Banner & Footer trong Admin vẫn giữ hai trường tên pháp nhân/MST để lưu nội bộ. Admin giờ chấp nhận giá trị trống, không tự điền lại mặc định khi tải hoặc lưu; phần mô tả nêu rõ hai trường này không công khai.
+- API riêng tư `/settings` vẫn giữ cấu hình nội bộ. API công khai `/settings/public` loại hai trường khỏi `footerContent`; footer và trang Liên hệ không còn hiển thị tên pháp nhân hoặc MST.
+- Local Docker đã chạy API, Admin và Storefront. API public settings trả HTTP 200 và không chứa hai trường; `/`, `/lien-he`, Admin `/login` đều HTTP 200.
+- VPS `103.252.123.8` phục vụ `geme.vn`, `test.geme.vn`, `testadmin.geme.vn` và Admin `geme.vn/dashboard`. Đã build và cập nhật `api`, `admin`, `admin-dashboard`, `storefront`; cả bốn container healthy, restart count 0.
+- Kiểm tra sau cập nhật: public settings không có `businessName`/`taxId`; `geme.vn/`, `/lien-he`, `/dashboard/login`, `testadmin.geme.vn/login` và `test.geme.vn/lien-he` đều HTTP 200, không có tên pháp nhân/MST trong HTML.
+- Không đổi database/schema, không chạy migration/seed và không xóa giá trị lưu nội bộ. Không tạo backup theo yêu cầu của chủ dự án. Docker trên VPS thiếu Buildx nhưng builder mặc định hoàn tất build; cảnh báo build arg `AEGIS_AUTH_API_URL` là cảnh báo cấu hình hiện hữu, không làm build thất bại. Chưa commit/push.

@@ -2,15 +2,23 @@
 	admin off
 }
 
-test.geme.vn {
+geme.vn, test.geme.vn {
 	encode zstd gzip
 	@api path /api/v1/*
 	handle @api {
 		reverse_proxy api:4000
 	}
+	@dashboard path /dashboard /dashboard/*
+	handle @dashboard {
+		reverse_proxy admin-dashboard:3001
+	}
 	handle {
 		reverse_proxy storefront:3000
 	}
+}
+
+www.geme.vn {
+	redir https://geme.vn{uri} permanent
 }
 
 testadmin.geme.vn {

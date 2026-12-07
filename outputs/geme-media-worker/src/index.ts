@@ -104,9 +104,17 @@ export default {
     if (!imageTypes.has(effectiveNormalizedContentType) && !videoTypes.has(effectiveNormalizedContentType)) return notFound();
     if (key.startsWith("product-images/") && !imageTypes.has(effectiveNormalizedContentType)) return notFound();
 
+    // Storefront URLs opt into a 10-minute image cache. Other consumers (POS,
+    // for example) keep the existing immutable cache policy unless they opt in.
+    const storefrontImageCache = imageTypes.has(effectiveNormalizedContentType)
+      && new URL(request.url).searchParams.get("media-delivery") === "v3";
+    const cacheControl = storefrontImageCache
+      ? "public, max-age=600, must-revalidate"
+      : "public, max-age=31536000, immutable";
+
     const range = parseRange(rangeHeader, source.size);
     if (range === "invalid") {
-      return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${source.size}`, "Accept-Ranges": "bytes", "Cache-Control": "public, max-age=31536000, immutable" } });
+      return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${source.size}`, "Accept-Ranges": "bytes", "Cache-Control": cacheControl } });
     }
     const rangedObject = range ? await env.GEME_MEDIA.get(key, { range: { offset: range.offset, length: range.length } }) : null;
     const bodyObject = request.method === "HEAD" ? null : (rangedObject || object);
@@ -116,7 +124,7 @@ export default {
     source.writeHttpMetadata(headers);
     headers.set("Content-Type", effectiveContentType);
     headers.set("Content-Length", String(range ? range.length : source.size));
-    headers.set("Cache-Control", "public, max-age=31536000, immutable");
+    headers.set("Cache-Control", cacheControl);
     headers.set("ETag", source.httpEtag);
     headers.set("X-Content-Type-Options", "nosniff");
     headers.set("Access-Control-Allow-Origin", "*");

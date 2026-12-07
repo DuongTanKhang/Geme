@@ -41,11 +41,14 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   devIndicators: false,
   allowedDevOrigins: ["127.0.0.1", "localhost"],
+  experimental: {
+    staleTimes: { dynamic: 600, static: 600 },
+  },
   images: {
     remotePatterns: getRemoteImagePatterns(),
     formats: ["image/webp"],
     qualities: [75, 80],
-    minimumCacheTTL: 3600,
+    minimumCacheTTL: 600,
   },
   async headers() {
     return [{ source: "/:path*", headers: securityHeaders }];

@@ -10,6 +10,7 @@ const securityHeaders = [
 ];
 
 const nextConfig: NextConfig = {
+  basePath: process.env.NEXT_PUBLIC_BASE_PATH || undefined,
   // Keep production builds isolated from a concurrently running Next dev server.
   // This also allows CI/local builds to use a dedicated output directory when needed.
   distDir: process.env.NEXT_DIST_DIR || ".next",

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { adminPath } from "../lib/api";
 
 type DeliveryDistrict = { key: string; name: string; orderCount: number; paidAmount: number; latitude: number; longitude: number };
 type DeliveryPoint = { code: string; latitude: number; longitude: number; districtKey: string };
@@ -137,7 +138,7 @@ export default function VietMapDeliveryMap({ districts, deliveryPoints, selected
     let mapLoaded = false;
     const start = async () => {
       try {
-        const response = await fetch("/api/maps/vietmap-config", { cache: "no-store", credentials: "same-origin" });
+        const response = await fetch(adminPath("/api/maps/vietmap-config"), { cache: "no-store", credentials: "same-origin" });
         if (!response.ok) throw new Error("Không đọc được cấu hình VietMap từ Admin.");
         const config = await response.json() as { configured?: boolean; tilemapKey?: string; apiConfigured?: boolean };
         if (!disposed) setApiKeyConfigured(Boolean(config.apiConfigured));

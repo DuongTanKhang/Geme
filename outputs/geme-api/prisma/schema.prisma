@@ -167,6 +167,16 @@ enum OrderStatus {
   @@map("order_status")
 }
 
+enum WarrantyCaseStatus {
+  RECEIVED
+  IN_PROGRESS
+  READY
+  CUSTOMER_CONFIRMED
+  CANCELLED
+
+  @@map("warranty_case_status")
+}
+
 enum PaymentMethod {
   COD
   BANK_TRANSFER
@@ -258,6 +268,7 @@ model AdminUser {
   calendarEventsCreated AdminCalendarEvent[] @relation("AdminCalendarEventCreator")
   gmailOAuthStates GmailOAuthState[]
   gmailConnectionsCreated GmailConnection[] @relation("GmailConnectionCreator")
+  warrantyCasesCreated WarrantyCase[] @relation("WarrantyCaseCreator")
 
   @@map("admin_users")
 }
@@ -366,6 +377,7 @@ model Customer {
   promotions     PromotionUsage[]
   favorites      CustomerFavorite[]
   loyaltyPointTransactions LoyaltyPointTransaction[]
+  warrantyCases WarrantyCase[]
 
   @@index([status, createdAt])
   @@index([createdAt(sort: Desc), id(sort: Desc)])
@@ -549,6 +561,7 @@ model Product {
   reviews               ProductReview[]
   favorites             CustomerFavorite[]
   orderItems            OrderItem[]
+  warrantyCases         WarrantyCase[]
   promotionTargets      PromotionTarget[]
   inventoryMovements    InventoryMovement[]
   inventoryReceiptItems InventoryReceiptItem[]
@@ -757,6 +770,7 @@ model Order {
   codReconciliationItems CodReconciliationItem[]
   promotionUsage  PromotionUsage?
   loyaltyPointTransactions LoyaltyPointTransaction[]
+  warrantyCases WarrantyCase[]
 
   @@index([status, placedAt(sort: Desc)])
   @@index([customerId, placedAt(sort: Desc)])
@@ -862,6 +876,60 @@ model OrderItem {
   @@index([variantId])
   @@index([sphereItemId])
   @@map("order_items")
+}
+
+model WarrantyServiceCategory {
+  id        String         @id @default(uuid()) @db.Uuid
+  name      String         @unique @db.VarChar(120)
+  price     Decimal        @default(0) @db.Decimal(14, 0)
+  isActive  Boolean        @default(true) @map("is_active")
+  sortOrder Int            @default(0) @map("sort_order")
+  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  cases     WarrantyCase[]
+
+  @@index([isActive, sortOrder, name])
+  @@map("warranty_service_categories")
+}
+
+model WarrantyCase {
+  id                     String                 @id @default(uuid()) @db.Uuid
+  code                   String                 @unique @db.VarChar(32)
+  status                 WarrantyCaseStatus     @default(RECEIVED)
+  customerId             String?                @map("customer_id") @db.Uuid
+  customerName           String                 @map("customer_name") @db.VarChar(160)
+  customerPhone          String?                @map("customer_phone") @db.VarChar(32)
+  customerEmail          String?                @map("customer_email") @db.VarChar(320)
+  productId              String?                @map("product_id") @db.Uuid
+  productName            String                 @map("product_name") @db.VarChar(180)
+  productSku             String                 @map("product_sku") @db.VarChar(64)
+  categoryName           String                 @map("category_name") @db.VarChar(120)
+  orderId                String?                @map("order_id") @db.Uuid
+  orderItemId            String?                @map("order_item_id") @db.Uuid
+  invoiceCode            String?                @map("invoice_code") @db.VarChar(40)
+  serviceCategoryId      String?                @map("service_category_id") @db.Uuid
+  serviceCategoryName    String?                @map("service_category_name") @db.VarChar(120)
+  serviceFee             Decimal                @default(0) @map("service_fee") @db.Decimal(14, 0)
+  note                   String?                @db.Text
+  receivedAt             DateTime               @map("received_at") @db.Timestamptz(3)
+  expectedCompletionAt   DateTime?              @map("expected_completion_at") @db.Timestamptz(3)
+  completedAt            DateTime?              @map("completed_at") @db.Timestamptz(3)
+  customerConfirmedAt    DateTime?              @map("customer_confirmed_at") @db.Timestamptz(3)
+  createdByAdminId       String?                @map("created_by_admin_id") @db.Uuid
+  createdAt              DateTime               @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt              DateTime               @updatedAt @map("updated_at") @db.Timestamptz(3)
+  customer               Customer?              @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  product                Product?               @relation(fields: [productId], references: [id], onDelete: SetNull)
+  order                  Order?                 @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  serviceCategory        WarrantyServiceCategory? @relation(fields: [serviceCategoryId], references: [id], onDelete: SetNull)
+  createdBy              AdminUser?             @relation("WarrantyCaseCreator", fields: [createdByAdminId], references: [id], onDelete: SetNull)
+
+  @@index([status, receivedAt(sort: Desc)])
+  @@index([customerId, receivedAt(sort: Desc)])
+  @@index([customerPhone, receivedAt(sort: Desc)])
+  @@index([productSku, receivedAt(sort: Desc)])
+  @@index([orderId])
+  @@map("warranty_cases")
 }
 
 model Payment {

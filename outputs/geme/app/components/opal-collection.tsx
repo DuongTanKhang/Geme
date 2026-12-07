@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { CatalogEditorialGrid } from "./catalog-editorial-grid";
 import { ProductPagination } from "./product-pagination";
+import { StoreProductImageWarmQueue } from "./store-product-image-warm-queue";
 import { useProductListReturnState } from "./use-product-list-return-state";
 import type { StoreCatalogEditorialPromo, StoreCatalogPageFacets, StoreCategory, StoreMaterial, StoreProduct, StorePromotion } from "../lib/store-api";
 
@@ -24,6 +25,31 @@ type CollectionProps = {
 };
 
 const PRODUCTS_PER_PAGE = 40;
+const CATALOG_CLIENT_CACHE_TTL_MS = 10 * 60 * 1000;
+const CATALOG_CLIENT_CACHE_LIMIT = 8;
+type CatalogPageData = { products: StoreProduct[]; total: number; facets: StoreCatalogPageFacets };
+const catalogPageClientCache = new Map<string, { expiresAt: number; data: CatalogPageData }>();
+
+function readCatalogPageClientCache(url: string) {
+  const cached = catalogPageClientCache.get(url);
+  if (!cached) return null;
+  if (cached.expiresAt <= Date.now()) {
+    catalogPageClientCache.delete(url);
+    return null;
+  }
+  return cached.data;
+}
+
+function writeCatalogPageClientCache(url: string, data: CatalogPageData) {
+  catalogPageClientCache.delete(url);
+  catalogPageClientCache.set(url, { expiresAt: Date.now() + CATALOG_CLIENT_CACHE_TTL_MS, data });
+  while (catalogPageClientCache.size > CATALOG_CLIENT_CACHE_LIMIT) {
+    const oldestUrl = catalogPageClientCache.keys().next().value;
+    if (!oldestUrl) break;
+    catalogPageClientCache.delete(oldestUrl);
+  }
+}
+
 type CollectionReturnState = {
   selectedTypes: string[];
   selectedStones: string[];
@@ -57,8 +83,8 @@ function resolveProductCategoryContext(categoryIds: string[], categoriesById: Ma
   return root && roots.every((item) => item?.id === root.id) ? root : undefined;
 }
 
-function catalogPageUrl(options: { categoryIds: string[]; stoneSlugs: string[]; sizes?: string[]; priceRange?: string; sort: string; search: string; page?: number; facetsOnly?: boolean }) {
-  const params = new URLSearchParams({ kind: "JEWELRY", sort: options.sort, search: options.search, page: String(options.page || 1) });
+function catalogPageUrl(options: { kind: StoreProduct["kind"]; categoryIds: string[]; stoneSlugs: string[]; sizes?: string[]; priceRange?: string; sort: string; search: string; page?: number; facetsOnly?: boolean }) {
+  const params = new URLSearchParams({ kind: options.kind, sort: options.sort, search: options.search, page: String(options.page || 1) });
   for (const id of options.categoryIds) params.append("categoryIds", id);
   for (const slug of options.stoneSlugs) params.append("stoneSlugs", slug);
   for (const size of options.sizes || []) params.append("sizes", size);
@@ -70,6 +96,8 @@ function catalogPageUrl(options: { categoryIds: string[]; stoneSlugs: string[]; 
 export function OpalCollection({ products: initialProducts, total: initialTotal, initialFacets, categories, materials, connected: initiallyConnected, promotions, editorialPromos = [], initialCategoryId, initialCategory, initialStoneSlug, initialStoneName, initialSearch = "", initialSort = "newest" }: CollectionProps) {
   const [products, setProducts] = useState(initialProducts);
   const [total, setTotal] = useState(initialTotal);
+  const [prefetchedPage, setPrefetchedPage] = useState<{ url: string; data: CatalogPageData } | null>(null);
+  const [catalogCacheRevision, setCatalogCacheRevision] = useState(0);
   const [facets, setFacets] = useState(initialFacets);
   const [draftFacets, setDraftFacets] = useState(initialFacets);
   const [connected, setConnected] = useState(initiallyConnected);
@@ -105,6 +133,20 @@ export function OpalCollection({ products: initialProducts, total: initialTotal,
     setSearch(typeof saved.search === "string" ? saved.search : initialSearch);
   }, [initialSearch, initialSort]);
   const restoringListRef = useProductListReturnState({ listId: `jewelry-catalog:${initialSearch.trim().toLocaleLowerCase("vi")}`, state: returnState, onRestore: restoreCollectionState, readyKey: page });
+
+  useEffect(() => {
+    const clearCatalogPageCache = () => {
+      catalogPageClientCache.clear();
+      setPrefetchedPage(null);
+      setCatalogCacheRevision((revision) => revision + 1);
+    };
+    window.addEventListener("geme:catalog-changed", clearCatalogPageCache);
+    window.addEventListener("geme:catalog-client-cache-clear", clearCatalogPageCache);
+    return () => {
+      window.removeEventListener("geme:catalog-changed", clearCatalogPageCache);
+      window.removeEventListener("geme:catalog-client-cache-clear", clearCatalogPageCache);
+    };
+  }, []);
 
   useEffect(() => {
     const media = window.matchMedia("(max-width: 767px)");
@@ -239,6 +281,12 @@ export function OpalCollection({ products: initialProducts, total: initialTotal,
   const pageCount = Math.max(1, Math.ceil(total / PRODUCTS_PER_PAGE));
   const currentPage = Math.min(page, pageCount);
   const visibleProducts = products;
+  const catalogRequestOptions = { kind: categoryKind, categoryIds: selectedTypes, stoneSlugs: selectedStones, sizes: appliedSizes, priceRange, sort, search };
+  const currentCatalogUrl = catalogPageUrl({ ...catalogRequestOptions, page });
+  const nextCatalogUrl = currentPage < pageCount
+    ? catalogPageUrl({ ...catalogRequestOptions, page: currentPage + 1 })
+    : "";
+  const nextPageProducts = prefetchedPage?.url === nextCatalogUrl ? prefetchedPage.data.products : [];
 
   useEffect(() => {
     if (page > pageCount) setPage(pageCount);
@@ -263,15 +311,25 @@ export function OpalCollection({ products: initialProducts, total: initialTotal,
     }
     let active = true;
     const controller = new AbortController();
+    const cached = readCatalogPageClientCache(currentCatalogUrl);
+    if (cached) {
+      setProducts(cached.products);
+      setTotal(Math.max(0, Number(cached.total) || 0));
+      setFacets(cached.facets || { categories: [], stones: [], sizes: [] });
+      setDraftFacets(cached.facets || { categories: [], stones: [], sizes: [] });
+      setConnected(true);
+      setCatalogLoading(false);
+      return;
+    }
     setCatalogLoading(true);
-    const url = catalogPageUrl({ categoryIds: selectedTypes, stoneSlugs: selectedStones, sizes: appliedSizes, priceRange, sort, search, page });
-    void fetch(url, { signal: controller.signal })
+    void fetch(currentCatalogUrl, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error("Không thể tải danh sách sản phẩm.");
-        return await response.json() as { products: StoreProduct[]; total: number; facets: StoreCatalogPageFacets };
+        return await response.json() as CatalogPageData;
       })
       .then((result) => {
         if (!active) return;
+        writeCatalogPageClientCache(currentCatalogUrl, result);
         setProducts(Array.isArray(result.products) ? result.products : []);
         setTotal(Math.max(0, Number(result.total) || 0));
         setFacets(result.facets || { categories: [], stones: [], sizes: [] });
@@ -283,7 +341,42 @@ export function OpalCollection({ products: initialProducts, total: initialTotal,
       })
       .finally(() => { if (active) setCatalogLoading(false); });
     return () => { active = false; controller.abort(); };
-  }, [requestKey, selectedTypes, selectedStones, appliedSizes, priceRange, sort, search, page]);
+  }, [requestKey, currentCatalogUrl, selectedTypes, selectedStones, appliedSizes, priceRange, sort, search, page, catalogCacheRevision]);
+
+  useEffect(() => {
+    if (!nextCatalogUrl || !connected) {
+      setPrefetchedPage(null);
+      return;
+    }
+    const cached = readCatalogPageClientCache(nextCatalogUrl);
+    if (cached) {
+      setPrefetchedPage({ url: nextCatalogUrl, data: cached });
+      return;
+    }
+
+    setPrefetchedPage(null);
+    let active = true;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void fetch(nextCatalogUrl, { signal: controller.signal })
+        .then(async (response) => {
+          if (!response.ok) throw new Error("Không thể chuẩn bị trang sản phẩm tiếp theo.");
+          return await response.json() as CatalogPageData;
+        })
+        .then((data) => {
+          if (!active) return;
+          writeCatalogPageClientCache(nextCatalogUrl, data);
+          setPrefetchedPage({ url: nextCatalogUrl, data });
+        })
+        .catch(() => undefined);
+    }, 700);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [nextCatalogUrl, connected, catalogCacheRevision]);
 
   const draftCategoryKey = JSON.stringify(draftTypes);
   const selectedCategoryKey = JSON.stringify(selectedTypes);
@@ -298,7 +391,7 @@ export function OpalCollection({ products: initialProducts, total: initialTotal,
     }
     let active = true;
     const controller = new AbortController();
-    const url = catalogPageUrl({ categoryIds: draftTypes, stoneSlugs: [], sort, search, facetsOnly: true });
+    const url = catalogPageUrl({ kind: categoryKind, categoryIds: draftTypes, stoneSlugs: [], sort, search, facetsOnly: true });
     void fetch(url, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error("Không thể tải bộ lọc sản phẩm.");
@@ -358,10 +451,11 @@ export function OpalCollection({ products: initialProducts, total: initialTotal,
   const title = search ? `Kết quả tìm kiếm · ${search}` : selectedCategoryName ? selectedCategoryName + (selectedStoneName ? ` · ${selectedStoneName}` : "") : selectedStoneName ? `Trang sức ${selectedStoneName}` : sort === "best-selling" ? "Sản phẩm bán chạy" : "Tất cả sản phẩm";
 
   return <section className="catalog-shell catalog-jewelry-toolbar" id="san-pham" aria-label="Danh sách sản phẩm" aria-busy={catalogLoading}>
+    <StoreProductImageWarmQueue currentProducts={visibleProducts} nextProducts={nextPageProducts} />
     <div className="new-arrivals-toolbar">
       <div className="new-arrivals-heading-row">
         <h2>{title}</h2>
-        <p role="status" aria-live="polite">{catalogLoading ? "Đang tải sản phẩm…" : connected ? `${total} sản phẩm` : "Không thể tải dữ liệu sản phẩm"}</p>
+        {!catalogLoading && <p role="status" aria-live="polite">{connected ? `${total} sản phẩm` : "Không thể tải dữ liệu sản phẩm"}</p>}
       </div>
       <div className="new-arrivals-tabs" role="group" aria-label="Lọc theo loại trang sức">
         <button type="button" className={categoryContext ? selectedTypes.length === 1 && selectedTypes[0] === categoryContext.id ? "is-selected" : "" : !selectedTypes.length ? "is-selected" : ""} aria-pressed={categoryContext ? selectedTypes.length === 1 && selectedTypes[0] === categoryContext.id : !selectedTypes.length} onClick={() => {

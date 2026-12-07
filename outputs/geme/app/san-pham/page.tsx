@@ -45,8 +45,9 @@ export default async function ProductsPage({ searchParams }: ProductsPageProps) 
   ]);
   const { categories, materials } = facets;
   const selectedCategory = categories.find((category) => category.slug === categorySlug && category.status === "ACTIVE" && category.usage === "PRODUCT_CATEGORY");
+  const catalogKind = selectedCategory?.kind || "JEWELRY";
   const selectedStone = materials.find((material) => material.slug === stoneSlug && material.scope === "JEWELRY" && material.kind === "STONE" && material.active);
-  const catalog = await getStoreCatalogPage({ kind: "JEWELRY", categoryIds: selectedCategory ? [selectedCategory.id] : [], stoneSlugs: selectedStone ? [selectedStone.slug] : [], search, sort: bestSelling ? "best-selling" : "newest", page: 1 });
+  const catalog = await getStoreCatalogPage({ kind: catalogKind, categoryIds: selectedCategory ? [selectedCategory.id] : [], stoneSlugs: selectedStone ? [selectedStone.slug] : [], search, sort: bestSelling ? "best-selling" : "newest", page: 1 });
   if (!catalog.connected || !facets.catalogConnected) throw new Error("Không thể tải danh sách sản phẩm từ GEME API.");
   const { products, total, facets: productFacets } = catalog;
   const configuredCollectionSlides = getStoreJewelryCarouselBanners(site.settings).map((banner, index) => ({

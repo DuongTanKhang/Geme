@@ -1,6 +1,13 @@
 // Admin API traffic stays same-origin so its HttpOnly session cookie can be
 // exchanged for a backend bearer token by the server-side Route Handler.
-export const apiBaseUrl = "/api/admin";
+export const adminBasePath = (process.env.NEXT_PUBLIC_BASE_PATH || "").replace(/\/+$/, "");
+
+export function adminPath(path: string) {
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
+  return `${adminBasePath}${normalizedPath}` || "/";
+}
+
+export const apiBaseUrl = adminPath("/api/admin");
 
 /** Shared HTTP boundary for the future NestJS service. Keep auth secrets server-side. */
 export async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {

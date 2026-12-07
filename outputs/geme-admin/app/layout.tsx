@@ -2,11 +2,12 @@ import { connection } from "next/server";
 import type { Metadata } from "next";
 import "./globals.css";
 import "./social-workspace.css";
+import { adminPath } from "../lib/api";
 
 export const metadata: Metadata = {
   title: "GEME Admin — Quản trị cửa hàng",
   description: "Bảng quản trị riêng cho cửa hàng GEME.",
-  manifest: "/manifest.webmanifest",
+  manifest: adminPath("/manifest.webmanifest"),
 };
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {

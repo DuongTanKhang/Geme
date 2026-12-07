@@ -13,7 +13,8 @@ export type StockHealthProduct = {
   category?: { name?: string | null } | null;
   sphereQuality?: string | null;
   sphereStoneType?: { name?: string | null; group?: { name?: string | null } | null } | null;
-  sphereItems?: Array<{ weightKg: unknown }>;
+  sphereItems?: Array<{ id?: string; status?: unknown; weightKg: unknown }>;
+  activeSphereReservations?: Array<{ sphereItemId: string | null; quantity: unknown; quantityKg?: unknown }>;
   variants?: Array<{ stock: number; stockKg?: unknown }>;
 };
 
@@ -37,6 +38,9 @@ export function findInventoryStockIssues(products: StockHealthProduct[]): StockH
   for (const product of products) {
     const physical = product.kind === "OTHER" && usesPhysicalItemInventory(product);
     const items = product.sphereItems || [];
+    const availableItems = items.filter((item) => String(item.status || "AVAILABLE") === "AVAILABLE");
+    const reservedItems = items.filter((item) => String(item.status || "AVAILABLE") === "RESERVED");
+    const activeSphereReservations = product.activeSphereReservations || [];
     const variants = product.variants || [];
     const problems: string[] = [];
     let expectedCount: number | null = null;
@@ -52,11 +56,48 @@ export function findInventoryStockIssues(products: StockHealthProduct[]): StockH
         if (Math.abs(actualKg - expectedKg) >= 0.0005) problems.push("Tổng kg không bằng tổng kg biến thể.");
       }
     } else if (physical) {
-      expectedCount = items.length;
-      expectedKg = kgTotal(items);
+      expectedCount = availableItems.length;
+      expectedKg = kgTotal(availableItems);
       if (actualCount !== expectedCount) problems.push("Số lượng không bằng số món còn khả dụng.");
       if (Math.abs(actualKg - expectedKg) >= 0.0005) problems.push("Tổng kg không bằng tổng kg từng món.");
-      if (items.some((item) => !(Number(item.weightKg) > 0))) problems.push("Có món còn tồn nhưng kg không hợp lệ.");
+      if (availableItems.some((item) => !(Number(item.weightKg) > 0))) problems.push("Có món còn tồn nhưng kg không hợp lệ.");
+    }
+
+    if (physical && (reservedItems.length || activeSphereReservations.length)) {
+      const reservationsBySphere = new Map<string, typeof activeSphereReservations>();
+      for (const reservation of activeSphereReservations) {
+        const sphereItemId = String(reservation.sphereItemId || "");
+        if (!sphereItemId) {
+          problems.push("Có lượt giữ tồn vật phẩm không gắn với quả cụ thể.");
+          continue;
+        }
+        const rows = reservationsBySphere.get(sphereItemId) || [];
+        rows.push(reservation);
+        reservationsBySphere.set(sphereItemId, rows);
+      }
+
+      const sphereItemsById = new Map(items.filter((item) => item.id).map((item) => [item.id!, item]));
+      for (const item of reservedItems) {
+        const rows = item.id ? reservationsBySphere.get(item.id) || [] : [];
+        if (rows.length !== 1) {
+          problems.push(rows.length ? "Một món đang bị giữ bởi nhiều lượt đặt hàng." : "Có món mang trạng thái đang giữ nhưng không có đơn giữ tồn tương ứng.");
+        }
+      }
+      for (const [sphereItemId, rows] of reservationsBySphere) {
+        const item = sphereItemsById.get(sphereItemId);
+        if (!item) {
+          problems.push("Có đơn giữ tồn nhưng không tìm thấy quả tương ứng trong kho.");
+          continue;
+        }
+        if (String(item.status || "AVAILABLE") !== "RESERVED") {
+          problems.push("Có đơn giữ tồn nhưng quả không ở trạng thái đang giữ.");
+        }
+        if (rows.length > 1) problems.push("Một món đang bị giữ bởi nhiều lượt đặt hàng.");
+        if (rows.length === 1 && Number(rows[0].quantity) !== 1) problems.push("Lượt giữ một quả phải có số lượng bằng 1.");
+        if (rows.length === 1 && Math.abs((Number(rows[0].quantityKg) || 0) - (Number(item.weightKg) || 0)) >= 0.0005) {
+          problems.push("Kg của lượt giữ không khớp kg quả đang được giữ.");
+        }
+      }
     }
 
     if (!problems.length) continue;

@@ -16,8 +16,9 @@ import { SePayModule } from "./sepay/sepay.module.js";
 import { AdminCalendarModule } from "./admin-calendar/admin-calendar.module.js";
 import { GmailModule } from "./gmail/gmail.module.js";
 import { MarketingModule } from "./marketing/marketing.module.js";
+import { WarrantyModule } from "./warranty/warranty.module.js";
 
 @Module({
-  imports: [ConfigModule.forRoot({ isGlobal: true }), RequestRateLimitModule, PrismaModule, AdminAuthModule, AdminCalendarModule, MarketingModule, GmailModule, SocialModule, ShopeeModule, ContactModule, SePayModule, HealthModule, MaterialsModule, CommerceModule, AccountModule, Pos365Module, ViettelPostModule],
+  imports: [ConfigModule.forRoot({ isGlobal: true }), RequestRateLimitModule, PrismaModule, AdminAuthModule, AdminCalendarModule, MarketingModule, WarrantyModule, GmailModule, SocialModule, ShopeeModule, ContactModule, SePayModule, HealthModule, MaterialsModule, CommerceModule, AccountModule, Pos365Module, ViettelPostModule],
 })
 export class AppModule {}

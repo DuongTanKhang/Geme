@@ -1,5 +1,7 @@
 "use client";
 
+import { adminPath } from "../lib/api";
+
 import { useEffect, useRef, useState } from "react";
 import { getVietQrImageUrl, getVietQrTransferInfo } from "./bank-qr";
 import { canReopenOrderQr, qrRemainingMs, type OrderQrSnapshot } from "./order-payment-qr-state";
@@ -48,7 +50,7 @@ export default function OrderPaymentQrModal({ orderId, onClose, onChange }: {
       request = new AbortController();
       const timeout = setTimeout(() => request?.abort(), 15_000);
       try {
-        const response = await fetch(`/api/admin/admin/orders/${encodeURIComponent(orderId)}/payment-qr`, { cache: "no-store", signal: request.signal });
+        const response = await fetch(adminPath(`/api/admin/admin/orders/${encodeURIComponent(orderId)}/payment-qr`), { cache: "no-store", signal: request.signal });
         const data = await response.json();
         if (!response.ok) throw new Error(typeof data.message === "string" ? data.message : "Không tải được trạng thái thanh toán.");
         if (data.id !== orderId || !data.qrState || !Number.isFinite(Date.parse(data.serverNow))) throw new Error("Phản hồi trạng thái QR không hợp lệ. Vui lòng thử lại.");

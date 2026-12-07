@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import "./shopee-workspace.css";
+import { adminPath } from "../lib/api";
 
 type Tab = "overview" | "orders" | "mappings" | "history";
 type Row = Record<string, any>;
@@ -20,7 +21,7 @@ const dateTime = (value: unknown) => value ? new Date(String(value)).toLocaleStr
 const shortenError = (value: unknown) => String(value || "").replaceAll("_", " ").toLocaleLowerCase("vi") || "—";
 
 async function api<T>(path: string, method = "GET", body?: unknown): Promise<T> {
-  const response = await fetch(`/api/admin/shopee/${path}`, {
+  const response = await fetch(adminPath(`/api/admin/shopee/${path}`), {
     method, cache: "no-store", credentials: "same-origin",
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),

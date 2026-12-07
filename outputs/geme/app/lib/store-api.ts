@@ -188,12 +188,12 @@ export type StoreSitemapEntry = { slug: string; createdAt?: string; updatedAt?: 
 // Server Components should call the API over Docker's private network when available.
 // The public URL remains the fallback for local runs outside Compose.
 const API_BASE = normalizeApiBaseUrl(process.env.GEME_API_BASE_URL || process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:4000/api/v1");
-// Share public catalogue reads between visitors for a short window. Product,
-// banner, and price changes appear quickly while bursts do not fan out into
-// hundreds of identical database queries.
+// Cache public storefront data for ten minutes so recently visited pages can
+// be served quickly. CatalogLiveSync invalidates this tag when products,
+// prices, stock, categories, or related public catalog data changes.
 const STOREFRONT_REVALIDATE_SECONDS = (() => {
   const configured = Number(process.env.STOREFRONT_API_REVALIDATE_SECONDS);
-  return Number.isInteger(configured) && configured >= 1 && configured <= 60 ? configured : 5;
+  return Number.isInteger(configured) && configured >= 1 && configured <= 600 ? configured : 600;
 })();
 const STOREFRONT_CACHE_TAG = "storefront-catalog";
 
@@ -336,12 +336,15 @@ export type StorePolicy = { slug: string; title: string; status: "DRAFT" | "PUBL
 export async function getStorePolicy(slug: string) {
   const allowedSlugs = new Set(["mua-hang", "doi-tra", "bao-hanh", "bao-mat", "khieu-nai"]);
   if (!allowedSlugs.has(slug)) return { policy: null, connected: true };
-  const result = await readApi<StorePolicy>(`/policies/public/${encodeURIComponent(slug)}`);
+  // Policies can be published or hidden from the admin. Do not use the
+  // storefront catalogue cache here: a cached published response can keep
+  // showing policy text after the admin has changed it to DRAFT.
+  const result = await readApi<StorePolicy>(`/policies/public/${encodeURIComponent(slug)}`, { revalidateSeconds: 0 });
   return { policy: result.data, connected: result.connected };
 }
 
 export async function getStoreRegistrationPrivacyPolicy() {
-  const result = await readApi<StorePolicy>("/policies/public/registration-consent");
+  const result = await readApi<StorePolicy>("/policies/public/registration-consent", { revalidateSeconds: 0 });
   return { policy: result.data, connected: result.connected };
 }
 
