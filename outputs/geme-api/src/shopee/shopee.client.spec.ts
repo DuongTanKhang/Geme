@@ -38,7 +38,7 @@ test("Shopee credentials are encrypted at rest and reject a changed key", async 
 
 test("authorization URL uses the configured sandbox callback and never exposes Partner Key", async () => withShopeeConfig(() => {
   const url = new URL(new ShopeeClient().authorizationUrl("one-time-state"));
-  assert.equal(url.origin, "https://open.test-stable.shopee.com");
+  assert.equal(url.origin, "https://open.sandbox.test-stable.shopee.com");
   assert.equal(url.pathname, "/auth");
   assert.equal(url.searchParams.get("partner_id"), "123456");
   assert.equal(url.searchParams.get("redirect_uri"), "https://api.geme.vn/api/v1/shopee/callback");
@@ -92,19 +92,20 @@ test("disabled integration does not authorize API calls and keeps disabled state
 }));
 
 test("order list uses signed, bounded time-window requests and parses the response envelope", async () => withShopeeConfig(async () => {
-  let requested: URL | null = null;
+  let requested = "";
   const fetcher: typeof fetch = async (input) => {
-    requested = new URL(String(input));
+    requested = String(input);
     return new Response(JSON.stringify({ response: { order_list: [{ order_sn: "ORDER-1" }], more: false } }), { status: 200, headers: { "Content-Type": "application/json" } });
   };
   const result = await new ShopeeClient(fetcher).getOrderList({ accessToken: "access-token", shopId: "456", from: 1_700_000_000, to: 1_700_086_399, cursor: "page-cursor" });
   assert.equal(result.order_list?.[0]?.order_sn, "ORDER-1");
   assert.ok(requested);
-  assert.equal(requested!.pathname, "/api/v2/order/get_order_list");
-  assert.equal(requested!.searchParams.get("page_size"), "100");
-  assert.equal(requested!.searchParams.get("time_range_field"), "update_time");
-  assert.equal(requested!.searchParams.get("cursor"), "page-cursor");
-  assert.equal(requested!.searchParams.get("sign")?.length, 64);
+  const requestUrl = new URL(requested);
+  assert.equal(requestUrl.pathname, "/api/v2/order/get_order_list");
+  assert.equal(requestUrl.searchParams.get("page_size"), "100");
+  assert.equal(requestUrl.searchParams.get("time_range_field"), "update_time");
+  assert.equal(requestUrl.searchParams.get("cursor"), "page-cursor");
+  assert.equal(requestUrl.searchParams.get("sign")?.length, 64);
 }));
 
 test("order-detail batches are bounded and Shopee rate limits are retryable", async () => withShopeeConfig(async () => {
@@ -115,36 +116,38 @@ test("order-detail batches are bounded and Shopee rate limits are retryable", as
 }));
 
 test("token exchange uses the public endpoint signature and puts shop scope in the request body", async () => withShopeeConfig(async () => {
-  let requested: URL | null = null;
+  let requested = "";
   let requestBody: Record<string, unknown> = {};
   const client = new ShopeeClient(async (input, init) => {
-    requested = new URL(String(input));
+    requested = String(input);
     requestBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
     return Response.json({ access_token: "access", refresh_token: "refresh", expire_in: 14400, shop_id: 456 });
   });
   await client.exchangeAuthorizationCode("one-time-code", "456");
-  assert.equal(requested?.pathname, "/api/v2/auth/token/get");
-  assert.equal(requested?.searchParams.has("shop_id"), false);
-  const timestamp = requested?.searchParams.get("timestamp") || "";
+  const requestUrl = new URL(requested);
+  assert.equal(requestUrl.pathname, "/api/v2/auth/token/get");
+  assert.equal(requestUrl.searchParams.has("shop_id"), false);
+  const timestamp = requestUrl.searchParams.get("timestamp") || "";
   const expectedSign = createHmac("sha256", "server-only-test-key").update(`123456/api/v2/auth/token/get${timestamp}`).digest("hex");
-  assert.equal(requested?.searchParams.get("sign"), expectedSign);
+  assert.equal(requestUrl.searchParams.get("sign"), expectedSign);
   assert.deepEqual(requestBody, { code: "one-time-code", shop_id: 456, partner_id: 123456 });
 }));
 
 test("refresh-token request signs the public path and keeps token credentials in its POST body", async () => withShopeeConfig(async () => {
-  let requested: URL | null = null;
+  let requested = "";
   let body: Record<string, unknown> = {};
   const client = new ShopeeClient(async (input, init) => {
-    requested = new URL(String(input));
+    requested = String(input);
     body = JSON.parse(String(init?.body)) as Record<string, unknown>;
     return Response.json({ access_token: "new-access", refresh_token: "new-refresh", expire_in: 3600 });
   });
   await client.refreshAccessToken("refresh-secret", "456");
-  assert.equal(requested?.pathname, "/api/v2/auth/access_token/get");
-  const timestamp = requested?.searchParams.get("timestamp") || "";
+  const requestUrl = new URL(requested);
+  assert.equal(requestUrl.pathname, "/api/v2/auth/access_token/get");
+  const timestamp = requestUrl.searchParams.get("timestamp") || "";
   const expectedSign = createHmac("sha256", "server-only-test-key").update(`123456/api/v2/auth/access_token/get${timestamp}`).digest("hex");
-  assert.equal(requested?.searchParams.get("sign"), expectedSign);
-  assert.equal(requested?.searchParams.has("shop_id"), false);
+  assert.equal(requestUrl.searchParams.get("sign"), expectedSign);
+  assert.equal(requestUrl.searchParams.has("shop_id"), false);
   assert.deepEqual(body, { refresh_token: "refresh-secret", partner_id: 123456, shop_id: 456 });
 }));
 

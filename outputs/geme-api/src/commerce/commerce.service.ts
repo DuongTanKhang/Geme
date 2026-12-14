@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable, Logger, NotFoundExc
 import { createHash } from "node:crypto";
 import { ProductCatalogWriteService } from "./product-catalog-write.service.js";
 import { InventoryManagementService } from "./inventory-management.service.js";
+import type { AdminIdentity } from "../admin-auth/admin-auth.service.js";
 import { OrderManagementService } from "./order-management.service.js";
 import { CommerceReportsService } from "./commerce-reports.service.js";
 import { slugify, enumValue, parsePromotionBoundary, hasMediaSignature, parseDate } from "./commerce-helpers.js";
@@ -365,8 +366,20 @@ export class CommerceService implements OnModuleInit, OnModuleDestroy {
     return this.inventoryOperations.nextInventorySku(categoryId, materialOptionId, sequence, bangle);
   }
 
-  async createInventoryReceipt(input: Input) {
-    return this.inventoryOperations.createInventoryReceipt(input);
+  async inventoryReceiptPasswordStatus(identity: AdminIdentity) {
+    return this.inventoryOperations.inventoryReceiptPasswordStatus(identity);
+  }
+
+  async setInventoryReceiptPassword(input: Input, identity: AdminIdentity) {
+    return this.inventoryOperations.setInventoryReceiptPassword(input, identity);
+  }
+
+  async importZeroStockCatalog(input: Input, identity: AdminIdentity) {
+    return this.inventoryOperations.importZeroStockCatalog(input, identity);
+  }
+
+  async createInventoryReceipt(input: Input, identity: AdminIdentity) {
+    return this.inventoryOperations.createInventoryReceipt(input, identity);
   }
 
   async updateMinimumStock(id: string, value: unknown) {
@@ -761,7 +774,7 @@ export class CommerceService implements OnModuleInit, OnModuleDestroy {
 
   async settings() {
     const rows = await this.prisma.siteSetting.findMany();
-    return Object.fromEntries(rows.filter((row) => row.key !== "bankQr").map((row) => [row.key, row.value]));
+    return Object.fromEntries(rows.filter((row) => row.key !== "bankQr" && row.key !== "inventory.receiptCompletionPasswordHash").map((row) => [row.key, row.value]));
   }
 
   async customerPolicies() {
@@ -864,6 +877,7 @@ export class CommerceService implements OnModuleInit, OnModuleDestroy {
 
   async saveSettings(input: Record<string, unknown>) {
     if (Object.prototype.hasOwnProperty.call(input, "bankQr")) throw new BadRequestException("Thông tin QR được lấy tự động từ SePay và không còn cấu hình trong Admin.");
+    if (Object.prototype.hasOwnProperty.call(input, "inventory.receiptCompletionPasswordHash")) throw new BadRequestException("Mật khẩu chốt phiếu phải được quản lý qua mục bảo mật nhập kho.");
     await this.prisma.$transaction(Object.entries(input).map(([key, value]) => this.prisma.siteSetting.upsert({ where: { key }, create: { key, value: value as any }, update: { value: value as any } })));
     this.publishCatalogChange("settings", "updated");
     return this.settings();

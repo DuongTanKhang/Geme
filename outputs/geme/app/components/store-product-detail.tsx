@@ -9,6 +9,7 @@ import { isStoreMediaProxyUrl, storeMediaDeliveryUrl } from "../lib/store-media"
 import { formatStorePrice } from "../lib/store-format";
 import { formatStorePromotionPeriod, getStoreProductPrice } from "../lib/store-promotion";
 import { trackMarketingCartAdd } from "../lib/marketing-tracking";
+import { trackGa4Event } from "../lib/ga4";
 import { useWishlist } from "./wishlist-provider";
 
 type DetailTab = "description" | "reviews";
@@ -211,6 +212,16 @@ export function StoreProductDetail({
 
   const categoryName = categoryTrail[categoryTrail.length - 1]?.name || product.category?.name;
 
+  useEffect(() => {
+    if (price <= 0) return;
+    const variantLabel = [selectedVariant?.shape, selectedVariant?.quality, selectedVariant?.beadSize, selectedVariant?.carat != null ? `${selectedVariant.carat} ct` : "", selectedVariant?.gemstoneQuality, selectedSphereItem?.weightKg != null ? `${selectedSphereItem.weightKg} kg` : ""].filter(Boolean).join(" · ");
+    trackGa4Event("view_item", {
+      currency: "VND",
+      value: price,
+      items: [{ item_id: selectedVariant?.sku || product.sku || product.id, item_name: product.name, item_category: categoryName || product.kind, ...(variantLabel ? { item_variant: variantLabel } : {}), price, quantity: 1 }],
+    });
+  }, [categoryName, price, product.id, product.kind, product.name, product.sku, selectedSphereItem?.id, selectedSphereItem?.weightKg, selectedVariant?.sku, selectedVariant?.shape, selectedVariant?.quality, selectedVariant?.beadSize, selectedVariant?.carat, selectedVariant?.gemstoneQuality]);
+
   const makeCartLine = () => ({
       key: `${product.id}:${selectedSphereItem?.id || selectedVariant?.id || selectedVariantKey}`,
       productId: product.id,
@@ -245,6 +256,11 @@ export function StoreProductDetail({
     else cart.push(cartLine);
     sessionStorage.setItem(key, JSON.stringify(cart));
     void trackMarketingCartAdd();
+    trackGa4Event("add_to_cart", {
+      currency: "VND",
+      value: Number(cartLine.price) * Number(quantity),
+      items: [{ item_id: cartLine.sku || product.id, item_name: product.name, item_category: categoryName || product.kind, item_variant: [cartLine.shape, cartLine.quality, cartLine.beadSize, cartLine.carat != null ? `${cartLine.carat} ct` : "", cartLine.gemstoneQuality].filter(Boolean).join(" · "), price: Number(cartLine.price), quantity: Number(quantity) }],
+    });
     window.dispatchEvent(new CustomEvent("geme:cart-updated", { detail: { count: cart.reduce((sum, item) => sum + Number(item.quantity || 0), 0) } }));
     setCartNotice(`${product.name} đã được thêm vào giỏ hàng.`);
   };
@@ -392,7 +408,7 @@ export function StoreProductDetail({
         {activeTab === "reviews" && <div className="detail-review-panel" role="tabpanel">
           <div className="detail-review-summary"><strong>{averageRating || "—"}</strong><span>{reviewCount ? `★ ${reviewCount} đánh giá đã duyệt` : "Chưa có đánh giá"}</span></div>
           {reviewCount > 0 ? <div className="detail-review-list">{product.reviews!.map((review, index) => <article key={`${review.createdAt}-${index}`}>
-            <div><strong>{review.customerName || "Khách hàng GEME"}</strong><span>{"★".repeat(Math.max(0, Math.min(5, review.rating)))}</span></div>
+            <div><strong>{review.customerName || "Khách hàng GEME"}{review.verifiedPurchase && <small className="detail-review-verified"> · Đã mua hàng</small>}</strong><span>{"★".repeat(Math.max(0, Math.min(5, review.rating)))}</span></div>
             {review.title && <h3>{review.title}</h3>}{review.content && <p>{review.content}</p>}
           </article>)}</div> : <p className="detail-review-empty">Đánh giá đã được duyệt sẽ hiển thị tại đây.</p>}
         </div>}

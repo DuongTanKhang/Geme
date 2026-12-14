@@ -12,7 +12,7 @@ const records = Array.from({ length: 180 }, (_, index) => ({
 }));
 
 function mockSocialService() {
-  const service = Object.create(SocialService.prototype) as SocialService & { prisma: any; safePost: (post: unknown) => unknown };
+  const service = Object.create(SocialService.prototype) as unknown as Pick<SocialService, "listPosts" | "calendar"> & { prisma: any; safePost: (post: unknown) => unknown };
   service.safePost = (post) => post;
   service.prisma = {
     socialPost: {

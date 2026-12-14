@@ -153,6 +153,7 @@ test("PostgreSQL services protect COD, refunds, inventory races, permissions, re
     await assert.rejects(() => commerce.updateOrderStatus(unpaid.id, "PENDING_CONFIRMATION", financeActor), /chưa được thanh toán đủ/i);
 
     const confirmed = await commerce.confirmBankTransferFromPos365(unpaid.id, financeActor, `pos-qr-${randomUUID()}`);
+    assert.ok(confirmed);
     assert.equal(confirmed.status, "PENDING_CONFIRMATION");
     assert.equal(confirmed.payments[0].status, "PAID");
     assert.equal(Number(confirmed.payments[0].amount), 1_000);
@@ -381,6 +382,7 @@ test("PostgreSQL services protect COD, refunds, inventory races, permissions, re
     const latePayment = { amount: 10_000, method: "BANK_TRANSFER", providerRef: `late-${randomUUID()}`, note: "Chuyển khoản đến sau khi đơn hủy" };
     const lateKey = `late-payment-${randomUUID()}`;
     const lateRecorded = await commerce.recordOrderPayment(cancelFirst.order.id, financeActor, latePayment, lateKey);
+    assert.ok(lateRecorded);
     await commerce.recordOrderPayment(cancelFirst.order.id, financeActor, latePayment, lateKey);
     const lateCurrent = await prisma!.order.findUniqueOrThrow({ where: { id: cancelFirst.order.id }, include: { payments: true } });
     assert.equal(lateCurrent.status, "CANCELLED");
@@ -412,7 +414,7 @@ test("PostgreSQL services protect COD, refunds, inventory races, permissions, re
       updateProductFieldsBySku: async () => { calls.push("sku"); return { ok: true }; },
       deleteProduct: async () => { calls.push("delete"); return { ok: true }; },
     };
-    const controller = new CommerceController(commerceStub as any, {} as any, new AdminPermissionService(prisma!), {} as any);
+    const controller = new CommerceController(commerceStub as any, {} as any, new AdminPermissionService(prisma!), {} as any, {} as any, {} as any, {} as any, {} as any, {} as any);
     const request = { adminIdentity: editor };
     assert.deepEqual(await controller.updateProduct(request, randomUUID(), { description: "Updated content" }), { ok: true });
     await assert.rejects(() => controller.updateProduct(request, randomUUID(), { price: 99 }), (error: unknown) => error instanceof ForbiddenException);
@@ -609,14 +611,19 @@ test("PostgreSQL services protect COD, refunds, inventory races, permissions, re
     const result = await reporting.customerDetailReport({ from: day, to: day, page: "1", pageSize: "100" });
     const findSegment = (channel: string, cohort: string, detailType: string) => result.segments.find((row: any) =>
       row.channel === channel && row.cohort === cohort && row.detailType === detailType);
-    const directReturningMember = findSegment("DIRECT", "RETURNING", "MEMBER");
+    const requireSegment = (channel: string, cohort: string, detailType: string) => {
+      const row = findSegment(channel, cohort, detailType);
+      assert.ok(row, `Expected ${channel}/${cohort}/${detailType} report segment`);
+      return row;
+    };
+    const directReturningMember = requireSegment("DIRECT", "RETURNING", "MEMBER");
     assert.deepEqual({ customers: directReturningMember.customers, orders: directReturningMember.orders, captured: directReturningMember.captured,
       netSpend: directReturningMember.netSpend }, { customers: 1, orders: 1, captured: 3_000, netSpend: 3_000 });
-    assert.deepEqual({ customers: findSegment("WEBSITE", "NEW", "GUEST").customers, captured: findSegment("WEBSITE", "NEW", "GUEST").captured },
+    assert.deepEqual({ customers: requireSegment("WEBSITE", "NEW", "GUEST").customers, captured: requireSegment("WEBSITE", "NEW", "GUEST").captured },
       { customers: 1, captured: 4_000 });
-    assert.deepEqual({ customers: findSegment("WEBSITE", "NEW", "MEMBER").customers, captured: findSegment("WEBSITE", "NEW", "MEMBER").captured },
+    assert.deepEqual({ customers: requireSegment("WEBSITE", "NEW", "MEMBER").customers, captured: requireSegment("WEBSITE", "NEW", "MEMBER").captured },
       { customers: 1, captured: 5_000 });
-    assert.deepEqual({ customers: findSegment("SHOPEE", "NEW", "ALL").customers, captured: findSegment("SHOPEE", "NEW", "ALL").captured },
+    assert.deepEqual({ customers: requireSegment("SHOPEE", "NEW", "ALL").customers, captured: requireSegment("SHOPEE", "NEW", "ALL").captured },
       { customers: 1, captured: 6_000 });
     assert.deepEqual(result.anonymous.find((row: any) => row.channel === "WEBSITE"),
       { channel: "WEBSITE", orders: 1, captured: 7_000, refunded: 0, netSpend: 7_000 });

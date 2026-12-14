@@ -50,6 +50,10 @@ class Pos365ImageUrlError extends Error {
 }
 
 const normalizedCode = (value: unknown) => String(value || "").trim().toLocaleUpperCase("en");
+const importSlug = (name: string, sku: string) => `${name} ${sku}`
+  .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+  .toLocaleLowerCase("en").replace(/đ/g, "d").replace(/[^a-z0-9]+/g, "-")
+  .replace(/^-+|-+$/g, "").slice(0, 210) || `pos365-${sku.toLocaleLowerCase("en")}`;
 const posVariantSellPrice = (product: Pos365Record, variant: Pos365Record) => {
   const price = Number(variant.price) || 0;
   const mode = product.category?.pricingMode;
@@ -166,6 +170,28 @@ export class Pos365Service implements OnModuleInit, OnModuleDestroy {
     return this.isSyncEnabled() && process.env.POS365_ORDER_SYNC_ENABLED?.trim().toLowerCase() !== "false";
   }
 
+  async lookupProductSkus(skusInput: unknown) {
+    if (!Array.isArray(skusInput) || !skusInput.length || skusInput.length > 2000) {
+      throw new BadRequestException("Cần gửi từ 1 đến 2.000 SKU để đối chiếu POS365.");
+    }
+    const skus = [...new Set(skusInput.map((sku) => String(sku || "").trim()).filter(Boolean))];
+    const config = this.readConfiguration();
+    if (!this.isSyncEnabled() || !config.baseUrl) {
+      throw new BadRequestException("POS365 chưa bật đồng bộ trên máy chủ GEME.");
+    }
+    const sessionId = await this.authenticate(config);
+    const catalog = await this.readProducts(config, sessionId);
+    const requested = new Set(skus.map(normalizedCode));
+    return catalog
+      .filter((product) => requested.has(normalizedCode(product.Code)))
+      .map((product) => ({
+        sku: String(product.Code || "").trim(),
+        name: String(product.Name || "").trim(),
+        onHand: asNumber(product.OnHand ?? product.TotalOnHand),
+        price: asNumber(product.PriceByBranch ?? product.Price),
+      }));
+  }
+
   async testConnection(): Promise<Pos365Result> {
     const config = this.readConfiguration();
     if (!config.rawBaseUrl || !config.username || !config.password) {
@@ -198,6 +224,152 @@ export class Pos365Service implements OnModuleInit, OnModuleDestroy {
     } catch (error) {
       return { ok: false, code: "API_ERROR", message: this.safeErrorMessage(error) };
     }
+  }
+
+  /** Read-only comparison of zero-stock POS365 SKUs against GEME products and variants. */
+  async previewCatalogImportFromPos() {
+    const config = this.readConfiguration();
+    if (!config.baseUrl || !config.username || !config.password) throw new BadRequestException("Chưa cấu hình kết nối POS365 ở backend GEME.");
+    const sessionId = await this.authenticate(config);
+    const [posProducts, gemeProducts, gemeVariants, categories, skuSetting] = await Promise.all([
+      this.readProducts(config, sessionId),
+      this.prisma.product.findMany({ select: { sku: true } }),
+      this.prisma.productPriceVariant.findMany({ where: { sku: { not: null } }, select: { sku: true } }),
+      this.prisma.category.findMany({ where: { status: "ACTIVE" }, select: { id: true, name: true, kind: true, usage: true, level: true, parentId: true } }),
+      this.prisma.siteSetting.findUnique({ where: { key: "inventory.skuRules" }, select: { value: true } }),
+    ]);
+    const importableCategories = categories.filter((category) => category.level >= 2 && (category.usage === "PRODUCT_CATEGORY" || category.usage === "GEMSTONE_TYPE"));
+    const gemeSkus = new Set([...gemeProducts.map((row) => normalizedCode(row.sku)), ...gemeVariants.map((row) => normalizedCode(row.sku))].filter(Boolean));
+    const posBySku = new Map<string, Pos365Record[]>();
+    for (const row of posProducts) {
+      const sku = normalizedCode(row.Code);
+      if (!sku) continue;
+      const matches = posBySku.get(sku) || [];
+      matches.push(row);
+      posBySku.set(sku, matches);
+    }
+    const rules = Array.isArray(skuSetting?.value) ? skuSetting.value as Pos365Record[] : [];
+    const candidates: Array<Record<string, unknown>> = [];
+    let zeroStockCount = 0;
+    let alreadyInGeme = 0;
+    let duplicatePosSkuCount = 0;
+    let unknownStockCount = 0;
+    for (const [sku, matches] of posBySku) {
+      if (matches.length !== 1) { duplicatePosSkuCount += 1; continue; }
+      const row = matches[0];
+      const onHand = asNumber(row.OnHand ?? row.TotalOnHand);
+      if (onHand === null) { unknownStockCount += 1; continue; }
+      if (onHand !== 0) continue;
+      zeroStockCount += 1;
+      if (gemeSkus.has(sku)) { alreadyInGeme += 1; continue; }
+      const categoryMatches: Array<{ categoryId: string; prefixLength: number }> = [];
+      for (const rule of rules) {
+        if (typeof rule?.categoryId !== "string") continue;
+        const prefixes = [String(rule.prefix || ""), ...(Array.isArray(rule.materialPrefixes) ? rule.materialPrefixes.map((item: Pos365Record) => `${rule.prefix || ""}${item.prefix || ""}`) : [])]
+          .map((prefix) => normalizedCode(prefix)).filter(Boolean);
+        for (const prefix of prefixes) if (sku.startsWith(prefix)) categoryMatches.push({ categoryId: String(rule.categoryId), prefixLength: prefix.length });
+      }
+      categoryMatches.sort((a, b) => b.prefixLength - a.prefixLength);
+      const bestPrefixLength = categoryMatches[0]?.prefixLength || 0;
+      const bestCategoryIds = [...new Set(categoryMatches.filter((match) => match.prefixLength === bestPrefixLength).map((match) => match.categoryId))];
+      const suggestedCategoryId = bestCategoryIds.length === 1 ? bestCategoryIds[0] : null;
+      const suggestedCategory = importableCategories.find((category) => category.id === suggestedCategoryId) || null;
+      candidates.push({
+        sku: String(row.Code || "").trim(),
+        name: String(row.Name || row.Code || "").trim().slice(0, 180),
+        price: Math.max(0, Math.round(asNumber(row.PriceByBranch ?? row.Price) || 0)),
+        onHand,
+        unit: String(row.Unit || "").trim(),
+        posCategory: String(row.CategoryName || row.Category?.Name || row.Category?.name || "").trim(),
+        suggestedCategoryId: suggestedCategory?.id || null,
+        suggestedCategoryName: suggestedCategory?.name || null,
+        suggestedKind: suggestedCategory?.kind || null,
+      });
+    }
+    candidates.sort((a, b) => String(a.sku).localeCompare(String(b.sku), "en"));
+    return {
+      readOnly: true,
+      posProductCount: posProducts.length,
+      zeroStockCount,
+      alreadyInGeme,
+      missingZeroStockCount: candidates.length,
+      duplicatePosSkuCount,
+      unknownStockCount,
+      candidates,
+      categories: importableCategories,
+    };
+  }
+
+  /** Import selected zero-stock POS365 SKUs as GEME drafts. This never writes to POS365 or changes inventory. */
+  async importCatalogFromPos(itemsInput: unknown, actor: { id: string; correlationId?: string }) {
+    if (!Array.isArray(itemsInput) || !itemsInput.length || itemsInput.length > 2000) throw new BadRequestException("Chọn từ 1 đến 2.000 SKU cho mỗi lần đưa vào GEME.");
+    const requested = itemsInput.map((raw) => {
+      const row = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Pos365Record : {};
+      const sku = String(row.sku || "").trim();
+      const categoryId = String(row.categoryId || "").trim();
+      if (!sku || sku.length > 64 || !categoryId) throw new BadRequestException("Mỗi SKU cần có mã và danh mục GEME đã chọn.");
+      return { sku, key: normalizedCode(sku), categoryId };
+    });
+    if (new Set(requested.map((row) => row.key)).size !== requested.length) throw new BadRequestException("Danh sách có SKU bị lặp.");
+    const config = this.readConfiguration();
+    if (!config.baseUrl || !config.username || !config.password) throw new BadRequestException("Chưa cấu hình kết nối POS365 ở backend GEME.");
+    const sessionId = await this.authenticate(config);
+    const catalog = await this.readProducts(config, sessionId);
+    const categoryIds = [...new Set(requested.map((row) => row.categoryId))];
+    const [categories, gemeProducts, gemeVariants] = await Promise.all([
+      this.prisma.category.findMany({ where: { id: { in: categoryIds }, status: "ACTIVE" }, select: { id: true, name: true, kind: true, usage: true, level: true } }),
+      this.prisma.product.findMany({ select: { sku: true, slug: true } }),
+      this.prisma.productPriceVariant.findMany({ where: { sku: { not: null } }, select: { sku: true } }),
+    ]);
+    const categoryById = new Map(categories.map((category) => [category.id, category]));
+    const posBySku = new Map<string, Pos365Record[]>();
+    for (const row of catalog) {
+      const key = normalizedCode(row.Code);
+      if (key) posBySku.set(key, [...(posBySku.get(key) || []), row]);
+    }
+    const gemeSkus = new Set([...gemeProducts.map((row) => normalizedCode(row.sku)), ...gemeVariants.map((row) => normalizedCode(row.sku))].filter(Boolean));
+    const usedSlugs = new Set(gemeProducts.map((row) => row.slug));
+    for (const row of requested) {
+      const category = categoryById.get(row.categoryId);
+      if (!category || category.level < 2 || !["PRODUCT_CATEGORY", "GEMSTONE_TYPE"].includes(category.usage)) throw new BadRequestException(`SKU ${row.sku}: chọn một danh mục GEME đang hoạt động ở cấp sản phẩm.`);
+      if (category.kind === "GEMSTONE" && !(category.level === 2 && ["GEMSTONE_TYPE", "PRODUCT_CATEGORY"].includes(category.usage))) throw new BadRequestException(`SKU ${row.sku}: loại đá GEME phải là danh mục cấp 2.`);
+    }
+    const results: Array<{ sku: string; status: "CREATED" | "ALREADY_EXISTS" | "SKIPPED"; reason?: string; productId?: string }> = [];
+    for (const requestedRow of requested) {
+      const matches = posBySku.get(requestedRow.key) || [];
+      if (matches.length !== 1) { results.push({ sku: requestedRow.sku, status: "SKIPPED", reason: matches.length ? "SKU bị trùng trong POS365." : "Không tìm thấy SKU trong POS365." }); continue; }
+      const remote = matches[0];
+      if (asNumber(remote.OnHand ?? remote.TotalOnHand) !== 0) { results.push({ sku: requestedRow.sku, status: "SKIPPED", reason: "Tồn POS365 không bằng 0; không đưa vào theo lô này." }); continue; }
+      if (gemeSkus.has(requestedRow.key)) { results.push({ sku: requestedRow.sku, status: "ALREADY_EXISTS" }); continue; }
+      const category = categoryById.get(requestedRow.categoryId)!;
+      const name = String(remote.Name || remote.Code || requestedRow.sku).trim().slice(0, 180);
+      const price = Math.max(0, Math.round(asNumber(remote.PriceByBranch ?? remote.Price) || 0));
+      let slug = importSlug(name, requestedRow.sku);
+      const slugBase = slug.slice(0, 210);
+      for (let suffix = 1; usedSlugs.has(slug); suffix += 1) slug = `${slugBase}-${suffix}`.slice(0, 220);
+      try {
+        const product = await this.prisma.$transaction(async (tx) => {
+          const created = await tx.product.create({ data: {
+            sku: requestedRow.sku, name, slug, kind: category.kind, categoryId: category.id,
+            gemstoneTypeId: category.kind === "GEMSTONE" ? category.id : null,
+            status: "DRAFT", price: price || null, stock: 0, stockKg: 0, minimumStock: 5,
+          }, select: { id: true, sku: true, name: true } });
+          await tx.auditLog.create({ data: {
+            adminId: actor.id, correlationId: actor.correlationId,
+            action: "POS365_PRODUCT_IMPORTED_AS_DRAFT", entityType: "PRODUCT", entityId: created.id,
+            after: { sku: created.sku, name: created.name, pos365Price: price, stock: 0, categoryId: category.id, status: "DRAFT" },
+          } });
+          return created;
+        });
+        gemeSkus.add(requestedRow.key);
+        usedSlugs.add(slug);
+        results.push({ sku: requestedRow.sku, status: "CREATED", productId: product.id });
+      } catch (error: any) {
+        if (error?.code === "P2002") results.push({ sku: requestedRow.sku, status: "ALREADY_EXISTS" });
+        else throw error;
+      }
+    }
+    return { ok: true, created: results.filter((row) => row.status === "CREATED").length, alreadyExists: results.filter((row) => row.status === "ALREADY_EXISTS").length, skipped: results.filter((row) => row.status === "SKIPPED").length, results };
   }
 
   /** One-time absolute stock snapshot sync. Receipts entered after this use PurchaseOrder instead. */
@@ -1462,11 +1634,15 @@ export class Pos365Service implements OnModuleInit, OnModuleDestroy {
       if (!remote) remote = await this.createProduct(config, sessionId, sku, productName, salePrice, isWeightBasedProduct(item.product || {}) ? "kg" : "Cái");
       if (!this.findProductByCode(catalog, sku)) catalog.push(remote);
       const quantity = isWeightBasedProduct(item.product || {}) ? Number(item.quantityKg) : Number(item.quantity);
-      if (!Number.isFinite(quantity) || quantity <= 0) throw new Error(`Dòng nhập ${sku} thiếu số lượng hoặc khối lượng kg hợp lệ.`);
+      if (!Number.isFinite(quantity) || quantity < 0) throw new Error(`Dòng nhập ${sku} có số lượng hoặc khối lượng kg không hợp lệ.`);
+      // A zero-stock catalog receipt must create/recognize the POS product but
+      // must not post a zero-quantity purchase detail (POS365 rejects it).
+      if (quantity === 0) continue;
       details.push({ ProductId: Number(remote.Id), Quantity: quantity, Price: Number(item.unitCost) });
     }
 
     const code = `GEME-${receipt.receiptNo}`;
+    if (!details.length) return `CATALOG-ONLY-${receipt.receiptNo}`;
     const existing = await this.findPurchaseOrder(config, sessionId, code);
     if (existing) {
       const existingBranchId = asNumber(existing.BranchId);

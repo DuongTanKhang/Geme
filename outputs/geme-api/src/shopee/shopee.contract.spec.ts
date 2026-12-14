@@ -12,8 +12,8 @@ test("Shopee signatures include shop credentials only for shop-scoped API paths"
 
 test("Shopee production and sandbox endpoints are isolated", () => {
   assert.equal(shopeeApiOrigin("production"), "https://partner.shopeemobile.com");
-  assert.equal(shopeeApiOrigin("sandbox"), "https://partner.test-stable.shopeemobile.com");
-  assert.equal(shopeeAuthorizationOrigin("sandbox"), "https://open.test-stable.shopee.com");
+  assert.equal(shopeeApiOrigin("sandbox"), "https://openplatform.sandbox.test-stable.shopee.sg");
+  assert.equal(shopeeAuthorizationOrigin("sandbox"), "https://open.sandbox.test-stable.shopee.com");
   assert.equal(shopeeEnvironment("prod"), null);
   assert.equal(shopeeEnvironment("production"), "production");
 });

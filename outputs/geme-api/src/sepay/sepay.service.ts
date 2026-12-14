@@ -396,6 +396,20 @@ export class SePayService implements OnModuleInit, OnModuleDestroy {
         WHERE regexp_replace(upper(code), '[^A-Z0-9]', '', 'g') = ${candidate}
         LIMIT 2
       `;
+      if (matches.length === 0) {
+        const exchangeMatches = await this.prisma.$queryRaw<Array<{ id: string }>>`
+          SELECT id::text AS id
+          FROM order_return_exchanges
+          WHERE regexp_replace(upper(code), '[^A-Z0-9]', '', 'g') = ${candidate}
+          LIMIT 2
+        `;
+        if (exchangeMatches.length === 1) {
+          await this.applyReturnExchangePayment(exchangeMatches[0].id, id, event);
+          this.logger.log(`SePay đã xác nhận đủ tiền chênh lệch cho phiếu đổi ${candidate} (giao dịch ${event.transactionId}).`);
+          return;
+        }
+        if (exchangeMatches.length > 1) throw new NeedsReviewError("Mã thanh toán khớp nhiều phiếu đổi; cần kiểm tra thủ công.");
+      }
       if (!matches.length && candidate.startsWith("OFF")) {
         awaitingOfflineOrderSync = true;
         throw new Error("Đơn POS offline chưa đồng bộ; SePay sẽ tự thử ghép lại sau.");
@@ -470,6 +484,36 @@ export class SePayService implements OnModuleInit, OnModuleDestroy {
       if (status === "REVIEW") this.logger.warn(`SePay cần kiểm tra thủ công cho giao dịch ${event.transactionId}: ${message}`);
       else this.logger.error(`SePay gặp lỗi tạm thời ở giao dịch ${event.transactionId}; sẽ tự thử lại.`, error instanceof Error ? error.stack : undefined);
     }
+  }
+
+  private async applyReturnExchangePayment(exchangeId: string, eventId: string, event: { id: string; transactionId: string; amount: unknown; transactionDate: Date | null; createdAt: Date }) {
+    const result = await this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "order_return_exchanges" WHERE "id" = ${exchangeId}::uuid FOR UPDATE`;
+      const exchange = await tx.orderReturnExchange.findUnique({ where: { id: exchangeId }, include: { returnCase: { select: { id: true, code: true, status: true } } } });
+      if (!exchange) throw new NeedsReviewError("Phiếu đổi hàng không còn tồn tại.");
+      if (exchange.sepayTransactionId === event.transactionId && exchange.paymentStatus === "PAID") {
+        await tx.sePayWebhookEvent.update({ where: { id: eventId }, data: { status: "APPLIED", returnExchangeId: exchange.id, processedAt: new Date(), lastError: null } });
+        return exchange;
+      }
+      if (exchange.paymentStatus === "PAID") throw new NeedsReviewError("Phiếu đổi đã ghi nhận một giao dịch khác; cần kiểm tra chuyển khoản trùng.");
+      if (exchange.status !== "WAITING_PAYMENT" || exchange.returnCase.status !== "APPROVED") throw new NeedsReviewError("Phiếu đổi không còn chờ thanh toán chênh lệch.");
+      const amount = Number(event.amount);
+      const expected = Number(exchange.differenceAmount);
+      if (!Number.isSafeInteger(expected) || expected <= 0 || amount !== expected) throw new NeedsReviewError(`Số tiền nhận ${amount.toLocaleString("vi-VN")} ₫ không bằng khoản chênh lệch ${expected.toLocaleString("vi-VN")} ₫.`);
+      const window = { qrPaymentStartedAt: exchange.qrStartedAt, qrPaymentExpiresAt: exchange.qrExpiresAt };
+      const minuteBoundaryStartSkew = this.isMinuteBoundaryStartSkewWithinQrWindow(event, window);
+      if (!exchange.qrStartedAt || !exchange.qrExpiresAt || (!minuteBoundaryStartSkew && (!event.transactionDate || event.transactionDate < exchange.qrStartedAt || event.transactionDate > exchange.qrExpiresAt))) {
+        throw new NeedsReviewError("Giao dịch nằm ngoài thời hạn QR 15 phút của phiếu đổi; cần kiểm tra thủ công.");
+      }
+      const paidAt = event.transactionDate || event.createdAt;
+      const changed = await tx.orderReturnExchange.updateMany({ where: { id: exchange.id, paymentStatus: "PENDING", status: "WAITING_PAYMENT" }, data: { paymentStatus: "PAID", status: "READY", paidAt, sepayTransactionId: event.transactionId } });
+      if (changed.count !== 1) throw new NeedsReviewError("Phiếu đổi vừa được xử lý bởi giao dịch khác.");
+      await tx.sePayWebhookEvent.update({ where: { id: eventId }, data: { status: "APPLIED", returnExchangeId: exchange.id, processedAt: new Date(), lastError: null } });
+      await tx.auditLog.create({ data: { adminId: null, correlationId: `sepay-exchange:${event.transactionId}`, action: "RETURN_EXCHANGE_PAYMENT_CONFIRMED", entityType: "ORDER_RETURN", entityId: exchange.returnId, before: { paymentStatus: exchange.paymentStatus, status: exchange.status }, after: { exchangeId: exchange.id, code: exchange.code, amount, transactionId: event.transactionId, paidAt: paidAt.toISOString() } } });
+      await tx.adminNotification.create({ data: { type: "RETURN_EXCHANGE_PAYMENT_CONFIRMED", title: "Đã nhận tiền chênh lệch đổi hàng", message: `Phiếu ${exchange.returnCase.code}: đã nhận đủ ${amount.toLocaleString("vi-VN")} ₫; nhân viên có thể xác nhận hoàn tất đổi hàng.`, entityType: "ORDER_RETURN", entityId: exchange.returnId } });
+      return exchange;
+    });
+    return result;
   }
 
   private extractOrderReference(paymentCode: string | null, content: string | null) {

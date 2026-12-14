@@ -42,7 +42,7 @@ done
 # Remove only old staging rollback tags. Never remove current/latest service
 # tags or images used by another project.
 while IFS= read -r image; do
-  [[ "$image" == geme-staging-*:*rollback-* ]] || continue
+  [[ "$image" == geme-staging-*:*rollback-* || "$image" == geme-staging-rollback-*:* ]] || continue
   if ! printf '%s\n' "${keep_images[@]}" | grep -Fxq -- "$image"; then
     docker image rm "$image" >/dev/null
   fi

@@ -1,6 +1,5 @@
 import type { MetadataRoute } from "next";
 import { getStoreSitemapBlogPosts, getStoreSitemapProducts, requireStoreApi } from "./lib/store-api.ts";
-import { guideStones } from "./cam-nang-da-quy/stones.ts";
 import { absoluteSiteUrl, validDate } from "./lib/seo.ts";
 
 export const dynamic = "force-dynamic";
@@ -31,10 +30,9 @@ async function allPublishedArticles() {
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const [products, posts] = await Promise.all([allPublicProducts(), allPublishedArticles()]);
-  const staticPaths = ["/", "/san-pham", "/da-quy", "/new-arrivals", "/blog", "/ve-geme", "/lien-he", "/cam-nang-da-quy"];
+  const staticPaths = ["/", "/san-pham", "/da-quy", "/new-arrivals", "/blog", "/ve-geme", "/lien-he"];
   const entries: MetadataRoute.Sitemap = staticPaths.map((path) => ({ url: absoluteSiteUrl(path) }));
 
-  for (const stone of guideStones) entries.push({ url: absoluteSiteUrl(`/cam-nang-da-quy/${encodeURIComponent(stone.slug)}`) });
   for (const product of products) {
     if (!product.slug) continue;
     entries.push({ url: absoluteSiteUrl(`/san-pham/${encodeURIComponent(product.slug)}`), lastModified: validDate(product.updatedAt || product.createdAt) });

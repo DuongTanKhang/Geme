@@ -15,7 +15,7 @@ function mockPrisma(users: Array<Record<string, any>>, initial: Record<string, A
     adminPermissionGrant: {
       findMany: async ({ where }: any) => (grants.get(where.adminId) || []).map((row) => ({ ...row })),
       deleteMany: async ({ where }: any) => { grants.set(where.adminId, []); writes++; return { count: 0 }; },
-      createMany: async ({ data }: any) => { grants.set(data.map((row: any) => ({ permission: row.permission, effect: row.effect }))); writes++; return { count: data.length }; },
+      createMany: async ({ where, data }: any) => { grants.set(where.adminId, data.map((row: any) => ({ permission: row.permission, effect: row.effect }))); writes++; return { count: data.length }; },
     },
     auditLog: { create: async () => ({}) },
   };

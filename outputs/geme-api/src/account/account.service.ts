@@ -1,9 +1,10 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { PrismaService } from "../prisma/prisma.service.js";
 import type { AegisCustomerIdentity } from "../auth/aegis-customer.guard.js";
 import { MediaAssetsService } from "../media/media-assets.service.js";
 import { LoyaltyService } from "../loyalty/loyalty.service.js";
+import { normalizeVietnamesePhone } from "../commerce/contact-validation.js";
 
 type Input = Record<string, unknown>;
 
@@ -101,6 +102,8 @@ export class AccountService {
       email: customer.email,
       phone: customer.phone,
       defaultAddress: customer.defaultAddress,
+      defaultAddressLatitude: customer.defaultAddressLatitude,
+      defaultAddressLongitude: customer.defaultAddressLongitude,
       avatarUrl: customer.avatarUrl,
       createdAt: customer.createdAt,
       orderCount,
@@ -114,8 +117,9 @@ export class AccountService {
     const customer = await this.ensureCustomer(identity);
     const data: Input = {};
     if (Object.hasOwn(input, "phone")) {
-      const phone = String(input.phone ?? "").trim();
-      if (phone.length > 32) throw new ConflictException("Số điện thoại tối đa 32 ký tự.");
+      const rawPhone = String(input.phone ?? "").trim();
+      const phone = rawPhone ? normalizeVietnamesePhone(rawPhone) : null;
+      if (rawPhone && !phone) throw new BadRequestException("Số điện thoại phải đúng định dạng Việt Nam, ví dụ 0901234567 hoặc +84901234567.");
       data.phone = phone || null;
     }
     if (Object.hasOwn(input, "name")) {
@@ -127,6 +131,20 @@ export class AccountService {
       const address = String(input.defaultAddress ?? "").trim();
       if (address.length > 2000) throw new ConflictException("Địa chỉ quá dài.");
       data.defaultAddress = address || null;
+      if (!address) {
+        data.defaultAddressLatitude = null;
+        data.defaultAddressLongitude = null;
+      } else if (Object.hasOwn(input, "defaultAddressLatitude") || Object.hasOwn(input, "defaultAddressLongitude")) {
+        const latitude = Number(input.defaultAddressLatitude);
+        const longitude = Number(input.defaultAddressLongitude);
+        if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || latitude < 8.2 || latitude > 23.5 || longitude < 102 || longitude > 110) {
+          throw new BadRequestException("Hãy chọn địa chỉ VietMap và xác nhận ghim nằm trong Việt Nam trước khi lưu.");
+        }
+        data.defaultAddressLatitude = latitude;
+        data.defaultAddressLongitude = longitude;
+      } else if (customer.defaultAddress !== address || customer.defaultAddressLatitude == null || customer.defaultAddressLongitude == null) {
+        throw new BadRequestException("Hãy xác nhận địa chỉ giao hàng bằng VietMap trước khi lưu.");
+      }
     }
     const avatar = Object.hasOwn(input, "avatarDataUrl") ? parseAvatarDataUrl(input.avatarDataUrl) : null;
     if (input.removeAvatar === true) data.avatarUrl = null;
@@ -228,6 +246,206 @@ export class AccountService {
         qrPaymentStartedAt: order.qrPaymentStartedAt,
         paymentExpiresAt: order.qrPaymentExpiresAt,
       };
+    });
+  }
+
+  async afterSales(identity: AegisCustomerIdentity) {
+    const customer = await this.ensureCustomer(identity);
+    await this.attachVerifiedEmailOrders(customer.id, identity.email);
+    const orders = await this.prisma.order.findMany({
+      where: { customerId: customer.id, deliveredAt: { not: null }, OR: [{ status: "DELIVERED" }, { carrierShipmentStatus: "DELIVERED" }] },
+      select: {
+        id: true, code: true, status: true, carrierShipmentStatus: true, deliveredAt: true,
+        items: { select: { id: true, productName: true, productSku: true, quantity: true, quantityKg: true } },
+        returns: { select: { id: true, status: true, items: { select: { orderItemId: true, quantity: true } } } },
+      },
+      orderBy: { deliveredAt: "desc" }, take: 200,
+    });
+    const now = Date.now();
+    const deliveredOrders = orders.map((order) => {
+      const returned = new Map<string, number>();
+      for (const request of order.returns) {
+        if (request.status === "REJECTED") continue;
+        for (const item of request.items) returned.set(item.orderItemId, (returned.get(item.orderItemId) || 0) + item.quantity);
+      }
+      const hoursSinceDelivery = order.deliveredAt ? (now - order.deliveredAt.getTime()) / 3_600_000 : Infinity;
+      return {
+        orderId: order.id, code: order.code, deliveredAt: order.deliveredAt,
+        returnWindowOpen: hoursSinceDelivery >= 0 && hoursSinceDelivery <= 24,
+        items: order.items.map((item) => ({
+          orderItemId: item.id, productName: item.productName, productSku: item.productSku,
+          quantity: item.quantity, quantityKg: item.quantityKg == null ? null : Number(item.quantityKg),
+          returnableQuantity: Math.max(0, item.quantity - (returned.get(item.id) || 0)),
+        })),
+      };
+    });
+    const [returnRows, warrantyRows] = await Promise.all([
+      this.prisma.orderReturn.findMany({
+        where: { order: { customerId: customer.id } },
+        select: { id: true, code: true, requestType: true, status: true, reason: true, decisionNote: true, createdAt: true, updatedAt: true, closedAt: true, order: { select: { code: true } }, items: { select: { productName: true, productSku: true, quantity: true } } },
+        orderBy: { createdAt: "desc" }, take: 100,
+      }),
+      this.prisma.warrantyCase.findMany({
+        where: { customerId: customer.id },
+        select: { id: true, code: true, orderItemId: true, status: true, productName: true, productSku: true, invoiceCode: true, customerReason: true, receivedAt: true, expectedCompletionAt: true, completedAt: true, customerConfirmedAt: true, createdAt: true, updatedAt: true },
+        orderBy: { receivedAt: "desc" }, take: 100,
+      }),
+    ]);
+    return {
+      deliveredOrders,
+      returns: returnRows.map((row) => ({ ...row, orderCode: row.order.code, order: undefined })),
+      warranties: warrantyRows,
+    };
+  }
+
+  async requestReturn(identity: AegisCustomerIdentity, input: Input, idempotencyKey: string) {
+    const customer = await this.ensureCustomer(identity);
+    await this.attachVerifiedEmailOrders(customer.id, identity.email);
+    const orderId = String(input.orderId || "").trim();
+    const requestType = String(input.requestType || "RETURN").trim().toUpperCase();
+    const reason = typeof input.reason === "string" ? input.reason.trim() : "";
+    const rows = Array.isArray(input.items) ? input.items : [];
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(orderId)) throw new BadRequestException("Đơn hàng không hợp lệ.");
+    if (!["RETURN", "EXCHANGE"].includes(requestType)) throw new BadRequestException("Chọn trả hàng hoặc đổi sản phẩm.");
+    if (reason.length < 5 || reason.length > 2000) throw new BadRequestException("Lý do cần từ 5 đến 2.000 ký tự.");
+    if (!/^[A-Za-z0-9._:-]{16,128}$/.test(idempotencyKey)) throw new BadRequestException("Yêu cầu thiếu mã xác nhận hợp lệ.");
+    if (!rows.length || rows.length > 50) throw new BadRequestException("Chọn ít nhất một sản phẩm trong đơn.");
+    const quantities = new Map<string, number>();
+    for (const value of rows) {
+      const row = value && typeof value === "object" ? value as Input : {};
+      const itemId = String(row.orderItemId || "").trim();
+      const quantity = Number(row.quantity);
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(itemId) || quantities.has(itemId)) throw new BadRequestException("Sản phẩm trong yêu cầu không hợp lệ hoặc bị lặp.");
+      if (!Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100) throw new BadRequestException("Số lượng yêu cầu không hợp lệ.");
+      quantities.set(itemId, quantity);
+    }
+    if (requestType === "EXCHANGE" && (quantities.size !== 1 || [...quantities.values()][0] !== 1)) throw new BadRequestException("Mỗi yêu cầu đổi chỉ xử lý một món để đối chiếu giá và tồn kho.");
+    const requestHash = createHash("sha256").update(JSON.stringify({ orderId, requestType, reason, items: [...quantities.entries()].sort(([a], [b]) => a.localeCompare(b)) })).digest("hex");
+    const prior = await this.prisma.orderReturn.findFirst({ where: { idempotencyKey, order: { customerId: customer.id } }, include: { items: true } });
+    if (prior) {
+      if (prior.requestHash !== requestHash) throw new ConflictException("Mã yêu cầu đã được dùng cho nội dung khác. Vui lòng tải lại trang và thử lại.");
+      return { id: prior.id, code: prior.code, status: prior.status };
+    }
+    try {
+      const created = await this.prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT "id" FROM "orders" WHERE "id" = ${orderId}::uuid FOR UPDATE`;
+        const order = await tx.order.findFirst({ where: { id: orderId, customerId: customer.id }, include: { items: true } });
+        if (!order) throw new NotFoundException("Không tìm thấy đơn hàng thuộc tài khoản này.");
+        const deliveredAt = order.deliveredAt;
+        if ((order.status !== "DELIVERED" && order.carrierShipmentStatus !== "DELIVERED") || !deliveredAt || Date.now() - deliveredAt.getTime() > 24 * 60 * 60_000 || deliveredAt.getTime() > Date.now()) throw new BadRequestException("Yêu cầu đổi trả cần gửi trong vòng 24 giờ kể từ khi đơn được xác nhận giao thành công.");
+        const selected = order.items.filter((item) => quantities.has(item.id));
+        if (selected.length !== quantities.size) throw new BadRequestException("Có sản phẩm không thuộc đơn hàng này.");
+        const previous = await tx.orderReturnItem.findMany({ where: { orderItemId: { in: [...quantities.keys()] }, returnCase: { orderId, status: { not: "REJECTED" } } }, select: { orderItemId: true, quantity: true } });
+        const used = new Map<string, number>();
+        for (const item of previous) used.set(item.orderItemId, (used.get(item.orderItemId) || 0) + item.quantity);
+        for (const item of selected) {
+          const quantity = quantities.get(item.id)!;
+          if ((used.get(item.id) || 0) + quantity > item.quantity) throw new ConflictException(`Số lượng yêu cầu cho ${item.productSku} vượt quá số lượng đã mua hoặc đã có yêu cầu.`);
+          if (item.sphereItemId && (quantity !== 1 || (used.get(item.id) || 0) > 0)) throw new ConflictException("Đá quý theo từng viên chỉ gửi được một yêu cầu cho đúng viên đã mua.");
+        }
+        const code = `RET-${new Date().toISOString().slice(0, 10).replaceAll("-", "")}-${randomUUID().replaceAll("-", "").slice(0, 6).toUpperCase()}`;
+        const created = await tx.orderReturn.create({
+          data: {
+            code, orderId, status: "REQUESTED", requestType, reason, idempotencyKey, requestHash,
+            items: { create: selected.map((item) => ({ orderItemId: item.id, productId: item.productId, variantId: item.variantId, sphereItemId: item.sphereItemId, productName: item.productName, productSku: item.productSku, quantity: quantities.get(item.id)!, ...(item.quantityKg == null ? {} : { quantityKg: Number((Number(item.quantityKg) * quantities.get(item.id)! / item.quantity).toFixed(3)) }) })) },
+          },
+          select: { id: true, code: true, status: true },
+        });
+        return created;
+      });
+      return created;
+    } catch (error: any) {
+      if (error?.code === "P2002") {
+        const raced = await this.prisma.orderReturn.findFirst({ where: { idempotencyKey, order: { customerId: customer.id } }, select: { id: true, code: true, status: true, requestHash: true } });
+        if (raced) {
+          if (raced.requestHash !== requestHash) throw new ConflictException("Mã yêu cầu đã được dùng cho nội dung khác.");
+          return { id: raced.id, code: raced.code, status: raced.status };
+        }
+      }
+      throw error;
+    }
+  }
+
+  async requestWarranty(identity: AegisCustomerIdentity, input: Input) {
+    const customer = await this.ensureCustomer(identity);
+    await this.attachVerifiedEmailOrders(customer.id, identity.email);
+    const orderItemId = String(input.orderItemId || "").trim();
+    const reason = typeof input.reason === "string" ? input.reason.trim() : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(orderItemId)) throw new BadRequestException("Sản phẩm không hợp lệ.");
+    if (reason.length < 5 || reason.length > 2000) throw new BadRequestException("Mô tả tình trạng cần từ 5 đến 2.000 ký tự.");
+    return this.prisma.$transaction(async (tx) => {
+      const first = await tx.orderItem.findUnique({ where: { id: orderItemId }, select: { orderId: true } });
+      if (!first) throw new NotFoundException("Không tìm thấy sản phẩm trong hóa đơn.");
+      await tx.$queryRaw`SELECT "id" FROM "orders" WHERE "id" = ${first.orderId}::uuid FOR UPDATE`;
+      const item = await tx.orderItem.findUnique({ where: { id: orderItemId }, include: { order: { select: { id: true, code: true, customerId: true, status: true, carrierShipmentStatus: true, deliveredAt: true, customerName: true, customerPhone: true, customerEmail: true } }, product: { select: { id: true, name: true, sku: true, kind: true, category: { select: { name: true } } } } } });
+      if (!item || item.order.customerId !== customer.id) throw new NotFoundException("Không tìm thấy sản phẩm trong đơn hàng thuộc tài khoản này.");
+      if ((item.order.status !== "DELIVERED" && item.order.carrierShipmentStatus !== "DELIVERED") || !item.order.deliveredAt || item.order.deliveredAt.getTime() > Date.now()) throw new BadRequestException("Chỉ gửi bảo hành cho đơn hàng đã được xác nhận giao thành công.");
+      const activeCase = await tx.warrantyCase.findFirst({ where: { orderItemId, status: { in: ["RECEIVED", "IN_PROGRESS", "READY"] } }, select: { code: true } });
+      if (activeCase) throw new ConflictException(`Sản phẩm đã có hồ sơ bảo hành ${activeCase.code} đang được xử lý.`);
+      if (!item.product) throw new BadRequestException("Sản phẩm không còn trong danh mục để tiếp nhận trực tuyến; vui lòng liên hệ GEME và cung cấp mã đơn.");
+      const nowTag = new Date().toISOString().slice(0, 10).replaceAll("-", "");
+      const code = `BH-${nowTag}-${randomUUID().replaceAll("-", "").slice(0, 6).toUpperCase()}`;
+      const created = await tx.warrantyCase.create({ data: {
+        code, status: "RECEIVED", customerId: customer.id, customerName: customer.name,
+        customerPhone: customer.phone || item.order.customerPhone, customerEmail: customer.email || item.order.customerEmail,
+        productId: item.product.id, productName: item.productName || item.product.name, productSku: item.productSku || item.product.sku,
+        categoryName: item.product.category?.name || (item.product.kind === "GEMSTONE" ? "Đá quý" : item.product.kind === "OTHER" ? "Vật phẩm" : "Trang sức"),
+        orderId: item.order.id, orderItemId: item.id, invoiceCode: item.order.code, serviceFee: 0, customerReason: reason, note: null, receivedAt: new Date(), createdByAdminId: null,
+      }, select: { id: true, code: true, status: true, productName: true, productSku: true, invoiceCode: true, receivedAt: true, customerReason: true } });
+      return created;
+    });
+  }
+
+  async reviewCenter(identity: AegisCustomerIdentity) {
+    const customer = await this.ensureCustomer(identity);
+    await this.attachVerifiedEmailOrders(customer.id, identity.email);
+    const orders = await this.prisma.order.findMany({
+      where: { customerId: customer.id, deliveredAt: { not: null }, OR: [{ status: "DELIVERED" }, { carrierShipmentStatus: "DELIVERED" }] },
+      select: {
+        id: true, code: true, deliveredAt: true, totalAmount: true,
+        payments: { select: { status: true, amount: true, refunds: { select: { amount: true } } } },
+        items: { select: { id: true, productId: true, productName: true, productSku: true, review: { select: { id: true, status: true, rating: true, title: true, content: true } }, product: { select: { images: { orderBy: { sortOrder: "asc" }, take: 1, select: { url: true } } } } } },
+      },
+      orderBy: { deliveredAt: "desc" }, take: 200,
+    });
+    return orders.flatMap((order) => {
+      const captured = order.payments.filter((payment) => ["PAID", "PARTIALLY_REFUNDED", "REFUNDED"].includes(payment.status)).reduce((sum, payment) => sum + Number(payment.amount), 0);
+      const refunded = order.payments.reduce((sum, payment) => sum + payment.refunds.reduce((subtotal, refund) => subtotal + Number(refund.amount), 0), 0);
+      if (captured - refunded < Number(order.totalAmount) || !order.deliveredAt || order.deliveredAt.getTime() > Date.now()) return [];
+      return order.items.map((item) => ({
+        orderId: order.id, orderCode: order.code, deliveredAt: order.deliveredAt,
+        orderItemId: item.id, productId: item.productId, productName: item.productName, productSku: item.productSku,
+        imageUrl: item.product?.images[0]?.url || null, review: item.review,
+      }));
+    });
+  }
+
+  async submitReview(identity: AegisCustomerIdentity, input: Input) {
+    const customer = await this.ensureCustomer(identity);
+    await this.attachVerifiedEmailOrders(customer.id, identity.email);
+    const orderItemId = String(input.orderItemId || "").trim();
+    const rating = Number(input.rating);
+    const title = typeof input.title === "string" ? input.title.trim() : "";
+    const content = typeof input.content === "string" ? input.content.trim() : "";
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(orderItemId)) throw new BadRequestException("Sản phẩm đánh giá không hợp lệ.");
+    if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new BadRequestException("Đánh giá phải từ 1 đến 5 sao.");
+    if (title.length > 160 || content.length < 10 || content.length > 2000) throw new BadRequestException("Nội dung đánh giá cần từ 10 đến 2.000 ký tự; tiêu đề tối đa 160 ký tự.");
+    return this.prisma.$transaction(async (tx) => {
+      const first = await tx.orderItem.findUnique({ where: { id: orderItemId }, select: { orderId: true } });
+      if (!first) throw new NotFoundException("Không tìm thấy sản phẩm trong hóa đơn.");
+      await tx.$queryRaw`SELECT "id" FROM "orders" WHERE "id" = ${first.orderId}::uuid FOR UPDATE`;
+      const item = await tx.orderItem.findUnique({ where: { id: orderItemId }, include: { order: { select: { customerId: true, status: true, carrierShipmentStatus: true, deliveredAt: true, totalAmount: true, payments: { select: { status: true, amount: true, refunds: { select: { amount: true } } } } } }, review: true } });
+      if (!item || item.order.customerId !== customer.id) throw new NotFoundException("Không tìm thấy giao dịch đã mua thuộc tài khoản này.");
+      if ((item.order.status !== "DELIVERED" && item.order.carrierShipmentStatus !== "DELIVERED") || !item.order.deliveredAt || item.order.deliveredAt.getTime() > Date.now()) throw new BadRequestException("Chỉ đánh giá sản phẩm trong đơn đã giao thành công.");
+      const captured = item.order.payments.filter((payment) => ["PAID", "PARTIALLY_REFUNDED", "REFUNDED"].includes(payment.status)).reduce((sum, payment) => sum + Number(payment.amount), 0);
+      const refunded = item.order.payments.reduce((sum, payment) => sum + payment.refunds.reduce((subtotal, refund) => subtotal + Number(refund.amount), 0), 0);
+      if (captured - refunded < Number(item.order.totalAmount)) throw new BadRequestException("Đơn hàng cần được thanh toán đủ trước khi gửi đánh giá.");
+      if (!item.productId) throw new BadRequestException("Sản phẩm này không còn liên kết với danh mục hiện tại.");
+      if (item.review?.status === "APPROVED") throw new ConflictException("Đánh giá này đã được duyệt và không thể chỉnh sửa.");
+      const saved = item.review
+        ? await tx.productReview.update({ where: { id: item.review.id }, data: { rating, title: title || null, content, status: "PENDING" }, select: { id: true, status: true, rating: true, title: true, content: true, createdAt: true } })
+        : await tx.productReview.create({ data: { productId: item.productId, orderItemId: item.id, customerId: customer.id, rating, title: title || null, content, status: "PENDING" }, select: { id: true, status: true, rating: true, title: true, content: true, createdAt: true } });
+      return saved;
     });
   }
 

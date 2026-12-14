@@ -80,7 +80,7 @@ test("New Arrivals catalog filters, resolves one canonical group, sorts, and pag
     firstPublishedAt?: Date | null;
     categoryId?: string;
     gemstoneTypeId?: string;
-    materialOptionId?: string;
+    materialOptionId?: string | null;
     jewelryStoneGroupId?: string | null;
     price?: number;
     stock?: number;
@@ -92,7 +92,7 @@ test("New Arrivals catalog filters, resolves one canonical group, sorts, and pag
       kind: "JEWELRY", status: options.status || "ACTIVE", isNew: options.isNew || false,
       newUntil: options.newUntil, firstPublishedAt: options.firstPublishedAt,
       publicationHistoryKnown: true, categoryId: options.categoryId ?? jewelryRoot.id,
-      gemstoneTypeId: options.gemstoneTypeId ?? emeraldType.id, materialOptionId: options.materialOptionId ?? material.id,
+      gemstoneTypeId: options.gemstoneTypeId ?? emeraldType.id, materialOptionId: options.materialOptionId === null ? null : options.materialOptionId ?? material.id,
       jewelryStoneGroupId: options.jewelryStoneGroupId ?? null, price: options.price ?? 100_000,
       stock: options.stock ?? 1,
     } });
@@ -100,7 +100,7 @@ test("New Arrivals catalog filters, resolves one canonical group, sorts, and pag
     return product;
   };
 
-  const historicalIds = [];
+  const historicalIds: string[] = [];
   for (let index = 0; index < 41; index += 1) {
     const product = await createProduct(`Historic ${String(index).padStart(2, "0")}`, {
       isNew: true, firstPublishedAt: daysAgo(45 + index), price: 50_000 + index * 1_000,

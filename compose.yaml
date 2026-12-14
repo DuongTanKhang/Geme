@@ -11,6 +11,7 @@ services:
         AEGIS_AUTH_API_URL: http://aegis:5130
         GEME_SITE_URL: ${GEME_SITE_URL:-https://geme.vn}
         MEDIA_PUBLIC_BASE_URL: ${MEDIA_PUBLIC_BASE_URL:-}
+        NEXT_PUBLIC_GA4_MEASUREMENT_ID: ${NEXT_PUBLIC_GA4_MEASUREMENT_ID:-}
     environment:
       NODE_ENV: development
       CI: "true"
@@ -19,6 +20,7 @@ services:
       GEME_API_BASE_URL: http://geme-api:4000/api/v1
       GEME_SITE_URL: ${GEME_SITE_URL:-https://geme.vn}
       MEDIA_PUBLIC_BASE_URL: ${MEDIA_PUBLIC_BASE_URL:-}
+      NEXT_PUBLIC_GA4_MEASUREMENT_ID: ${NEXT_PUBLIC_GA4_MEASUREMENT_ID:-}
       AEGIS_AUTH_API_URL: http://aegis:5130
       VIETMAP_API_KEY: ${VIETMAP_API_KEY:-}
       VIETMAP_TILEMAP_KEY: ${VIETMAP_TILEMAP_KEY:-}

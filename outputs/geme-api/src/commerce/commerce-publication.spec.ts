@@ -13,7 +13,7 @@ function publicationFixture(overrides: Record<string, unknown> = {}) {
     status: "ACTIVE",
     isNew: false,
     newUntil: null,
-    firstPublishedAt: null,
+    firstPublishedAt: null as Date | null,
     publicationHistoryKnown: true,
     category: { slug: "vong-kieng" },
     price: 2_000_000,
@@ -51,7 +51,7 @@ function publicationFixture(overrides: Record<string, unknown> = {}) {
     $transaction: async (work: (value: typeof tx) => unknown) => work(tx),
     product: { findUnique: async () => product },
   };
-  return { product, updatePayloads, auditRows, service: new CommerceService(prisma as any, { isSyncEnabled: () => false } as any, {} as any) };
+  return { product, updatePayloads, auditRows, service: new CommerceService(prisma as any, { isSyncEnabled: () => false } as any, {} as any, {} as any) };
 }
 
 test("hiding a legacy bangle changes only publication status and keeps its catalog and order data", async () => {
@@ -75,8 +75,8 @@ test("publishing a complete bangle succeeds, while invalid legacy variants repor
   const complete = publicationFixture({ status: "HIDDEN" });
   const published = await complete.service.updateProductPublication("product-1", "ACTIVE", { id: "admin-1" }, "Đủ hồ sơ để đăng bán");
   assert.equal(published.status, "ACTIVE");
-  assert.ok(complete.product.firstPublishedAt instanceof Date);
-  const firstPublishedAt = complete.product.firstPublishedAt;
+  const firstPublishedAt = complete.product.firstPublishedAt as Date | null;
+  assert.ok(firstPublishedAt instanceof Date);
   await complete.service.updateProductPublication("product-1", "HIDDEN", { id: "admin-1" });
   await complete.service.updateProductPublication("product-1", "ACTIVE", { id: "admin-1" });
   assert.equal((complete.product.firstPublishedAt as Date).getTime(), firstPublishedAt.getTime(), "a later republication retains the first publication date");
@@ -147,7 +147,7 @@ function productEditFixture(status: "ACTIVE" | "HIDDEN") {
     category: { findUnique: async () => ({ slug: "nhan" }) },
     $transaction: async (work: (value: typeof tx) => unknown) => work(tx),
   };
-  return { product, updatePayloads, auditRows, service: new CommerceService(prisma as any, { isSyncEnabled: () => false } as any, {} as any) };
+  return { product, updatePayloads, auditRows, service: new CommerceService(prisma as any, { isSyncEnabled: () => false } as any, {} as any, {} as any) };
 }
 
 test("editing product content without a status field preserves its current publication state", async () => {
@@ -197,7 +197,7 @@ test("new-product badge endpoint accepts only a boolean and requires catalog.pub
     if (!allowed) throw new ForbiddenException("Permission denied");
   } };
   const commerce = { updateProductNewLabel: async (_id: string, isNew: boolean) => ({ isNew }) };
-  const controller = new CommerceController(commerce as any, {} as any, permissions as any, {} as any);
+  const controller = new CommerceController(commerce as any, {} as any, permissions as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any);
   const request = { adminIdentity: { id: "admin-1" } };
 
   assert.deepEqual(await controller.updateProductNewLabel(request as any, "product-1", { isNew: true }), { isNew: true });
@@ -214,7 +214,7 @@ test("publication endpoint requires publish permission and accepts only status p
     if (!allowed) throw new ForbiddenException("Permission denied");
   } };
   const commerce = { updateProductPublication: async (_id: string, status: string, _actor: unknown, reason: string) => ({ status, reason }) };
-  const controller = new CommerceController(commerce as any, {} as any, permissions as any, {} as any);
+  const controller = new CommerceController(commerce as any, {} as any, permissions as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any);
   const request = { adminIdentity: { id: "admin-1" } };
 
   assert.deepEqual(await controller.updateProductPublication(request as any, "product-1", { status: "HIDDEN", reason: "Ẩn sản phẩm cũ" }), { status: "HIDDEN", reason: "Ẩn sản phẩm cũ" });

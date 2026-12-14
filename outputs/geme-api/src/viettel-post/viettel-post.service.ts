@@ -196,7 +196,7 @@ export class ViettelPostService {
     const trackingCode = String(data?.ORDER_NUMBER || "").trim();
     if (!trackingCode) return { accepted: true };
     const order = await this.prisma.order.findFirst({ where: { trackingCode }, select: {
-      id: true, code: true, status: true, updatedAt: true, carrierStatusAt: true, carrierShipmentStatus: true,
+      id: true, code: true, status: true, updatedAt: true, carrierStatusAt: true, deliveredAt: true, carrierShipmentStatus: true,
       inventoryReservedAt: true, inventoryCommittedAt: true, inventoryReleasedAt: true,
     } });
     if (!order) return { accepted: true };
@@ -235,6 +235,7 @@ export class ViettelPostService {
           carrierStatusCode: Number.isFinite(statusCode) ? statusCode : null,
           carrierStatusName,
           carrierStatusAt: occurredAt,
+          ...(delivered ? { deliveredAt: order.deliveredAt || occurredAt } : {}),
           carrierLocation: String(data?.LOCALION_CURRENTLY || data?.LOCATION_CURRENTLY || "").slice(0, 255) || null,
           ...(Number.isFinite(Number(data?.MONEY_TOTALFEE)) ? { carrierFee: Number(data.MONEY_TOTALFEE) } : {}),
         },

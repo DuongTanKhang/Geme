@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { BadRequestException } from "@nestjs/common";
 import { CommerceService } from "./commerce.service.js";
+import { CommerceReportsService } from "./commerce-reports.service.js";
+import type { PrismaService } from "../prisma/prisma.service.js";
 
 function serviceWithRows(rows: Array<Record<string, unknown>>) {
   let sql = "";
@@ -11,7 +13,13 @@ function serviceWithRows(rows: Array<Record<string, unknown>>) {
       return rows;
     },
   };
-  return { service: Object.assign(Object.create(CommerceService.prototype), { prisma }) as CommerceService, readSql: () => sql };
+  return {
+    service: Object.assign(Object.create(CommerceService.prototype), {
+      prisma,
+      reports: new CommerceReportsService(prisma as unknown as PrismaService),
+    }) as CommerceService,
+    readSql: () => sql,
+  };
 }
 
 test("gross profit report maps period rows and reports lines without a known purchase cost", async () => {

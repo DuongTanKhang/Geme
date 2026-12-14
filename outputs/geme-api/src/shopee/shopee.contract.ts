@@ -10,13 +10,13 @@ export function shopeeEnvironment(value: string | undefined): ShopeeEnvironment 
 
 export function shopeeApiOrigin(environment: ShopeeEnvironment) {
   return environment === "sandbox"
-    ? "https://partner.test-stable.shopeemobile.com"
+    ? "https://openplatform.sandbox.test-stable.shopee.sg"
     : "https://partner.shopeemobile.com";
 }
 
 export function shopeeAuthorizationOrigin(environment: ShopeeEnvironment) {
   return environment === "sandbox"
-    ? "https://open.test-stable.shopee.com"
+    ? "https://open.sandbox.test-stable.shopee.com"
     : "https://open.shopee.com";
 }
 

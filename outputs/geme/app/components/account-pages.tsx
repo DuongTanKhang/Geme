@@ -6,7 +6,10 @@ import { useWishlist } from "./wishlist-provider";
 import { getVietQrImageUrl, getVietQrTransferInfo, type BankQrSettings } from "../lib/bank-qr";
 import { normalizeApiBaseUrl } from "../lib/api-base";
 import { canRegisterWithPrivacyPolicy, canSubmitRegistration, type RegistrationPrivacyPolicy } from "../lib/registration-policy";
+import { normalizeVietnamesePhone } from "../lib/customer-validation";
 import { PaymentCountdown } from "./payment-countdown";
+import CheckoutAddressPicker from "./checkout-address-picker";
+import CustomerAfterSalesWorkspace from "./customer-after-sales";
 
 type AccountMode = "login" | "register";
 type SavedProfile = { name?: string; email?: string; phone?: string };
@@ -16,6 +19,8 @@ type AccountProfile = {
   email: string;
   phone: string | null;
   defaultAddress: string | null;
+  defaultAddressLatitude: number | null;
+  defaultAddressLongitude: number | null;
   avatarUrl: string | null;
   orderCount: number;
   favoriteCount?: number;
@@ -548,7 +553,7 @@ export function AuthPage({ mode, bannerImage, privacyPolicy }: { mode: AccountMo
 }
 
 const accountTabs = [
-  ["overview", "Tổng quan", "grid"], ["orders", "Đơn hàng của tôi", "orders"], ["favorites", "Sản phẩm yêu thích", "heart"], ["points", "Điểm thưởng", "star"], ["addresses", "Địa chỉ giao hàng", "pin"], ["profile", "Thông tin tài khoản", "user"], ["password", "Đổi mật khẩu", "lock"],
+  ["overview", "Tổng quan", "grid"], ["orders", "Đơn hàng của tôi", "orders"], ["after-sales", "Đổi trả, bảo hành & đánh giá", "calendar"], ["favorites", "Sản phẩm yêu thích", "heart"], ["points", "Điểm thưởng", "star"], ["addresses", "Địa chỉ giao hàng", "pin"], ["profile", "Thông tin tài khoản", "user"], ["password", "Đổi mật khẩu", "lock"],
 ] as const;
 
 const orderStatusLabels: Record<string, string> = {
@@ -570,7 +575,11 @@ export function ProfilePage() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
+  const [nameTouched, setNameTouched] = useState(false);
+  const [phoneTouched, setPhoneTouched] = useState(false);
+  const [addressTouched, setAddressTouched] = useState(false);
   const [defaultAddress, setDefaultAddress] = useState("");
+  const [defaultAddressPoint, setDefaultAddressPoint] = useState<{ latitude: number; longitude: number } | null>(null);
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
@@ -585,6 +594,13 @@ export function ProfilePage() {
   const [startingQrOrderId, setStartingQrOrderId] = useState("");
   const [loyalty, setLoyalty] = useState<{ availablePoints: number; settings: { enabled: boolean; pointValueVnd: number; minimumRedeemPoints: number; maximumRedeemPercent: number }; ledger: Array<{ id: string; type: string; points: number; note?: string | null; createdAt: string }> } | null>(null);
   const orderRefreshInFlight = useRef(false);
+  const nameError = nameTouched && !name.trim() ? "Vui lòng nhập họ và tên." : "";
+  const phoneError = phoneTouched && phone.trim() && !normalizeVietnamesePhone(phone)
+    ? "Số điện thoại chưa đúng định dạng Việt Nam, ví dụ 0901234567 hoặc +84901234567."
+    : "";
+  const addressError = addressTouched && defaultAddress.trim() && !defaultAddressPoint
+    ? "Hãy chọn địa chỉ trong gợi ý VietMap để xác nhận vị trí giao hàng."
+    : "";
 
   const refreshOrdersAfterPaymentExpiry = useCallback(async () => {
     if (orderRefreshInFlight.current) return;
@@ -705,6 +721,12 @@ export function ProfilePage() {
         setEmail(customer.email || "");
         setPhone(customer.phone || "");
         setDefaultAddress(customer.defaultAddress || "");
+        const latitude = Number(customer.defaultAddressLatitude);
+        const longitude = Number(customer.defaultAddressLongitude);
+        const hasConfirmedPoint = customer.defaultAddressLatitude != null && customer.defaultAddressLongitude != null
+          && Number.isFinite(latitude) && Number.isFinite(longitude)
+          && latitude >= 8.2 && latitude <= 23.5 && longitude >= 102 && longitude <= 110;
+        setDefaultAddressPoint(hasConfirmedPoint ? { latitude, longitude } : null);
         setAvatarPreview(customer.avatarUrl || "");
 
         await loadOrders();
@@ -733,13 +755,20 @@ export function ProfilePage() {
 
   async function saveProfile(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    setNameTouched(true);
+    setPhoneTouched(true);
+    setAddressTouched(true);
+    if (!name.trim() || (phone.trim() && !normalizeVietnamesePhone(phone)) || (defaultAddress.trim() && !defaultAddressPoint)) {
+      setNotice("");
+      return;
+    }
     setBusy(true);
     setNotice("");
     try {
       const response = await fetch("/api/account/me", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name, phone, defaultAddress, ...(avatarDataUrl ? { avatarDataUrl } : {}) }),
+        body: JSON.stringify({ name, phone, defaultAddress, defaultAddressLatitude: defaultAddressPoint?.latitude ?? null, defaultAddressLongitude: defaultAddressPoint?.longitude ?? null, ...(avatarDataUrl ? { avatarDataUrl } : {}) }),
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.message || "Không lưu được thông tin.");
@@ -747,6 +776,9 @@ export function ProfilePage() {
       setName(result.name || "");
       setPhone(result.phone || "");
       setDefaultAddress(result.defaultAddress || "");
+      setDefaultAddressPoint(result.defaultAddressLatitude != null && result.defaultAddressLongitude != null
+        ? { latitude: Number(result.defaultAddressLatitude), longitude: Number(result.defaultAddressLongitude) }
+        : null);
       setAvatarPreview(result.avatarUrl || "");
       setAvatarDataUrl("");
       setNotice("Thông tin cá nhân đã được lưu.");
@@ -825,11 +857,12 @@ export function ProfilePage() {
             <section className="profile-panel"><div className="profile-panel-heading"><h2>Đơn hàng gần đây</h2><button type="button" onClick={() => setTab("orders")}>Xem tất cả <span>→</span></button></div><OrderList orders={orders.slice(0, 5)} bankQr={bankQr} bankQrReady={bankQrReady} payingOrderId={payingOrderId} failedQrOrderId={failedQrOrderId} startingQrOrderId={startingQrOrderId} onTogglePayment={toggleOrderPayment} onPaymentExpired={refreshOrdersAfterPaymentExpiry} onQrError={setFailedQrOrderId} /></section>
           </>}
           {tab === "orders" && <section className="profile-panel"><div className="profile-panel-heading"><h2>Đơn hàng của tôi</h2><span>{orders.length} đơn hàng</span></div><OrderList orders={orders} bankQr={bankQr} bankQrReady={bankQrReady} payingOrderId={payingOrderId} failedQrOrderId={failedQrOrderId} startingQrOrderId={startingQrOrderId} onTogglePayment={toggleOrderPayment} onPaymentExpired={refreshOrdersAfterPaymentExpiry} onQrError={setFailedQrOrderId} /></section>}
+          {tab === "after-sales" && <section className="profile-panel"><CustomerAfterSalesWorkspace /></section>}
           {tab === "favorites" && <section className="profile-panel"><div className="profile-panel-heading"><h2>Sản phẩm yêu thích</h2><span>{favorites.length} sản phẩm</span></div>{favorites.length ? <div className="profile-favorites-grid">{favorites.map((product) => <StoreProductCard key={product.id} product={product} promotions={[]} />)}</div> : <div className="profile-favorites-empty">Bạn chưa có sản phẩm yêu thích.</div>}</section>}
           {tab === "points" && <section className="profile-panel profile-loyalty-panel"><div className="profile-panel-heading"><h2>Điểm thưởng GEME</h2><strong>{Number(loyalty?.availablePoints ?? profile.loyaltyPoints ?? 0).toLocaleString("vi-VN")} điểm</strong></div>{loyalty?.settings.enabled && <p>Mỗi {loyalty.settings.minimumRedeemPoints.toLocaleString("vi-VN")} điểm có thể bắt đầu đổi; 1 điểm tương đương {loyalty.settings.pointValueVnd.toLocaleString("vi-VN")} ₫ khi thanh toán. Điểm tối đa đổi cho đơn là {loyalty.settings.maximumRedeemPercent}% giá trị hàng.</p>}{loyalty?.ledger.length ? <div className="profile-loyalty-ledger">{loyalty.ledger.map((entry) => <article key={entry.id}><span><strong>{entry.note || entry.type}</strong><small>{new Date(entry.createdAt).toLocaleString("vi-VN")}</small></span><b className={entry.points >= 0 ? "is-earned" : "is-redeemed"}>{entry.points > 0 ? "+" : ""}{entry.points.toLocaleString("vi-VN")} điểm</b></article>)}</div> : <p className="profile-orders-empty">{loyalty ? "Chưa có giao dịch điểm thưởng." : "Đang tải lịch sử điểm thưởng…"}</p>}</section>}
-          {tab === "addresses" && <section className="profile-panel profile-edit-panel"><div className="profile-panel-heading"><h2>Địa chỉ giao hàng mặc định</h2><span>Được dùng khi đặt hàng</span></div><form className="profile-form" onSubmit={saveProfile}><label>Số điện thoại<input type="tel" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="Nhập số điện thoại" /></label><label>Địa chỉ giao hàng<textarea value={defaultAddress} onChange={(event) => setDefaultAddress(event.target.value)} placeholder="Nhập địa chỉ giao hàng" rows={3} /></label><button type="submit" disabled={busy}>{busy ? "ĐANG LƯU..." : "LƯU THAY ĐỔI"}</button></form></section>}
-          {tab === "profile" && <section className="profile-panel profile-edit-panel"><div className="profile-panel-heading"><h2>Thông tin tài khoản</h2><span>Email đăng nhập đã xác minh bởi AEGIS</span></div><div className="profile-avatar-editor"><div className="profile-avatar profile-avatar-large">{avatarPreview ? <img src={avatarPreview} alt="Ảnh đại diện xem trước"/> : <AccountIcon name="user" />}</div><label>Ảnh đại diện<span className="profile-avatar-upload"><input type="file" accept="image/png,image/jpeg,image/webp" disabled={avatarBusy || busy} onChange={(event) => { void selectAvatar(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }}/><span>{avatarBusy ? "Đang xử lý ảnh…" : "↑　Chọn ảnh đại diện"}</span></span><small>{avatarBusy ? "Đang xử lý ảnh…" : "PNG, JPG hoặc WebP. Ảnh sẽ được thu nhỏ và nén trước khi lưu."}</small></label></div><form className="profile-form" onSubmit={saveProfile}><label>Họ và tên<input value={name} onChange={(event) => setName(event.target.value)} maxLength={160} autoComplete="name" required /></label><label>Email<input type="email" value={email} readOnly /></label><label>Số điện thoại<input type="tel" value={phone} onChange={(event) => setPhone(event.target.value)} placeholder="Nhập số điện thoại" autoComplete="tel" /></label><label>Địa chỉ giao hàng<textarea value={defaultAddress} onChange={(event) => setDefaultAddress(event.target.value)} placeholder="Nhập địa chỉ giao hàng" rows={3} /></label><button type="submit" disabled={busy || avatarBusy}>{busy ? "ĐANG LƯU..." : "LƯU THAY ĐỔI"}</button></form></section>}
-          {tab === "password" && <section className="profile-panel profile-edit-panel"><div className="profile-panel-heading"><h2>Đổi mật khẩu</h2><span>Bảo vệ tài khoản của bạn</span></div><form className="profile-form" onSubmit={changePassword}><label>Mật khẩu hiện tại<input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" required maxLength={128}/></label><label>Mật khẩu mới<input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" required minLength={10} maxLength={128}/><small>Từ 10 đến 128 ký tự, có chữ hoa, chữ thường, số và ký tự đặc biệt.</small></label><label>Nhập lại mật khẩu mới<input type="password" value={confirmNewPassword} onChange={(event) => setConfirmNewPassword(event.target.value)} autoComplete="new-password" required minLength={10} maxLength={128}/></label><button type="submit" disabled={busy}>{busy ? "ĐANG CẬP NHẬT…" : "ĐỔI MẬT KHẨU"}</button></form></section>}
+          {tab === "addresses" && <section className="profile-panel profile-edit-panel"><div className="profile-panel-heading"><h2>Địa chỉ giao hàng mặc định</h2><span>Địa chỉ đã xác nhận được dùng khi đặt hàng</span></div><form className="profile-form" onSubmit={saveProfile}><label>Số điện thoại<input type="tel" inputMode="tel" autoComplete="tel" value={phone} aria-invalid={phoneError ? true : undefined} aria-describedby={phoneError ? "profile-address-phone-error" : undefined} onChange={(event) => { setPhone(event.target.value); setPhoneTouched(true); setNotice(""); }} onBlur={() => setPhoneTouched(true)} placeholder="0901234567 hoặc +84901234567" />{phoneError && <small id="profile-address-phone-error" className="profile-field-error" aria-live="polite">{phoneError}</small>}</label><div className="profile-form-address"><CheckoutAddressPicker value={defaultAddress} point={defaultAddressPoint} required={false} onAddressChange={(value) => { setDefaultAddress(value); setAddressTouched(true); setNotice(""); }} onPointChange={(point) => { setDefaultAddressPoint(point); if (point) setAddressTouched(true); }} /><small>Checkout sẽ dùng lại vị trí VietMap này. Nếu ghim chưa đúng cửa hoặc điểm nhận, hãy chỉnh ghim trước khi lưu.</small>{addressError && <p id="profile-address-error" className="profile-field-error" aria-live="polite">{addressError}</p>}</div><button type="submit" disabled={busy}>{busy ? "ĐANG LƯU..." : "LƯU THAY ĐỔI"}</button></form></section>}
+          {tab === "profile" && <section className="profile-panel profile-edit-panel"><div className="profile-panel-heading"><h2>Thông tin tài khoản</h2><span>Email đăng nhập đã xác minh bởi AEGIS</span></div><div className="profile-avatar-editor"><div className="profile-avatar profile-avatar-large">{avatarPreview ? <img src={avatarPreview} alt="Ảnh đại diện xem trước"/> : <AccountIcon name="user" />}</div><label>Ảnh đại diện<span className="profile-avatar-upload"><input type="file" accept="image/png,image/jpeg,image/webp" disabled={avatarBusy || busy} onChange={(event) => { void selectAvatar(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }}/><span>{avatarBusy ? "Đang xử lý ảnh…" : "↑　Chọn ảnh đại diện"}</span></span><small>{avatarBusy ? "Đang xử lý ảnh…" : "PNG, JPG hoặc WebP. Ảnh sẽ được thu nhỏ và nén trước khi lưu."}</small></label></div><form className="profile-form" onSubmit={saveProfile}><label>Họ và tên<input value={name} onChange={(event) => { setName(event.target.value); setNameTouched(true); setNotice(""); }} onBlur={() => setNameTouched(true)} aria-invalid={nameError ? true : undefined} aria-describedby={nameError ? "profile-name-error" : undefined} maxLength={160} autoComplete="name" required />{nameError && <small id="profile-name-error" className="profile-field-error" aria-live="polite">{nameError}</small>}</label><label>Email<input type="email" value={email} readOnly /></label><label>Số điện thoại<input type="tel" inputMode="tel" value={phone} onChange={(event) => { setPhone(event.target.value); setPhoneTouched(true); setNotice(""); }} onBlur={() => setPhoneTouched(true)} aria-invalid={phoneError ? true : undefined} aria-describedby={phoneError ? "profile-phone-error" : undefined} placeholder="0901234567 hoặc +84901234567" autoComplete="tel" />{phoneError && <small id="profile-phone-error" className="profile-field-error" aria-live="polite">{phoneError}</small>}</label><div className="profile-form-address"><CheckoutAddressPicker value={defaultAddress} point={defaultAddressPoint} required={false} onAddressChange={(value) => { setDefaultAddress(value); setAddressTouched(true); setNotice(""); }} onPointChange={(point) => { setDefaultAddressPoint(point); if (point) setAddressTouched(true); }} /><small>Checkout sẽ dùng lại vị trí VietMap đã xác nhận cho địa chỉ này.</small>{addressError && <p id="profile-address-error" className="profile-field-error" aria-live="polite">{addressError}</p>}</div><button type="submit" disabled={busy || avatarBusy}>{busy ? "ĐANG LƯU..." : "LƯU THAY ĐỔI"}</button></form></section>}
+          {tab === "password" && <section className="profile-panel profile-edit-panel"><div className="profile-panel-heading"><h2>Đổi mật khẩu</h2><span>Bảo vệ tài khoản của bạn</span></div><form className="profile-form profile-password-form" onSubmit={changePassword}><label>Mật khẩu hiện tại<input type="password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} autoComplete="current-password" required maxLength={128}/></label><label>Mật khẩu mới<input type="password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} autoComplete="new-password" required minLength={10} maxLength={128}/><small>Từ 10 đến 128 ký tự, có chữ hoa, chữ thường, số và ký tự đặc biệt.</small></label><label>Nhập lại mật khẩu mới<input type="password" value={confirmNewPassword} onChange={(event) => setConfirmNewPassword(event.target.value)} autoComplete="new-password" required minLength={10} maxLength={128}/></label><button type="submit" disabled={busy}>{busy ? "ĐANG CẬP NHẬT…" : "ĐỔI MẬT KHẨU"}</button></form></section>}
         </>}
       </section>
     </div>

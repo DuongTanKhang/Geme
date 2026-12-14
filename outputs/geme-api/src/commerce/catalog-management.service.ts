@@ -202,7 +202,8 @@ export class CatalogManagementService {
     }
     const parent = await this.prisma.category.findUnique({ where: { id: data.parentId }, select: { id: true, slug: true, kind: true, usage: true, level: true, status: true } });
     const gemstoneCutParent = data.kind === "GEMSTONE" && data.level === 3 && parent?.kind === "GEMSTONE" && parent.level === 2 && (parent.usage === "GEMSTONE_TYPE" || parent.usage === "PRODUCT_CATEGORY");
-    if (!parent || (!allowInactiveParent && parent.status !== "ACTIVE") || (parent.usage !== "PRODUCT_CATEGORY" && !gemstoneCutParent)) throw new BadRequestException("Danh mục cha phải đang hoạt động và đúng loại.");
+    const hiddenGemstoneRoot = data.kind === "GEMSTONE" && data.usage === "GEMSTONE_TYPE" && data.level === 2 && parent?.kind === "GEMSTONE" && parent.usage === "PRODUCT_CATEGORY" && parent.level === 1;
+    if (!parent || (!allowInactiveParent && parent.status !== "ACTIVE" && !hiddenGemstoneRoot) || (parent.usage !== "PRODUCT_CATEGORY" && !gemstoneCutParent)) throw new BadRequestException("Danh mục cha phải đang hoạt động và đúng loại.");
     if (data.level !== parent.level + 1 || data.kind !== parent.kind) throw new BadRequestException("Cấp và nhóm của danh mục phải khớp với danh mục cha.");
 
     if (data.kind === "GEMSTONE" && data.level === 3 && !gemstoneCutParent) {

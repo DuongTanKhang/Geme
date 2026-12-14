@@ -145,11 +145,12 @@ function CheckoutAddressMap({ point, tilemapKey, onAddressChange, onPointChange 
   </div>;
 }
 
-export default function CheckoutAddressPicker({ value, point, onAddressChange, onPointChange }: {
+export default function CheckoutAddressPicker({ value, point, onAddressChange, onPointChange, required = true }: {
   value: string;
   point: Point | null;
   onAddressChange: (address: string) => void;
   onPointChange: (point: Point | null) => void;
+  required?: boolean;
 }) {
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [searching, setSearching] = useState(false);
@@ -218,11 +219,11 @@ export default function CheckoutAddressPicker({ value, point, onAddressChange, o
   }, []);
 
   return <div className="checkout-address-picker">
-    <label htmlFor="checkout-shipping-address">Địa chỉ giao hàng <span aria-hidden="true">*</span></label>
+    <label htmlFor="checkout-shipping-address">Địa chỉ giao hàng {required && <span aria-hidden="true">*</span>}</label>
     <div className="checkout-address-search-wrap">
       <input
         id="checkout-shipping-address"
-        required
+        required={required}
         value={value}
         autoComplete="street-address"
         aria-autocomplete="list"

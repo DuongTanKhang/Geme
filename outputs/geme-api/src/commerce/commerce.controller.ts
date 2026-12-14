@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, ForbiddenException, Get, Header, Headers, NotFoundException, Param, Patch, Post, Put, Query, Req, Res, Sse, UseGuards, applyDecorators } from "@nestjs/common";
+import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Header, Headers, NotFoundException, Param, Patch, Post, Put, Query, Req, Res, Sse, UseGuards, applyDecorators } from "@nestjs/common";
 import { AdminAuthGuard } from "../admin-auth/admin-auth.guard.js";
 import { AdminAuthService } from "../admin-auth/admin-auth.service.js";
 import { AdminPermissionService, RequireAdminPermissions, type AdminPermission } from "../admin-auth/admin-permissions.js";
@@ -9,6 +9,8 @@ import { onlineOrderInput, onlineOrderQuoteInput } from "./online-order-input.js
 import { MediaAssetsService } from "../media/media-assets.service.js";
 import { SePayBankAccountService } from "../sepay/sepay-bank-account.service.js";
 import { LoyaltyService } from "../loyalty/loyalty.service.js";
+import { OperationsService } from "../operations/operations.service.js";
+import { ProductReviewsService } from "./product-reviews.service.js";
 import { OptionalAegisCustomerGuard, type AegisCustomerIdentity } from "../auth/aegis-customer.guard.js";
 
 type MediaResponse = { setHeader(name: string, value: string): void; end(data?: Uint8Array): void; redirect(status: number, url: string): unknown };
@@ -22,7 +24,7 @@ const admin = (...permissions: AdminPermission[]) => permissions.length
 
 @Controller()
 export class CommerceController {
-  constructor(private readonly commerce: CommerceService, private readonly adminAuth: AdminAuthService, private readonly adminPermissions: AdminPermissionService, private readonly mediaStore: MediaAssetsService, private readonly sepayBankAccount: SePayBankAccountService, private readonly loyalty: LoyaltyService, private readonly inventoryRead: InventoryReadService) {}
+  constructor(private readonly commerce: CommerceService, private readonly adminAuth: AdminAuthService, private readonly adminPermissions: AdminPermissionService, private readonly mediaStore: MediaAssetsService, private readonly sepayBankAccount: SePayBankAccountService, private readonly loyalty: LoyaltyService, private readonly inventoryRead: InventoryReadService, private readonly operations: OperationsService, private readonly productReviews: ProductReviewsService) {}
 
   @Get("categories/public")
   @Header("Cache-Control", "no-store")
@@ -155,7 +157,10 @@ export class CommerceController {
   @Get("inventory/receipts/next-number") @admin("inventory.read") nextInventoryReceiptNumber(@Query("date") date?: string) { return this.commerce.nextInventoryReceiptNumber(date); }
   @Get("inventory/receipts") @admin("inventory.read") inventoryReceipts(@Query("limit") limit?: string) { return this.commerce.inventoryReceipts(limit); }
   @Get("inventory/receipts/:id") @admin("inventory.read") inventoryReceipt(@Param("id") id: string) { return this.commerce.inventoryReceipt(id); }
-  @Post("inventory/receipts") @admin("inventory.write") createInventoryReceipt(@Body() body: Record<string, any>) { return this.commerce.createInventoryReceipt(body); }
+  @Get("inventory/receipt-password") @admin("settings.manage") inventoryReceiptPasswordStatus(@Req() request: AdminRequest) { return this.commerce.inventoryReceiptPasswordStatus(request.adminIdentity); }
+  @Patch("inventory/receipt-password") @admin("settings.manage") setInventoryReceiptPassword(@Req() request: AdminRequest, @Body() body: Record<string, any>) { return this.commerce.setInventoryReceiptPassword(body, request.adminIdentity); }
+  @Post("inventory/zero-stock-catalog/import") @admin("inventory.write") importZeroStockCatalog() { throw new ConflictException("Luồng nhập danh mục trực tiếp đã tắt. Hãy thêm mã hàng tồn 0 tại Quản lý tồn kho → Nhập hàng để lưu lịch sử phiếu và xác thực Admin."); }
+  @Post("inventory/receipts") @admin("inventory.write") createInventoryReceipt(@Req() request: AdminRequest, @Body() body: Record<string, any>) { return this.commerce.createInventoryReceipt(body, request.adminIdentity); }
   @Post("inventory/receipts/reconcile-pos") @admin("inventory.write") reconcileInventoryReceiptsFromPos(@Body("receiptIds") receiptIds: unknown) { return this.commerce.reconcileInventoryReceiptsFromPos(receiptIds); }
   @Get("inventory/issues") @admin("inventory.read") inventoryIssues(@Query() query: Record<string, string>) { return this.commerce.inventoryIssues(query); }
   @Post("inventory/issues") @admin("inventory.write") createInventoryIssue(@Body() body: Record<string, any>) { return this.commerce.createInventoryIssue(body); }
@@ -235,6 +240,25 @@ export class CommerceController {
 
   @Get("media") @admin("content.read") mediaAssets() { return this.commerce.mediaAssets(); }
   @Post("media") @admin("content.write") saveMedia(@Body() body: Record<string, any>) { return this.commerce.saveMedia(body); }
+
+  @Get("admin/product-reviews") @admin("reviews.read") productReviewsList(@Query() query: Record<string, string>) { return this.productReviews.list(query); }
+  @Patch("admin/product-reviews/:id") @admin("reviews.manage") moderateProductReview(@Param("id") id: string, @Req() request: AdminRequest, @Body() body: Record<string, unknown>) { return this.productReviews.moderate(id, body, request.adminIdentity); }
+
+  @Post("returns/evidence") @admin("returns.create") saveReturnEvidence(@Body() body: Record<string, any>) {
+    return this.commerce.saveMedia({ ...body, isPrivate: true, sourceKey: null });
+  }
+
+  @Get("returns/:id/evidence/:assetId") @admin("returns.read")
+  async returnEvidence(@Param("id") id: string, @Param("assetId") assetId: string, @Res() response: MediaResponse) {
+    if (!(await this.operations.returnEvidenceAttached(id, assetId))) throw new NotFoundException("Không tìm thấy tệp minh chứng của yêu cầu này.");
+    const asset = await this.mediaStore.findById(assetId);
+    if (!asset.isPrivate) throw new NotFoundException("Không tìm thấy tệp minh chứng của yêu cầu này.");
+    const bytes = await this.mediaStore.read(asset);
+    response.setHeader("Cache-Control", "private, no-store");
+    response.setHeader("Content-Type", asset.mimeType);
+    response.setHeader("Content-Length", String(asset.size));
+    response.end(bytes);
+  }
 
   @Get("media/assets/:key")
   @Header("Cache-Control", "public, max-age=3600, stale-while-revalidate=86400")

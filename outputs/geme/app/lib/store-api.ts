@@ -60,6 +60,7 @@ export type StoreReview = {
   title?: string | null;
   content?: string | null;
   createdAt: string;
+  verifiedPurchase?: boolean;
   customerName?: string | null;
 };
 
@@ -492,7 +493,8 @@ function asStoreProduct(value: any): StoreProduct {
       title: review.title ?? null,
       content: review.content ?? null,
       createdAt: String(review.createdAt || ""),
-      customerName: review.customer?.name ?? null,
+      verifiedPurchase: Boolean(review.orderItemId),
+      customerName: review.orderItemId ? "Khách đã mua hàng" : "Khách hàng GEME",
     })) : [],
   } as StoreProduct;
 }

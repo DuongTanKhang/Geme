@@ -23,7 +23,7 @@ test("legacy SKU product images redirect to the public Worker delivery path", as
     publicDeliveryUrl: () => "https://media.example.test/product-images/NSBAFO04S50/NSBAFO04S50-1.jpg",
     read: async () => { readCalls++; return imageBytes; },
   };
-  const controller = new CommerceController({} as never, {} as never, {} as never, media as never);
+  const controller = new CommerceController({} as never, {} as never, {} as never, media as never, {} as never, {} as never, {} as never, {} as never, {} as never);
   const response = makeResponse();
 
   await controller.media("asset-1", { headers: {} }, response as never);
@@ -41,7 +41,7 @@ test("content-addressed media keeps the CDN redirect path", async () => {
     publicDeliveryUrl: () => "https://media.example.test/media/abc123.jpg",
     read: async () => { readCalls++; return new Uint8Array([1]); },
   };
-  const controller = new CommerceController({} as never, {} as never, {} as never, media as never);
+  const controller = new CommerceController({} as never, {} as never, {} as never, media as never, {} as never, {} as never, {} as never, {} as never, {} as never);
   const response = makeResponse();
 
   await controller.media("asset-2", { headers: {} }, response as never);
@@ -59,7 +59,7 @@ test("private assets still require Admin authentication before R2 reads", async 
     read: async () => { readCalls++; return new Uint8Array([1]); },
   };
   const auth = { authenticateAuthorization: async () => null };
-  const controller = new CommerceController({} as never, auth as never, {} as never, media as never);
+  const controller = new CommerceController({} as never, auth as never, {} as never, media as never, {} as never, {} as never, {} as never, {} as never, {} as never);
   const response = makeResponse();
 
   await assert.rejects(controller.media("private-asset", { headers: {} }, response as never), NotFoundException);

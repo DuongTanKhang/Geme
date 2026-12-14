@@ -1,0 +1,28 @@
+.workspace { display: grid; gap: 16px; }
+.header { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; padding: 18px 20px; border: 1px solid #e1e8e3; background: #fff; }
+.header h2 { margin: 7px 0 5px; color: #223b31; font: 500 25px var(--font-serif, Georgia, serif); }
+.header p { margin: 0; color: #748179; font-size: 13px; line-height: 1.6; }
+.header button, .toolbar select, .toolbar input { min-height: 38px; padding: 8px 11px; border: 1px solid #d6e0da; border-radius: 5px; background: #fff; color: #34483d; font: inherit; }
+.header button { cursor: pointer; }
+.eyebrow { color: #748c7f; font-size: 10px; letter-spacing: .16em; }
+.toolbar { display: flex; align-items: flex-end; gap: 12px; padding: 14px; border: 1px solid #e1e8e3; background: #fff; }
+.toolbar label { display: grid; gap: 6px; color: #67756c; font-size: 11px; }
+.toolbar .search { flex: 1; max-width: 420px; }
+.toolbar span { margin-left: auto; padding-bottom: 10px; color: #748179; font-size: 12px; }
+.list { display: grid; gap: 10px; }
+.card { display: grid; gap: 9px; padding: 17px 19px; border: 1px solid #e1e8e3; background: #fff; }
+.product, .customer { display: grid; gap: 4px; }
+.product strong { color: #253b31; font-size: 14px; }
+.product small, .customer small, .date { color: #758178; font-size: 11px; }
+.customer strong { color: #3d4942; font-size: 12px; }
+.rating { color: #aa8b4b; letter-spacing: .12em; }
+.card h3 { margin: 0; color: #3c403b; font-size: 14px; font-weight: 600; }
+.content { margin: 0; color: #4c554f; font-size: 13px; line-height: 1.65; white-space: pre-wrap; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 8px; border-top: 1px solid #edf0ed; }
+.actions button { border: 1px solid #d9dfda; border-radius: 4px; padding: 8px 12px; background: #fff; color: #7b4d48; cursor: pointer; }
+.actions .approve { border-color: #47755c; color: #fff; background: #47755c; }
+.actions button:disabled, .header button:disabled { cursor: wait; opacity: .55; }
+.empty, .hint { margin: 0; padding: 18px; color: #7b857e; background: #fff; border: 1px solid #e1e8e3; font-size: 13px; }
+.hint { color: #7d693d; }
+.error { margin: 0; padding: 10px 12px; border: 1px solid #edc9c4; color: #993e36; background: #fff7f5; font-size: 12px; }
+@media (max-width: 700px) { .header { align-items: flex-start; flex-direction: column; } .toolbar { align-items: stretch; flex-direction: column; } .toolbar .search { max-width: none; } .toolbar span { margin: 0; padding: 0; } }

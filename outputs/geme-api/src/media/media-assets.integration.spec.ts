@@ -78,7 +78,7 @@ test("R2 cleanup protects shared objects, Social and legacy product URLs, retrie
   if (!prisma) throw new Error("Dedicated PostgreSQL test database is not connected.");
 
   await t.test("two MediaAsset rows with identical bytes share object ownership", async () => {
-    const sharedBytes = new Uint8Array([1, 2, 3, 4]);
+    const sharedBytes = Buffer.from([1, 2, 3, 4]);
     const first = await saveAsset(undefined, sharedBytes);
     const second = await saveAsset(undefined, sharedBytes);
     assert.equal(first.objectKey, second.objectKey);
@@ -137,7 +137,7 @@ test("R2 cleanup protects shared objects, Social and legacy product URLs, retrie
   });
 
   await t.test("save and final cleanup serialize by object key so a new owner never points to a deleted object", async () => {
-    const sharedBytes = new Uint8Array([1, 2, 3, 4]);
+    const sharedBytes = Buffer.from([1, 2, 3, 4]);
     const oldAsset = await saveAsset(undefined, sharedBytes);
     let enteredDelete!: () => void;
     const deleteEntered = new Promise<void>((resolve) => { enteredDelete = resolve; });
@@ -147,7 +147,7 @@ test("R2 cleanup protects shared objects, Social and legacy product URLs, retrie
     const removing = media.removeUnreferencedAsset(oldAsset.id);
     await deleteEntered;
     let saveFinished = false;
-    const reattached = media.save({ filename: "reattached.webp", sourceKey: sourcePrefix + "reattached-" + randomUUID(), mimeType: "image/webp", bytes: new Uint8Array([1, 2, 3, 4]) }).then((asset) => { assetIds.push(asset.id); saveFinished = true; return asset; });
+    const reattached = media.save({ filename: "reattached.webp", sourceKey: sourcePrefix + "reattached-" + randomUUID(), mimeType: "image/webp", bytes: Buffer.from([1, 2, 3, 4]) }).then((asset) => { assetIds.push(asset.id); saveFinished = true; return asset; });
     await new Promise((resolve) => setTimeout(resolve, 50));
     assert.equal(saveFinished, false, "new asset write must wait while R2 cleanup holds the object lock");
     releaseDelete();

@@ -293,3 +293,21 @@ Theo yêu cầu chủ dự án: luôn sao lưu bản cũ trước khi cập nh�
 - VPS `103.252.123.8` phục vụ `geme.vn`, `test.geme.vn`, `testadmin.geme.vn` và Admin `geme.vn/dashboard`. Đã build và cập nhật `api`, `admin`, `admin-dashboard`, `storefront`; cả bốn container healthy, restart count 0.
 - Kiểm tra sau cập nhật: public settings không có `businessName`/`taxId`; `geme.vn/`, `/lien-he`, `/dashboard/login`, `testadmin.geme.vn/login` và `test.geme.vn/lien-he` đều HTTP 200, không có tên pháp nhân/MST trong HTML.
 - Không đổi database/schema, không chạy migration/seed và không xóa giá trị lưu nội bộ. Không tạo backup theo yêu cầu của chủ dự án. Docker trên VPS thiếu Buildx nhưng builder mặc định hoàn tất build; cảnh báo build arg `AEGIS_AUTH_API_URL` là cảnh báo cấu hình hiện hữu, không làm build thất bại. Chưa commit/push.
+
+## GA4 — mở CSP cho kết nối dữ liệu — local + VPS — 11/12/2026
+
+- GA4 Realtime không có sự kiện dù trang tải được tag. CSP trên `geme.vn` trước cập nhật cho phép tải `gtag.js` nhưng thiếu các origin kết nối GA4 (`www.googletagmanager.com`, `*.google-analytics.com`, `*.google.com`) theo hướng dẫn CSP chính thức của Google.
+- Đã thêm các origin cần thiết vào CSP của Storefront, giữ nonce và các giới hạn bảo mật hiện có. Build Storefront local thành công; ID `G-TV4GQENYBL` có trong cấu hình runtime và bundle đã build.
+- VPS release: `/opt/geme-staging/releases/ga4-csp-connect-20261211T054356Z`; backup trước deploy: `/opt/geme-staging/backups/ga4-csp-connect-20261211T054356Z/` (thư mục 700, `.env` 600, source/config trước cập nhật, checksum và lệnh rollback). Image quay lui: `geme-staging-storefront:rollback-ga4-csp-connect-20261211T054356Z`.
+- Chỉ build/recreate Storefront; image hiện tại `sha256:8dcba6c873df36dcf2c30f0ced95c1f3f9b1d68df2d8ab4c82e8210dd0e36bd7`. Container healthy, `geme.vn/` và `test.geme.vn/` HTTP 200; CSP hiện tại có các origin gửi GA4, và URL tag Google trả HTTP 200.
+- Kiểm tra GA4 Realtime ngay sau thử nghiệm vẫn hiển thị 0 active users. Vì vậy CSP đã được sửa và tag đã xác nhận có mặt, nhưng chưa xác nhận sự kiện `g/collect` đến GA4; cần kiểm tra Network/Tag Assistant nếu Realtime vẫn 0 sau khi tải lại trang có đồng ý. Không đổi API/database, không chạy migration, không commit/push.
+
+## GA4 consent và xác nhận dữ liệu — local + VPS — 11/12/2026
+
+- Tài liệu Google hướng dẫn xác minh cả consent mặc định lẫn lệnh cập nhật sau khi khách chọn. Tag Assistant trước sửa cho thấy `gcs=G100` và `gcd=13p3p3p3p5l1`: hit có gửi nhưng Analytics vẫn ở trạng thái từ chối mặc định.
+- Storefront được chỉnh để gửi `consent update` cho `analytics_storage=granted` ngay khi `gtag.js` sẵn sàng, trước `page_view`; các quyền quảng cáo tiếp tục để từ chối. Không gửi chuỗi truy vấn trong URL trang.
+- Build production local và build trên VPS thành công. Chỉ cập nhật Storefront; không đổi API/database, không chạy migration.
+- VPS release: `/opt/geme-staging/releases/ga4-consent-after-ready-20261211073528Z`; backup trước cập nhật: `/opt/geme-staging/backups/ga4-consent-after-ready-20261211073528Z/` (source/config, `.env` quyền 600, checksum và rollback script quyền 700). Quay lui bằng `bash /opt/geme-staging/backups/ga4-consent-after-ready-20261211073528Z/rollback.sh`.
+- Image hiện chạy `sha256:017a5562fac9e8cdd5bc4240362545aa76dfb3123866f849eea5f23c7493f9a5`; container healthy, restart 0. `geme.vn/` và `test.geme.vn/` trả HTTP 200.
+- Xác nhận sau cập nhật trong Tag Assistant: `page_view` gửi tới `https://www.google-analytics.com/g/collect`, đúng Measurement ID `G-TV4GQENYBL`, consent `gcs=G101` (Analytics được cấp, quảng cáo vẫn từ chối). GA4 Realtime hiển thị 1 active user, 5 views và các event `page_view`/`user_engagement` trong lúc kiểm tra; số liệu gồm lưu lượng thử nghiệm của phiên này.
+- Realtime hiện đã nhận dữ liệu. Trang Home/báo cáo lịch sử có thể cập nhật chậm hơn; đối chiếu Realtime trước, chờ xử lý báo cáo lịch sử nếu chưa hiện ngay. Không commit/push.

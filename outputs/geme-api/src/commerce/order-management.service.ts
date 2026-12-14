@@ -455,6 +455,7 @@ export class OrderManagementService {
           },
           data: {
             status: status as any,
+            ...(status === "DELIVERED" ? { deliveredAt: current.deliveredAt || new Date() } : {}),
             ...(inventoryReleasedAt ? { inventoryReleasedAt } : {}),
             ...(inventoryCommittedAt ? { inventoryCommittedAt } : {}),
             ...(inventoryReleasedAt || inventoryCommittedAt || status === "PROCESSING" ? { inventoryReservationExpiresAt: null } : {}),
@@ -1247,6 +1248,7 @@ export class OrderManagementService {
         shippingMethod: storeSale ? "Bán trực tiếp tại cửa hàng" : input.shippingMethod || null,
         note: input.note || null, subtotal, discountAmount, loyaltyPointsRedeemed: loyalty.pointsToRedeem, loyaltyDiscountAmount, shippingFee, totalAmount,
         status: paid ? "DELIVERED" as any : method !== "COD" ? "PENDING_PAYMENT" as any : "PENDING_CONFIRMATION" as any,
+        ...(paid ? { deliveredAt: orderStartedAt } : {}),
         ...(!paid ? { inventoryReservedAt: orderStartedAt } : {}),
         ...(!paid && inventoryReservationExpiresAt ? { inventoryReservationExpiresAt } : {}),
         ...(qrPaymentWindow ? { qrPaymentStartedAt: qrPaymentWindow.startedAt, qrPaymentExpiresAt: qrPaymentWindow.expiresAt } : {}),

@@ -118,11 +118,11 @@ export default async function ContactPage() {
   const heroImage = "/images/home/geme/01-hero-opal.webp";
   const directionsUrl = address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}` : "";
   const mapEmbedUrl = address ? `https://www.google.com/maps?q=${encodeURIComponent(address)}&output=embed` : "";
-  const helpTopics: Array<{ icon: SupportIconName; title: string; copy: string; href: string }> = [
-    { icon: "gem", title: "Thông tin sản phẩm", copy: "Chất liệu, ý nghĩa, cách bảo quản...", href: "/san-pham" },
-    { icon: "shield", title: "Chính sách mua hàng", copy: "Đặt hàng, thanh toán, giao hàng...", href: "/san-pham" },
-    { icon: "return", title: "Đổi trả & bảo hành", copy: "Quy định đổi trả, bảo hành sản phẩm...", href: "/san-pham" },
-    { icon: "help", title: "Câu hỏi thường gặp", copy: "Giải đáp các thắc mắc phổ biến...", href: email ? `mailto:${email}` : "/lien-he#contact-form" },
+  const helpTopics: Array<{ icon: SupportIconName; title: string; copy: string; links: Array<{ label: string; href: string }> }> = [
+    { icon: "gem", title: "Thông tin sản phẩm", copy: "Đặc điểm và cách chăm sóc từng loại đá...", links: [{ label: "Tìm hiểu về đá quý", href: "/blog/cam-nang-da-quy" }] },
+    { icon: "shield", title: "Chính sách mua hàng", copy: "Đặt hàng, thanh toán và giao hàng...", links: [{ label: "Xem chính sách", href: "/chinh-sach/mua-hang" }] },
+    { icon: "return", title: "Đổi trả & bảo hành", copy: "Quy định và cách gửi yêu cầu hỗ trợ...", links: [{ label: "Đổi trả", href: "/chinh-sach/doi-tra" }, { label: "Bảo hành", href: "/chinh-sach/bao-hanh" }] },
+    { icon: "help", title: "Câu hỏi thường gặp", copy: "Gửi câu hỏi trực tiếp cho GEME...", links: [{ label: "Gửi câu hỏi", href: "/lien-he#contact-form" }] },
   ];
 
   return <><SiteHeader /><main className="contact-page">
@@ -151,7 +151,7 @@ export default async function ContactPage() {
       {mapEmbedUrl ? <iframe className="contact-map" title="Bản đồ địa chỉ GEME" src={mapEmbedUrl} loading="lazy" referrerPolicy="no-referrer-when-downgrade" /> : <div className="contact-map contact-map-empty" role="status"><p>Bản đồ sẽ hiển thị sau khi GEME cấu hình địa chỉ chính xác.</p></div>}
     </section>
 
-    <section className="contact-help" aria-labelledby="contact-help-title"><div className="contact-container"><div className="contact-section-heading"><h2 id="contact-help-title">Hỗ trợ nhanh</h2><p>Những chủ đề phổ biến bạn có thể cần.</p></div><div className="contact-help-grid">{helpTopics.map((topic) => <a href={topic.href} className="contact-help-card" key={topic.title}><SupportIcon name={topic.icon} /><h3>{topic.title}</h3><p>{topic.copy}</p><span>Xem chi tiết <b aria-hidden="true">→</b></span></a>)}</div></div></section>
+    <section className="contact-help" aria-labelledby="contact-help-title"><div className="contact-container"><div className="contact-section-heading"><h2 id="contact-help-title">Hỗ trợ nhanh</h2><p>Những chủ đề phổ biến bạn có thể cần.</p></div><div className="contact-help-grid">{helpTopics.map((topic) => <article className="contact-help-card" key={topic.title}><SupportIcon name={topic.icon} /><h3>{topic.title}</h3><p>{topic.copy}</p><div className="contact-help-links">{topic.links.map((link) => <a href={link.href} key={link.href}>{link.label} <b aria-hidden="true">→</b></a>)}</div></article>)}</div></div></section>
 
     <section className="contact-cta"><div className="contact-cta-inner contact-container"><h2>Vẫn còn thắc mắc?</h2><p>Đội ngũ của GEME luôn sẵn sàng hỗ trợ bạn tìm kiếm sản phẩm phù hợp và giải đáp mọi câu hỏi.</p><ContactJumpLink /></div></section>
   </main><SiteFooter variant="contact" /></>;

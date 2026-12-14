@@ -1,8 +1,11 @@
-import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, NotFoundException, UnauthorizedException } from "@nestjs/common";
+import { compare, hash } from "bcryptjs";
 import { createHash, randomUUID } from "node:crypto";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { Pos365Service } from "../pos365/pos365.service.js";
+import type { AdminIdentity } from "../admin-auth/admin-auth.service.js";
 import { physicalSphereInventoryMatches, sumSphereWeights, weightedProductPublicationIssue } from "./stock-reconciliation.js";
+import { validateZeroStockProduct, validateZeroStockReceiptLine } from "./inventory-zero-stock.js";
 import {
   bangleShapeLabel,
   bangleVariantSku,
@@ -28,6 +31,7 @@ import {
 
 type Input = Record<string, any>;
 const inventoryReceiptDuplicateWindowMs = 5 * 60 * 1000;
+const inventoryReceiptPasswordKey = "inventory.receiptCompletionPasswordHash";
 type InventoryManagementHooks = {
   assertCategoryAllowsMaterial(client: any, categoryId: string, materialOptionId: string, enforceCategoryApplicability?: boolean): Promise<void>;
   publishCatalogChange(entity: string, action: string, id?: string): void;
@@ -40,6 +44,192 @@ export class InventoryManagementService {
     private readonly pos365: Pos365Service,
     private readonly hooks: InventoryManagementHooks,
   ) {}
+
+  async inventoryReceiptPasswordStatus(identity: AdminIdentity) {
+    this.assertInventoryAdmin(identity);
+    const setting = await this.prisma.siteSetting.findUnique({ where: { key: inventoryReceiptPasswordKey }, select: { value: true, updatedAt: true } });
+    return { configured: typeof setting?.value === "string" && setting.value.startsWith("$2"), updatedAt: setting?.updatedAt ?? null };
+  }
+
+  async setInventoryReceiptPassword(input: Input, identity: AdminIdentity) {
+    this.assertInventoryAdmin(identity);
+    const newPassword = typeof input.newPassword === "string" ? input.newPassword : "";
+    const confirmation = typeof input.confirmation === "string" ? input.confirmation : "";
+    if (newPassword.length < 12 || newPassword.length > 128) throw new BadRequestException("Mật khẩu chốt phiếu phải dài từ 12 đến 128 ký tự.");
+    if (newPassword !== confirmation) throw new BadRequestException("Mật khẩu xác nhận không khớp.");
+
+    const current = await this.prisma.siteSetting.findUnique({ where: { key: inventoryReceiptPasswordKey }, select: { value: true } });
+    if (typeof current?.value === "string" && current.value.startsWith("$2")) {
+      const currentPassword = typeof input.currentPassword === "string" ? input.currentPassword : "";
+      if (!currentPassword || !await this.inventoryPasswordMatches(currentPassword, current.value)) throw new UnauthorizedException("Mật khẩu hiện tại không đúng.");
+    }
+
+    const passwordHash = await hash(this.inventoryPasswordDigest(newPassword), 12);
+    await this.prisma.$transaction(async (tx) => {
+      await tx.siteSetting.upsert({ where: { key: inventoryReceiptPasswordKey }, create: { key: inventoryReceiptPasswordKey, value: passwordHash }, update: { value: passwordHash } });
+      await tx.auditLog.create({ data: {
+        adminId: identity.id,
+        correlationId: identity.correlationId,
+        action: "INVENTORY_RECEIPT_PASSWORD_UPDATED",
+        entityType: "SITE_SETTING",
+        entityId: inventoryReceiptPasswordKey,
+        after: { configured: true },
+      } });
+    });
+    return { configured: true };
+  }
+
+  async importZeroStockCatalog(input: Input, identity: AdminIdentity) {
+    this.assertInventoryAdmin(identity);
+    const rawItems = Array.isArray(input.items) ? input.items : [];
+    if (!rawItems.length || rawItems.length > 2000) throw new BadRequestException("Chọn từ 1 đến 2.000 sản phẩm để nhập tồn 0.");
+    if (!this.pos365.isSyncEnabled()) throw new ConflictException("POS365 chưa bật đồng bộ; chưa tạo sản phẩm nào trong GEME.");
+
+    const items = rawItems.map((raw: unknown) => {
+      const item = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Input : {};
+      const sku = String(item.sku || "").trim();
+      const name = String(item.name || "").trim();
+      const categoryId = String(item.categoryId || "").trim();
+      const materialOptionId = String(item.materialOptionId || "").trim();
+      const price = Number(item.price);
+      if (!sku || sku.length > 64 || !/^[A-Za-z0-9.-]+$/.test(sku)) throw new BadRequestException("SKU phải có tối đa 64 ký tự chữ, số, dấu chấm hoặc gạch ngang.");
+      if (!name || name.length > 180) throw new BadRequestException(`SKU ${sku}: tên sản phẩm phải có từ 1 đến 180 ký tự.`);
+      if (!categoryId || !materialOptionId) throw new BadRequestException(`SKU ${sku}: cần xác định danh mục và loại đá trước khi nhập.`);
+      if (!Number.isSafeInteger(price) || price <= 0 || price > 1_000_000_000_000) throw new BadRequestException(`SKU ${sku}: giá bán phải là số nguyên dương hợp lệ.`);
+      return { sku, key: sku.toLocaleUpperCase("en"), name, categoryId, materialOptionId, price };
+    });
+    if (new Set(items.map((item) => item.key)).size !== items.length) throw new BadRequestException("Danh sách nhập có SKU bị lặp.");
+
+    const categoryIds = [...new Set(items.map((item) => item.categoryId))];
+    const materialIds = [...new Set(items.map((item) => item.materialOptionId))];
+    const [categories, materials, products, variants] = await Promise.all([
+      this.prisma.category.findMany({ where: { id: { in: categoryIds }, status: "ACTIVE" }, select: { id: true, name: true, slug: true, kind: true, level: true, usage: true } }),
+      this.prisma.materialOption.findMany({ where: { id: { in: materialIds }, active: true }, select: { id: true, name: true, kind: true, scope: true } }),
+      this.prisma.product.findMany({ select: { sku: true, slug: true } }),
+      this.prisma.productPriceVariant.findMany({ where: { sku: { not: null } }, select: { sku: true } }),
+    ]);
+    const categoryById = new Map(categories.map((category) => [category.id, category]));
+    const materialById = new Map(materials.map((material) => [material.id, material]));
+    const expectedCategorySlugs: Record<string, string[]> = {
+      NSSR: ["nhan"], NSSE: ["bong-tai"], NSSB: ["lac-tay"],
+      NSSP: ["day-chuyen", "mat-day-chuyen"], NSSN: ["day-chuyen", "mat-day-chuyen"],
+    };
+    for (const item of items) {
+      const category = categoryById.get(item.categoryId);
+      const material = materialById.get(item.materialOptionId);
+      if (!category || category.kind !== "JEWELRY" || category.level !== 2 || category.usage !== "PRODUCT_CATEGORY") {
+        throw new BadRequestException(`SKU ${item.sku}: danh mục trang sức cấp sản phẩm không tồn tại hoặc đang ẩn.`);
+      }
+      if (!material || material.kind !== "STONE" || material.scope !== "JEWELRY") {
+        throw new BadRequestException(`SKU ${item.sku}: loại đá không nằm trong danh sách đá trang sức đang hoạt động.`);
+      }
+      const normalizedSku = item.sku.toLocaleUpperCase("en");
+      const categoryPrefix = normalizedSku.startsWith("Z-") ? normalizedSku.slice(2, 6) : normalizedSku.slice(0, 4);
+      const allowedSlugs = expectedCategorySlugs[categoryPrefix];
+      if (allowedSlugs && !allowedSlugs.includes(category.slug)) {
+        throw new BadRequestException(`SKU ${item.sku}: danh mục ${category.name} không khớp quy ước mã hàng.`);
+      }
+    }
+
+    const existingKeys = new Set([
+      ...products.map((product) => product.sku.toLocaleUpperCase("en")),
+      ...variants.map((variant) => String(variant.sku || "").toLocaleUpperCase("en")),
+    ].filter(Boolean));
+    const remoteMatches = await this.pos365.lookupProductSkus(items.map((item) => item.sku));
+    const remoteBySku = new Map<string, typeof remoteMatches>();
+    for (const remote of remoteMatches) {
+      const key = remote.sku.toLocaleUpperCase("en");
+      remoteBySku.set(key, [...(remoteBySku.get(key) || []), remote]);
+    }
+
+    const results: Array<{ sku: string; status: "CREATED" | "ALREADY_IN_GEME" | "ALREADY_IN_POS" | "DUPLICATE_IN_POS"; posStock?: number | null; productId?: string }> = [];
+    const toCreate = items.filter((item) => {
+      if (existingKeys.has(item.key)) { results.push({ sku: item.sku, status: "ALREADY_IN_GEME" }); return false; }
+      const remote = remoteBySku.get(item.key) || [];
+      if (remote.length > 1) { results.push({ sku: item.sku, status: "DUPLICATE_IN_POS" }); return false; }
+      if (remote.length === 1) { results.push({ sku: item.sku, status: "ALREADY_IN_POS", posStock: remote[0].onHand }); return false; }
+      return true;
+    });
+
+    const usedSlugs = new Set(products.map((product) => product.slug));
+    const created: Array<{ sku: string; id: string }> = [];
+    for (let offset = 0; offset < toCreate.length; offset += 100) {
+      const batch = toCreate.slice(offset, offset + 100);
+      const batchCreated = await this.prisma.$transaction(async (tx) => {
+        const output: Array<{ sku: string; id: string }> = [];
+        for (const item of batch) {
+          const category = categoryById.get(item.categoryId)!;
+          const material = materialById.get(item.materialOptionId)!;
+          const baseSlug = slugify(`${item.name} ${item.sku}`).slice(0, 210) || `product-${item.sku.toLocaleLowerCase("en")}`;
+          let slug = baseSlug;
+          for (let suffix = 1; usedSlugs.has(slug); suffix += 1) slug = `${baseSlug.slice(0, 210)}-${suffix}`.slice(0, 220);
+          usedSlugs.add(slug);
+          const product = await tx.product.create({ data: {
+            sku: item.sku,
+            name: item.name,
+            slug,
+            kind: "JEWELRY",
+            categoryId: category.id,
+            materialOptionId: material.id,
+            status: "DRAFT",
+            price: item.price,
+            stock: 0,
+            stockKg: 0,
+            minimumStock: 0,
+            pos365PriceSyncStatus: "PENDING",
+            pos365PriceSyncAttempts: 0,
+            pos365PriceSyncNextAttemptAt: new Date(),
+          }, select: { id: true, sku: true } });
+          await tx.auditLog.create({ data: {
+            adminId: identity.id,
+            correlationId: identity.correlationId,
+            action: "ZERO_STOCK_CATALOG_IMPORTED",
+            entityType: "PRODUCT",
+            entityId: product.id,
+            after: { sku: product.sku, categoryId: category.id, materialOptionId: material.id, price: item.price, stock: 0, status: "DRAFT", source: "wholesale-zero-stock" },
+          } });
+          output.push({ sku: product.sku, id: product.id });
+        }
+        return output;
+      }, { timeout: 30000 });
+      created.push(...batchCreated);
+      for (const product of batchCreated) this.hooks.publishCatalogChange("product", "created", product.id);
+    }
+    results.push(...created.map((product) => ({ sku: product.sku, status: "CREATED" as const, productId: product.id })));
+    return {
+      created: created.length,
+      alreadyInGeme: results.filter((result) => result.status === "ALREADY_IN_GEME").length,
+      alreadyInPos: results.filter((result) => result.status === "ALREADY_IN_POS").length,
+      duplicateInPos: results.filter((result) => result.status === "DUPLICATE_IN_POS").length,
+      posSyncQueued: created.length,
+      stockChanged: 0,
+      results,
+    };
+  }
+
+  private assertInventoryAdmin(identity: AdminIdentity) {
+    if (!identity?.id || !["ADMIN", "SUPER_ADMIN"].includes(identity.role)) throw new ForbiddenException("Chỉ tài khoản Admin mới được quản lý hoặc chốt phiếu nhập kho.");
+  }
+
+  private async assertInventoryReceiptPassword(input: Input, identity: AdminIdentity) {
+    this.assertInventoryAdmin(identity);
+    const setting = await this.prisma.siteSetting.findUnique({ where: { key: inventoryReceiptPasswordKey }, select: { value: true } });
+    if (typeof setting?.value !== "string" || !setting.value.startsWith("$2")) throw new ConflictException("Chưa thiết lập mật khẩu chốt phiếu nhập. Admin hãy tạo mật khẩu trong Cài đặt trước.");
+    const password = typeof input.authorizationPassword === "string" ? input.authorizationPassword : "";
+    if (!password || password.length > 128 || !await this.inventoryPasswordMatches(password, setting.value)) throw new UnauthorizedException("Mật khẩu chốt phiếu không đúng. Phiếu chưa được lưu và tồn kho chưa thay đổi.");
+  }
+
+  private async inventoryPasswordMatches(password: string, storedHash: string) {
+    try {
+      return await compare(this.inventoryPasswordDigest(password), storedHash) || await compare(password, storedHash);
+    } catch {
+      return false;
+    }
+  }
+
+  private inventoryPasswordDigest(password: string) {
+    return createHash("sha256").update(password, "utf8").digest("hex");
+  }
 
   async claimOfflinePosDevice(deviceIdInput: unknown) {
     const deviceId = String(deviceIdInput || "").trim().toLowerCase();
@@ -875,12 +1065,14 @@ export class InventoryManagementService {
     };
   }
 
-  async createInventoryReceipt(input: Input) {
+  async createInventoryReceipt(input: Input, identity: AdminIdentity) {
+    await this.assertInventoryReceiptPassword(input, identity);
     const syncPos365 = this.pos365.isSyncEnabled();
     const rawItems = Array.isArray(input.items) ? input.items : [];
     if (!rawItems.length) throw new BadRequestException("Phiếu nhập cần ít nhất một mặt hàng.");
     const items: Input[] = rawItems.map((item: Input) => {
       if (!item.productId && !item.newProduct) throw new BadRequestException("Mỗi dòng nhập cần chọn sản phẩm hoặc tạo mã hàng mới.");
+      const zeroStockCatalog = validateZeroStockReceiptLine(item);
       const variantDrafts = Array.isArray(item.newProduct?.variants) ? item.newProduct.variants as Input[] : [];
       if (variantDrafts.length) {
         if (variantDrafts.length > 100) throw new BadRequestException("Mỗi mặt hàng được nhập tối đa 100 biến thể cùng lúc.");
@@ -918,11 +1110,13 @@ export class InventoryManagementService {
       const sphereItems = normalizeSphereItems(item.sphereItems);
       const sphereHierarchy = normalizeSphereHierarchy(item);
       const quantity = Number(item.quantity);
-      const allowUnknownCost = item.newProduct?.standalonePremiumGemstone === true && item.newProduct?.isPremiumGemstone === true;
+      if (zeroStockCatalog && quantity !== 0) throw new BadRequestException("Mã hàng lưu tồn 0 phải có số lượng đúng bằng 0.");
+      if (quantity === 0 && !zeroStockCatalog) throw new BadRequestException("Số lượng 0 chỉ được lưu cho mã hàng mới theo luồng tồn 0 có mật khẩu admin.");
+      const allowUnknownCost = zeroStockCatalog || (item.newProduct?.standalonePremiumGemstone === true && item.newProduct?.isPremiumGemstone === true);
       const rawUnitCost = item.unitCost == null || String(item.unitCost).trim() === "" ? null : Number(item.unitCost);
       const unitCost = rawUnitCost;
-      if ((quantityKg === null || !sphereItems.length) && (!Number.isInteger(quantity) || quantity < 1 || quantity > 100000)) throw new BadRequestException("Số lượng mỗi mặt hàng phải từ 1 đến 100.000.");
-      if ((unitCost === null && !allowUnknownCost) || (unitCost !== null && (!Number.isSafeInteger(unitCost) || unitCost < 0 || unitCost > 1000000000000))) throw new BadRequestException("Đơn giá nhập phải là số nguyên không âm hợp lệ; chỉ mặt đá cao cấp được để trống khi chưa có dữ liệu.");
+      if ((quantityKg === null || !sphereItems.length) && (!Number.isInteger(quantity) || quantity < (zeroStockCatalog ? 0 : 1) || quantity > 100000)) throw new BadRequestException(zeroStockCatalog ? "Mã hàng lưu tồn 0 phải có số lượng bằng 0." : "Số lượng mỗi mặt hàng phải từ 1 đến 100.000.");
+      if ((unitCost === null && !allowUnknownCost) || (unitCost !== null && (!Number.isSafeInteger(unitCost) || unitCost < 0 || unitCost > 1000000000000))) throw new BadRequestException("Đơn giá nhập phải là số nguyên không âm hợp lệ; chỉ mã hàng lưu tồn 0 hoặc mặt đá cao cấp chưa có dữ liệu mới được để trống.");
       if (sphereItems.length && quantityKg === null) throw new BadRequestException("Danh sách từng món chỉ dùng cho dòng nhập quản lý theo kg.");
       if (sphereItems.length && sumSphereWeights(sphereItems) !== quantityKg) {
         throw new BadRequestException(`Tổng khối lượng ${sphereItems.length} món là ${sumSphereWeights(sphereItems)} kg, phải đúng bằng tổng kg của SKU là ${quantityKg} kg.`);
@@ -1043,6 +1237,7 @@ export class InventoryManagementService {
             if (standalonePremiumGemstone && (category.kind !== "GEMSTONE" || newProduct.isPremiumGemstone !== true || newProduct.allowLegacySku !== true || newProductVariantDrafts.length || !String(newProduct.legacySku || "").trim())) {
               throw new BadRequestException("Mặt đá cao cấp dạng SKU độc lập cần có hồ sơ đá quý, SKU cũ hợp lệ và không tạo biến thể carat giả.");
             }
+            if (newProduct.zeroStockCatalog === true) validateZeroStockProduct({ kind: category.kind, name, price: newProduct.price });
             if (materialOptionId) {
               const material = await tx.materialOption.findUnique({ where: { id: materialOptionId } });
               const expectedScope = category.kind === "GEMSTONE" ? "GEMSTONE" : "JEWELRY";
@@ -1057,6 +1252,9 @@ export class InventoryManagementService {
             const rawProfilePrice = newProduct.price === undefined || newProduct.price === null || String(newProduct.price).trim() === "" ? null : Number(newProduct.price);
             if (rawProfilePrice !== null && (!Number.isSafeInteger(rawProfilePrice) || rawProfilePrice < 0 || rawProfilePrice > 1000000000000)) {
               throw new BadRequestException("Giá bán trong hồ sơ sản phẩm phải là số nguyên không âm hợp lệ.");
+            }
+            if (newProduct.zeroStockCatalog === true && (typeof newProduct.name !== "string" || !name || rawProfilePrice === null || rawProfilePrice <= 0)) {
+              throw new BadRequestException("Mã hàng lưu tồn 0 cần tên sản phẩm và giá bán tham khảo lớn hơn 0.");
             }
             const profilePrice = rawProfilePrice && rawProfilePrice > 0 ? rawProfilePrice : null;
             const profilePriceSync = profilePrice !== null ? {
@@ -1083,6 +1281,9 @@ export class InventoryManagementService {
             ]);
             if (standalonePremiumGemstone && existingProduct) {
               throw new ConflictException(`SKU ${sku} đã có hồ sơ sản phẩm; không cộng tồn lần nữa từ lô Emerald này.`);
+            }
+            if (newProduct.zeroStockCatalog === true && existingProduct) {
+              throw new ConflictException(`SKU ${sku} đã có trong GEME. Mã tồn 0 chỉ được thêm mới một lần qua phiếu nhập.`);
             }
             const productDimension = (value: unknown, label: string) => {
               if (value == null || String(value).trim() === "") return null;
@@ -1372,10 +1573,15 @@ export class InventoryManagementService {
               stockAfterKg = Number(updatedProduct.stockKg);
               stockBeforeKg = Math.round((stockAfterKg - quantityKg) * inventoryKgScale) / inventoryKgScale;
             } else {
-              await tx.product.update({ where: { id: product.id }, data: { stock: { increment: row.quantity }, soldOutAt: null } });
-              const updatedProduct = await tx.product.findUniqueOrThrow({ where: { id: product.id }, select: { stock: true } });
-              stockAfter = updatedProduct.stock;
-              stockBefore = stockAfter - row.quantity;
+              if (row.quantity === 0 && item.newProduct?.zeroStockCatalog === true) {
+                stockBefore = product.stock;
+                stockAfter = product.stock;
+              } else {
+                await tx.product.update({ where: { id: product.id }, data: { stock: { increment: row.quantity }, soldOutAt: null } });
+                const updatedProduct = await tx.product.findUniqueOrThrow({ where: { id: product.id }, select: { stock: true } });
+                stockAfter = updatedProduct.stock;
+                stockBefore = stockAfter - row.quantity;
+              }
             }
             const productSku = variant?.sku || product.sku;
             const inventoryQuantity = isWeightBased && isSphereInventory ? sphereItems.length : row.quantity;

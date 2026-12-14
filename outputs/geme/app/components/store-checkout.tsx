@@ -6,7 +6,9 @@ import { normalizeApiBaseUrl } from "../lib/api-base";
 import { getVietQrImageUrl, getVietQrTransferInfo, type BankQrSettings } from "../lib/bank-qr";
 import { PaymentCountdown } from "./payment-countdown";
 import { getMarketingSessionId, trackMarketingPageView } from "../lib/marketing-tracking";
+import { trackGa4Event } from "../lib/ga4";
 import CheckoutAddressPicker from "./checkout-address-picker";
+import { isValidEmailAddress, normalizeVietnamesePhone } from "../lib/customer-validation";
 
 type CheckoutLine = {
   key: string;
@@ -54,6 +56,26 @@ type CheckoutQuote = {
   items: CheckoutQuoteItem[];
 };
 
+function ga4ItemValue(quote: CheckoutQuote) {
+  return Math.max(0, quote.items.reduce((sum, item) => sum + Number(item.lineTotal || 0), 0) - Number(quote.loyaltyDiscountAmount || 0));
+}
+
+function ga4CheckoutItems(quote: CheckoutQuote) {
+  const lineValue = quote.items.reduce((sum, item) => sum + Number(item.lineTotal || 0), 0);
+  return quote.items.map((item) => {
+    const quantity = Number(item.quantity) || 1;
+    const loyaltyShare = lineValue > 0 ? Number(quote.loyaltyDiscountAmount || 0) * Number(item.lineTotal || 0) / lineValue : 0;
+    const netLineValue = Math.max(0, Number(item.lineTotal || 0) - loyaltyShare);
+    return {
+      item_id: item.productSku || item.productId,
+      item_name: item.productName,
+      item_variant: item.productSku || undefined,
+      price: netLineValue / quantity,
+      quantity,
+    };
+  });
+}
+
 const API_BASE = normalizeApiBaseUrl(process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:4000/api/v1");
 const CART_KEY = "geme-cart-v1";
 const QUICK_CHECKOUT_KEY = "geme-checkout-v1";
@@ -79,6 +101,8 @@ export function StoreCheckout() {
   const [customer, setCustomer] = useState({ name: "", phone: "", email: "", address: "", addressDetail: "", note: "" });
   const [shippingLocation, setShippingLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const customerTouched = useRef(new Set<string>());
+  const beginCheckoutTracked = useRef(false);
+  const trackedPurchaseCodes = useRef(new Set<string>());
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -123,10 +147,17 @@ export function StoreCheckout() {
           return;
         }
         if (!response.ok) return;
-        const result = await response.json() as { customer?: { name?: string | null; phone?: string | null; email?: string | null; defaultAddress?: string | null } };
+        const result = await response.json() as { customer?: { name?: string | null; phone?: string | null; email?: string | null; defaultAddress?: string | null; defaultAddressLatitude?: number | null; defaultAddressLongitude?: number | null } };
         if (!alive || !result.customer) return;
         setAccountSignedIn(true);
         const profile = result.customer;
+        const latitude = Number(profile.defaultAddressLatitude);
+        const longitude = Number(profile.defaultAddressLongitude);
+        const savedPoint = profile.defaultAddressLatitude != null && profile.defaultAddressLongitude != null
+          && Number.isFinite(latitude) && Number.isFinite(longitude)
+          && latitude >= 8.2 && latitude <= 23.5 && longitude >= 102 && longitude <= 110
+          ? { latitude, longitude }
+          : null;
         setCustomer((current) => ({
           ...current,
           name: !customerTouched.current.has("name") && !current.name ? profile.name?.trim() || "" : current.name,
@@ -134,6 +165,7 @@ export function StoreCheckout() {
           email: !customerTouched.current.has("email") && !current.email ? profile.email?.trim() || "" : current.email,
           address: !customerTouched.current.has("address") && !current.address ? profile.defaultAddress?.trim() || "" : current.address,
         }));
+        setShippingLocation((current) => customerTouched.current.has("address") ? current : savedPoint);
       })
       .catch(() => { if (alive) setAccountSignedIn(false); /* Guests can enter their details normally if no profile is available. */ });
     return () => { alive = false; };
@@ -143,6 +175,17 @@ export function StoreCheckout() {
   const quoteSignature = `${cartSignature}:${accountSignedIn === null ? "pending" : accountSignedIn ? "member" : "guest"}:${pointsToRedeem}`;
   const activeQuote = quote?.signature === quoteSignature ? quote.value : null;
   const total = activeQuote?.totalAmount ?? 0;
+
+  useEffect(() => {
+    if (!ready || !activeQuote || !lines.length || beginCheckoutTracked.current) return;
+    beginCheckoutTracked.current = true;
+    trackGa4Event("begin_checkout", {
+      currency: "VND",
+      value: ga4ItemValue(activeQuote),
+      shipping: Number(activeQuote.shippingFee),
+      items: ga4CheckoutItems(activeQuote),
+    });
+  }, [activeQuote, lines.length, ready]);
 
   useEffect(() => {
     if (!ready) return;
@@ -187,6 +230,8 @@ export function StoreCheckout() {
     setError("");
     if (!lines.length) { setError("Giỏ hàng chưa có sản phẩm."); return; }
     if (!activeQuote || quoteLoading) { setError(quoteError || "Đang xác nhận giá và tồn kho. Vui lòng thử lại sau ít giây."); return; }
+    if (!normalizeVietnamesePhone(customer.phone)) { setError("Số điện thoại phải đúng định dạng Việt Nam, ví dụ 0901234567 hoặc +84901234567."); return; }
+    if (!isValidEmailAddress(customer.email)) { setError("Email không đúng định dạng. Hãy nhập email có dạng ten@gmail.com."); return; }
     if (!shippingLocation) { setError("Hãy chọn địa chỉ gợi ý của VietMap và xác nhận vị trí giao hàng trên bản đồ."); return; }
     setSubmitting(true);
     try {
@@ -240,6 +285,20 @@ export function StoreCheckout() {
         if (response.status >= 400 && response.status < 500 && response.status !== 429) setQuoteRefreshVersion((version) => version + 1);
         throw new Error(Array.isArray(result.message) ? result.message.join(" ") : result.message || "Không thể tạo đơn hàng.");
       }
+      trackGa4Event("order_placed", {
+        transaction_id: String(result.code || ""),
+        currency: "VND",
+        value: ga4ItemValue(activeQuote),
+        shipping: Number(activeQuote.shippingFee),
+        payment_type: paymentMethod,
+        items: ga4CheckoutItems(activeQuote),
+      });
+      trackGa4Event("add_payment_info", {
+        currency: "VND",
+        value: ga4ItemValue(activeQuote),
+        payment_type: paymentMethod,
+        items: ga4CheckoutItems(activeQuote),
+      });
       setOrder({ code: result.code, totalAmount: Number(result.totalAmount) || total, paymentMethod, paymentExpiresAt: result.qrPaymentExpiresAt ? String(result.qrPaymentExpiresAt) : null, idempotencyKey, paymentStatus: "PENDING" });
       setQrPaymentExpired(false);
       setBankQrImageFailed(false);
@@ -263,6 +322,23 @@ export function StoreCheckout() {
   const orderIdempotencyKey = order?.idempotencyKey ?? "";
   const orderPaymentMethod = order?.paymentMethod ?? "";
   const orderPaymentStatus = order?.paymentStatus ?? "";
+  useEffect(() => {
+    if (!order || order.paymentMethod !== "BANK_TRANSFER_QR" || order.paymentStatus !== "PAID" || trackedPurchaseCodes.current.has(order.code)) return;
+    let sent = false;
+    try { sent = sessionStorage.getItem(`geme-ga4-purchase:${order.code}`) === "sent"; } catch { /* Continue with in-memory deduplication. */ }
+    if (sent) { trackedPurchaseCodes.current.add(order.code); return; }
+    const recorded = trackGa4Event("purchase", {
+      transaction_id: order.code,
+      value: activeQuote ? ga4ItemValue(activeQuote) : order.totalAmount,
+      shipping: Number(activeQuote?.shippingFee || 0),
+      currency: "VND",
+      items: activeQuote ? ga4CheckoutItems(activeQuote) : [],
+    });
+    if (recorded) {
+      trackedPurchaseCodes.current.add(order.code);
+      try { sessionStorage.setItem(`geme-ga4-purchase:${order.code}`, "sent"); } catch { /* The in-memory guard still prevents duplicates on this page. */ }
+    }
+  }, [activeQuote?.items, order]);
   useEffect(() => {
     if (!orderCode || !orderIdempotencyKey || orderPaymentMethod !== "BANK_TRANSFER_QR" || orderPaymentStatus === "PAID") return;
     let stopped = false;

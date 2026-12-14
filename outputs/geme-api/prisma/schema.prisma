@@ -366,6 +366,8 @@ model Customer {
   phone          String?          @unique @db.VarChar(32)
   pos365PartnerId String?         @unique @map("pos365_partner_id") @db.VarChar(80)
   defaultAddress String?          @map("default_address") @db.Text
+  defaultAddressLatitude Float?   @map("default_address_latitude")
+  defaultAddressLongitude Float?  @map("default_address_longitude")
   status         CustomerStatus   @default(ACTIVE)
   segment        String?          @db.VarChar(40)
   avatarUrl      String?          @map("avatar_url") @db.Text
@@ -562,6 +564,7 @@ model Product {
   favorites             CustomerFavorite[]
   orderItems            OrderItem[]
   warrantyCases         WarrantyCase[]
+  returnExchanges       OrderReturnExchange[] @relation("ReturnExchangeProduct")
   promotionTargets      PromotionTarget[]
   inventoryMovements    InventoryMovement[]
   inventoryReceiptItems InventoryReceiptItem[]
@@ -664,6 +667,7 @@ model ProductPriceVariant {
   inventoryIssueItems   InventoryIssueItem[]
   inventoryReservations InventoryReservation[]
   returnItems            OrderReturnItem[]
+  returnExchanges        OrderReturnExchange[] @relation("ReturnExchangeVariant")
   socialPostSources     SocialPost[]
   shopeeMappings        ShopeeItemMapping[] @relation("ShopeeMappingVariant")
   shopeeImportedItems   ShopeeImportedOrderItem[] @relation("ShopeeImportedMappedVariant")
@@ -677,6 +681,7 @@ model ProductPriceVariant {
 model ProductReview {
   id         String       @id @default(uuid()) @db.Uuid
   productId  String       @map("product_id") @db.Uuid
+  orderItemId String?     @unique @map("order_item_id") @db.Uuid
   customerId String?      @map("customer_id") @db.Uuid
   rating     Int
   title      String?      @db.VarChar(160)
@@ -684,6 +689,7 @@ model ProductReview {
   status     ReviewStatus @default(PENDING)
   createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   product    Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  orderItem  OrderItem?   @relation(fields: [orderItemId], references: [id], onDelete: SetNull)
   customer   Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
 
   @@index([productId, status, createdAt(sort: Desc)])
@@ -733,6 +739,7 @@ model Order {
   carrierStatusCode Int?          @map("carrier_status_code")
   carrierStatusName String?       @map("carrier_status_name") @db.VarChar(180)
   carrierStatusAt DateTime?       @map("carrier_status_at") @db.Timestamptz(3)
+  deliveredAt     DateTime?        @map("delivered_at") @db.Timestamptz(3)
   carrierLocation String?         @map("carrier_location") @db.VarChar(255)
   carrierFee       Decimal?       @map("carrier_fee") @db.Decimal(14, 0)
   subtotal        Decimal         @db.Decimal(14, 0)
@@ -870,6 +877,7 @@ model OrderItem {
   sphereItem  ProductSphereItem?   @relation(fields: [sphereItemId], references: [id], onDelete: SetNull)
   inventoryReservation InventoryReservation?
   returnItems OrderReturnItem[]
+  review      ProductReview?
 
   @@index([orderId])
   @@index([productId])
@@ -910,6 +918,7 @@ model WarrantyCase {
   serviceCategoryId      String?                @map("service_category_id") @db.Uuid
   serviceCategoryName    String?                @map("service_category_name") @db.VarChar(120)
   serviceFee             Decimal                @default(0) @map("service_fee") @db.Decimal(14, 0)
+  customerReason         String?                @map("customer_reason") @db.Text
   note                   String?                @db.Text
   receivedAt             DateTime               @map("received_at") @db.Timestamptz(3)
   expectedCompletionAt   DateTime?              @map("expected_completion_at") @db.Timestamptz(3)
@@ -969,6 +978,7 @@ model SePayWebhookEvent {
   rawPayload      Json      @map("raw_payload") @db.JsonB
   status          String    @default("RECEIVED") @db.VarChar(20)
   orderId         String?   @map("order_id") @db.Uuid
+  returnExchangeId String?  @map("return_exchange_id") @db.Uuid
   attempts        Int       @default(0)
   nextAttemptAt   DateTime  @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
   lastError       String?   @map("last_error") @db.VarChar(1000)
@@ -976,6 +986,7 @@ model SePayWebhookEvent {
   createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
   order           Order?    @relation(fields: [orderId], references: [id], onDelete: SetNull)
+  returnExchange  OrderReturnExchange? @relation(fields: [returnExchangeId], references: [id], onDelete: SetNull)
 
   @@index([status, nextAttemptAt, createdAt])
   @@index([orderId, createdAt(sort: Desc)])
@@ -1037,8 +1048,10 @@ model OrderReturn {
   code             String            @unique @db.VarChar(48)
   orderId          String            @map("order_id") @db.Uuid
   status           String            @default("REQUESTED") @db.VarChar(20)
+  requestType      String            @default("RETURN") @map("request_type") @db.VarChar(20)
   refundStatus     String            @default("NONE") @map("refund_status") @db.VarChar(20)
   reason           String            @db.Text
+  attachments      Json?
   idempotencyKey   String?           @unique @map("idempotency_key") @db.VarChar(128)
   requestHash      String?           @map("request_hash") @db.VarChar(64)
   decisionNote     String?           @map("decision_note") @db.Text
@@ -1050,6 +1063,7 @@ model OrderReturn {
   order            Order             @relation(fields: [orderId], references: [id], onDelete: Restrict)
   items            OrderReturnItem[]
   refunds          PaymentRefund[]
+  exchange         OrderReturnExchange?
 
   @@index([status, createdAt(sort: Desc)])
   @@index([orderId, createdAt(sort: Desc)])
@@ -1062,6 +1076,7 @@ model OrderReturnItem {
   orderItemId   String               @map("order_item_id") @db.Uuid
   productId     String?              @map("product_id") @db.Uuid
   variantId     String?              @map("variant_id") @db.Uuid
+  sphereItemId  String?              @map("sphere_item_id") @db.Uuid
   productName   String               @map("product_name") @db.VarChar(180)
   productSku    String               @map("product_sku") @db.VarChar(64)
   quantity      Int
@@ -1074,10 +1089,45 @@ model OrderReturnItem {
   orderItem     OrderItem            @relation(fields: [orderItemId], references: [id], onDelete: Restrict)
   product       Product?             @relation(fields: [productId], references: [id], onDelete: SetNull)
   variant       ProductPriceVariant? @relation(fields: [variantId], references: [id], onDelete: SetNull)
+  sphereItem    ProductSphereItem?   @relation(fields: [sphereItemId], references: [id], onDelete: SetNull)
 
   @@unique([returnId, orderItemId])
   @@index([orderItemId])
+  @@index([sphereItemId])
   @@map("order_return_items")
+}
+
+model OrderReturnExchange {
+  id                     String   @id @default(uuid()) @db.Uuid
+  returnId               String   @unique @map("return_id") @db.Uuid
+  code                   String   @unique @db.VarChar(48)
+  status                 String   @default("RESERVED") @db.VarChar(20)
+  paymentStatus          String   @default("NONE") @map("payment_status") @db.VarChar(20)
+  replacementProductId  String   @map("replacement_product_id") @db.Uuid
+  replacementVariantId  String?  @map("replacement_variant_id") @db.Uuid
+  replacementSphereItemId String? @map("replacement_sphere_item_id") @db.Uuid
+  replacementName        String   @map("replacement_name") @db.VarChar(180)
+  replacementSku         String   @map("replacement_sku") @db.VarChar(64)
+  replacementPrice       Decimal  @map("replacement_price") @db.Decimal(14, 0)
+  returnValue            Decimal  @map("return_value") @db.Decimal(14, 0)
+  differenceAmount       Decimal  @default(0) @map("difference_amount") @db.Decimal(14, 0)
+  qrStartedAt            DateTime? @map("qr_started_at") @db.Timestamptz(3)
+  qrExpiresAt            DateTime? @map("qr_expires_at") @db.Timestamptz(3)
+  paidAt                 DateTime? @map("paid_at") @db.Timestamptz(3)
+  sepayTransactionId     String?  @unique @map("sepay_transaction_id") @db.VarChar(80)
+  reservedAt             DateTime @default(now()) @map("reserved_at") @db.Timestamptz(3)
+  completedAt            DateTime? @map("completed_at") @db.Timestamptz(3)
+  createdAt              DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt              DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  returnCase             OrderReturn @relation(fields: [returnId], references: [id], onDelete: Cascade)
+  replacementProduct    Product @relation("ReturnExchangeProduct", fields: [replacementProductId], references: [id], onDelete: Restrict)
+  replacementVariant    ProductPriceVariant? @relation("ReturnExchangeVariant", fields: [replacementVariantId], references: [id], onDelete: Restrict)
+  replacementSphereItem ProductSphereItem? @relation("ReturnExchangeSphereItem", fields: [replacementSphereItemId], references: [id], onDelete: Restrict)
+  webhookEvents          SePayWebhookEvent[]
+
+  @@index([status, paymentStatus, qrExpiresAt])
+  @@index([replacementProductId, createdAt(sort: Desc)])
+  @@map("order_return_exchanges")
 }
 
 model PaymentRefund {
@@ -1369,6 +1419,8 @@ model ProductSphereItem {
   reservations InventoryReservation[]
   movements InventoryMovement[]
   issueItems InventoryIssueItem[]
+  returnItems OrderReturnItem[]
+  replacementForExchanges OrderReturnExchange[] @relation("ReturnExchangeSphereItem")
 
   @@index([productId, status, sortOrder])
   @@index([receiptId])

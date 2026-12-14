@@ -55,35 +55,68 @@ export class OperationsService {
   listReturns(limitInput?: string) {
     const take = Math.min(Math.max(Number(limitInput) || 50, 1), 200);
     return this.prisma.orderReturn.findMany({
-      include: { order: { select: { id: true, code: true, status: true, totalAmount: true, payments: true } }, items: true, refunds: true },
+      include: {
+        order: { include: { customer: { select: { id: true, name: true, phone: true, email: true } }, items: true, payments: true } },
+        items: { include: { orderItem: true } }, refunds: true,
+        exchange: { include: { replacementProduct: { select: { name: true, sku: true } }, replacementVariant: true, replacementSphereItem: true } },
+      },
       orderBy: { createdAt: "desc" }, take,
     });
   }
 
-  async returnEligibleOrders(limitInput?: string, phoneInput?: string) {
+  async returnEvidenceAttached(id: string, assetId: string) {
+    const record = await this.prisma.orderReturn.findUnique({ where: { id }, select: { attachments: true } });
+    const attachments = Array.isArray(record?.attachments) ? record.attachments as Array<Record<string, unknown>> : [];
+    return attachments.some((item) => item.id === assetId);
+  }
+
+  async returnEligibleOrders(limitInput?: string, searchInput?: string, phoneInput?: string) {
     const take = Math.min(Math.max(Number(limitInput) || 100, 1), 200);
-    const phoneDigits = String(phoneInput || "").replace(/\D/g, "");
-    let matchingIds: string[] | undefined;
-    if (phoneDigits) {
-      if (phoneDigits.length < 4) throw new BadRequestException("Nhập tối thiểu 4 chữ số để tìm đơn theo số điện thoại.");
-      const rows = await this.prisma.$queryRaw<Array<{ id: string }>>`
-        SELECT id::text AS id FROM orders
-        WHERE regexp_replace(COALESCE(customer_phone, ''), '[^0-9]', '', 'g') LIKE ${`%${phoneDigits}%`}
-          AND (status::text = 'DELIVERED' OR (status::text = 'SHIPPING' AND carrier_shipment_status = 'RETURNING'))
-        ORDER BY placed_at DESC
-        LIMIT 200
-      `;
-      matchingIds = rows.map((row) => row.id);
-    }
+    const search = String(searchInput || phoneInput || "").trim();
+    if (search && search.length < 2) throw new BadRequestException("Nhập ít nhất 2 ký tự để tìm khách hàng hoặc đơn hàng.");
+    const now = new Date();
+    const cutoff = new Date(now.getTime() - 24 * 60 * 60_000);
     return this.prisma.order.findMany({
-      where: { OR: [{ status: "DELIVERED" }, { status: "SHIPPING", carrierShipmentStatus: "RETURNING" }], ...(matchingIds ? { id: { in: matchingIds } } : {}) },
+      where: {
+        // Return delivered order history (including carrier-confirmed delivery)
+        // so staff can see why an older order cannot be selected. The write
+        // path rechecks the 24-hour rule under a row lock.
+        AND: [
+          { OR: [{ status: "DELIVERED" }, { carrierShipmentStatus: "DELIVERED" }] },
+          ...(search ? [{ OR: [
+          { code: { contains: search, mode: "insensitive" as const } },
+          { customerName: { contains: search, mode: "insensitive" as const } },
+          { customerPhone: { contains: search } },
+          { customerEmail: { contains: search, mode: "insensitive" as const } },
+          { customer: { is: { name: { contains: search, mode: "insensitive" as const } } } },
+          { customer: { is: { phone: { contains: search } } } },
+          { customer: { is: { email: { contains: search, mode: "insensitive" as const } } } },
+          ] }] : []),
+        ],
+      },
       select: {
-        id: true, code: true, placedAt: true, customerName: true, customerPhone: true, totalAmount: true, carrierShipmentStatus: true,
-        items: { select: { id: true, productName: true, productSku: true, quantity: true, unitPrice: true, lineTotal: true } },
-        returns: { where: { status: { not: "REJECTED" } }, select: { items: { select: { orderItemId: true, quantity: true } } } },
+        id: true, code: true, placedAt: true, deliveredAt: true, customerName: true, customerPhone: true, customerEmail: true, totalAmount: true,
+        customer: { select: { id: true, name: true, phone: true, email: true } },
+        items: { select: { id: true, productId: true, variantId: true, sphereItemId: true, productName: true, productSku: true, quantity: true, quantityKg: true, unitPrice: true, lineTotal: true } },
+        returns: { where: { status: { not: "REJECTED" } }, select: { items: { select: { orderItemId: true, quantity: true, quantityKg: true } } } },
       },
       orderBy: { placedAt: "desc" }, take,
-    });
+    }).then((orders) => orders.map((order) => ({
+      ...order,
+      returnEligible: Boolean(order.deliveredAt && order.deliveredAt >= cutoff && order.deliveredAt <= now),
+      returnEligibilityReason: !order.deliveredAt
+        ? "Đơn chưa có thời điểm xác nhận giao thành công."
+        : order.deliveredAt < cutoff
+          ? "Đã quá 24 giờ kể từ lúc xác nhận giao thành công."
+          : order.deliveredAt > now
+            ? "Thời điểm giao chưa hợp lệ."
+            : null,
+      items: order.items.map((item) => {
+        const returnedQuantity = order.returns.flatMap((record) => record.items).filter((line) => line.orderItemId === item.id).reduce((sum, line) => sum + line.quantity, 0);
+        const returnedKg = order.returns.flatMap((record) => record.items).filter((line) => line.orderItemId === item.id).reduce((sum, line) => sum + Number(line.quantityKg || 0), 0);
+        return { ...item, remainingQuantity: Math.max(0, item.quantity - returnedQuantity), remainingQuantityKg: item.quantityKg == null ? null : Math.max(0, Number(item.quantityKg) - returnedKg) };
+      }),
+    })));
   }
 
   async codEligibleOrders(limitInput?: string) {
@@ -103,8 +136,12 @@ export class OperationsService {
 
   async createReturn(orderId: string, actor: AdminIdentity, body: Row) {
     const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+    const requestType = String(body.requestType || "RETURN").toUpperCase();
+    const attachmentIds = Array.isArray(body.attachments) ? [...new Set(body.attachments.map((value: unknown) => String(value || "").trim()).filter(Boolean))] : [];
     const idempotencyKey = typeof body.idempotencyKey === "string" ? body.idempotencyKey.trim() : "";
     const rows = Array.isArray(body.items) ? body.items : [];
+    if (!["RETURN", "EXCHANGE"].includes(requestType)) throw new BadRequestException("Loại yêu cầu phải là trả hàng hoặc đổi sản phẩm.");
+    if (attachmentIds.length > 6 || attachmentIds.some((id: string) => !/^[0-9a-f-]{36}$/i.test(id))) throw new BadRequestException("Mỗi yêu cầu được đính kèm tối đa 6 ảnh/video hợp lệ.");
     if (reason.length < 5 || reason.length > 2000) throw new BadRequestException("Lý do trả hàng cần từ 5 đến 2.000 ký tự.");
     if (!/^[A-Za-z0-9._:-]{16,128}$/.test(idempotencyKey)) throw new BadRequestException("Thiếu Idempotency-Key hợp lệ cho yêu cầu trả hàng.");
     if (!rows.length || rows.length > 50) throw new BadRequestException("Phiếu trả hàng cần từ 1 đến 50 dòng sản phẩm.");
@@ -115,7 +152,12 @@ export class OperationsService {
       if (!itemId || quantities.has(itemId)) throw new BadRequestException("Dòng hàng trong yêu cầu thiếu mã hoặc bị lặp.");
       quantities.set(itemId, positiveInt(row.quantity, "Số lượng trả"));
     }
-    const requestHash = hash({ orderId, reason, items: [...quantities.entries()].sort(([a], [b]) => a.localeCompare(b)) });
+    if (requestType === "EXCHANGE" && (quantities.size !== 1 || [...quantities.values()][0] !== 1)) {
+      throw new BadRequestException("Mỗi phiếu đổi chỉ xử lý một món để đối chiếu đúng giá và tồn kho. Nếu đổi nhiều món, hãy tạo từng phiếu riêng.");
+    }
+    const assets = attachmentIds.length ? await this.prisma.mediaAsset.findMany({ where: { id: { in: attachmentIds }, isPrivate: true }, select: { id: true, filename: true, mimeType: true, size: true } }) : [];
+    if (assets.length !== attachmentIds.length) throw new BadRequestException("Có tệp minh chứng không hợp lệ hoặc chưa được tải lên riêng tư.");
+    const requestHash = hash({ orderId, requestType, reason, attachments: attachmentIds, items: [...quantities.entries()].sort(([a], [b]) => a.localeCompare(b)) });
     const prior = await this.prisma.orderReturn.findUnique({ where: { idempotencyKey }, include: { items: true, refunds: true } });
     if (prior) {
       if (prior.requestHash !== requestHash) throw new ConflictException("Idempotency-Key đã được dùng cho nội dung trả hàng khác.");
@@ -127,9 +169,9 @@ export class OperationsService {
       await tx.$queryRaw`SELECT "id" FROM "orders" WHERE "id" = ${orderId}::uuid FOR UPDATE`;
       const order = await tx.order.findUnique({ where: { id: orderId }, include: { items: true, payments: true } });
       if (!order) throw new NotFoundException("Không tìm thấy đơn hàng.");
-      const delivered = order.status === "DELIVERED" || order.carrierShipmentStatus === "DELIVERED";
-      const carrierReturning = order.status === "SHIPPING" && order.carrierShipmentStatus === "RETURNING";
-      if (!delivered && !carrierReturning) throw new BadRequestException("Chỉ tiếp nhận trả hàng cho đơn đã giao, hoặc kiện Viettel Post đang được hãng hoàn về.");
+      if ((order.status !== "DELIVERED" && order.carrierShipmentStatus !== "DELIVERED") || !order.deliveredAt || Date.now() - order.deliveredAt.getTime() > 24 * 60 * 60_000 || order.deliveredAt.getTime() > Date.now()) {
+        throw new BadRequestException("Chỉ tiếp nhận yêu cầu trong vòng 24 giờ kể từ lúc đơn được xác nhận giao thành công.");
+      }
       const selected = order.items.filter((item: Row) => quantities.has(item.id));
       if (selected.length !== quantities.size) throw new BadRequestException("Có dòng sản phẩm không thuộc đơn hàng này.");
       const previous = await tx.orderReturnItem.findMany({
@@ -140,18 +182,22 @@ export class OperationsService {
       for (const line of previous) returned.set(line.orderItemId, (returned.get(line.orderItemId) || 0) + line.quantity);
       for (const item of selected) {
         if ((returned.get(item.id) || 0) + quantities.get(item.id)! > item.quantity) throw new ConflictException(`Số lượng trả của SKU ${item.productSku} vượt số lượng đã mua.`);
+        if (item.sphereItemId && (quantities.get(item.id) !== 1 || Number(returned.get(item.id) || 0) > 0)) throw new ConflictException(`Món đá quý riêng lẻ ${item.productSku} chỉ được xử lý theo nguyên viên và không thể gửi trùng yêu cầu.`);
       }
+      const adminCreated = ["ADMIN", "SUPER_ADMIN"].includes(actor.role);
       const created = await tx.orderReturn.create({
         data: {
-          code: shortCode("RET"), orderId, status: "REQUESTED", reason, idempotencyKey, requestHash, createdByAdminId: actor.id,
+          code: shortCode(requestType === "EXCHANGE" ? "EXC" : "RET"), orderId, status: adminCreated ? "APPROVED" : "REQUESTED", requestType, reason,
+          attachments: assets.length ? assets as any : undefined, idempotencyKey, requestHash, createdByAdminId: actor.id,
           items: { create: selected.map((item: Row) => ({
-            orderItemId: item.id, productId: item.productId, variantId: item.variantId,
+            orderItemId: item.id, productId: item.productId, variantId: item.variantId, sphereItemId: item.sphereItemId,
             productName: item.productName, productSku: item.productSku, quantity: quantities.get(item.id)!,
+            ...(item.quantityKg == null ? {} : { quantityKg: Number((Number(item.quantityKg) * quantities.get(item.id)! / item.quantity).toFixed(3)) }),
           })) },
         },
         include: { items: true, refunds: true },
       });
-      await tx.auditLog.create({ data: { adminId: actor.id, correlationId: actor.correlationId, action: "RETURN_REQUESTED", entityType: "ORDER_RETURN", entityId: created.id, after: { orderId, code: created.code, itemCount: created.items.length, reason } } });
+      await tx.auditLog.create({ data: { adminId: actor.id, correlationId: actor.correlationId, action: adminCreated ? "RETURN_ADMIN_APPROVED" : "RETURN_REQUESTED", entityType: "ORDER_RETURN", entityId: created.id, after: { orderId, code: created.code, requestType, itemCount: created.items.length, reason, attachmentCount: assets.length, status: created.status } } });
       return created;
       });
     } catch (error: any) {
@@ -164,6 +210,228 @@ export class OperationsService {
       }
       throw error;
     }
+  }
+
+  async listReturnExchangeProducts(searchInput?: string) {
+    const search = String(searchInput || "").trim();
+    if (search && search.length < 2) throw new BadRequestException("Nhập ít nhất 2 ký tự để tìm sản phẩm đổi.");
+    const searchFilter = search ? { OR: [{ name: { contains: search, mode: "insensitive" as const } }, { sku: { contains: search, mode: "insensitive" as const } }] } : {};
+    const products = await this.prisma.product.findMany({
+      where: {
+        status: "ACTIVE",
+        OR: [{ stock: { gt: 0 } }, { sphereItems: { some: { status: "AVAILABLE", price: { not: null } } } }],
+        ...searchFilter,
+      },
+      select: {
+        id: true, name: true, sku: true, price: true, stock: true, stockKg: true, sphereStoneTypeId: true,
+        variants: { where: { stock: { gt: 0 }, stockKg: { lte: 0 } }, select: { id: true, sku: true, price: true, stock: true, quality: true, shape: true, beadSize: true }, orderBy: { sortOrder: "asc" } },
+        sphereItems: { where: { status: "AVAILABLE", price: { not: null } }, select: { id: true, label: true, price: true, weightKg: true, sortOrder: true }, orderBy: { sortOrder: "asc" } },
+      },
+      orderBy: [{ name: "asc" }, { sku: "asc" }], take: 100,
+    });
+    const candidates: Row[] = [];
+    for (const product of products) {
+      for (const variant of product.variants) candidates.push({
+        productId: product.id, variantId: variant.id, sphereItemId: null, name: `${product.name}${variant.quality ? ` · ${variant.quality}` : ""}${variant.shape ? ` · ${variant.shape}` : ""}${variant.beadSize ? ` · ${variant.beadSize}` : ""}`,
+        sku: variant.sku || product.sku, price: variant.price, stock: variant.stock,
+      });
+      for (const sphere of product.sphereItems) candidates.push({
+        productId: product.id, variantId: null, sphereItemId: sphere.id, name: `${product.name}${sphere.label ? ` · ${sphere.label}` : ""}`,
+        sku: product.sku, price: sphere.price, stock: 1, weightKg: sphere.weightKg,
+      });
+      if (!product.variants.length && !product.sphereItems.length && product.sphereStoneTypeId == null && Number(product.stockKg) <= 0 && product.price && Number(product.price) > 0) candidates.push({
+        productId: product.id, variantId: null, sphereItemId: null, name: product.name, sku: product.sku, price: product.price, stock: product.stock,
+      });
+    }
+    return candidates;
+  }
+
+  async chooseReturnExchange(id: string, actor: AdminIdentity, body: Row) {
+    const productId = String(body.productId || "").trim();
+    const variantId = String(body.variantId || "").trim() || null;
+    const sphereItemId = String(body.sphereItemId || "").trim() || null;
+    if (!productId || (variantId && sphereItemId)) throw new BadRequestException("Sản phẩm đổi không hợp lệ.");
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "order_returns" WHERE "id" = ${id}::uuid FOR UPDATE`;
+      const current = await tx.orderReturn.findUnique({ where: { id }, include: { items: { include: { orderItem: true } }, order: true, exchange: true } });
+      if (!current) throw new NotFoundException("Không tìm thấy yêu cầu đổi trả.");
+      if (current.requestType !== "EXCHANGE" || current.status !== "APPROVED") throw new ConflictException("Chỉ chọn hàng thay thế cho yêu cầu đổi sản phẩm đã được duyệt.");
+      if (current.exchange && !["CANCELLED", "EXPIRED"].includes(current.exchange.status)) throw new ConflictException("Yêu cầu này đã có sản phẩm đổi được giữ trong kho.");
+
+      let replacement: Row;
+      let movementBefore: Row;
+      if (sphereItemId) {
+        await tx.$queryRaw`SELECT "id" FROM "product_sphere_items" WHERE "id" = ${sphereItemId}::uuid FOR UPDATE`;
+        const sphere = await tx.productSphereItem.findFirst({ where: { id: sphereItemId, productId, status: "AVAILABLE", price: { not: null }, product: { status: "ACTIVE" } }, include: { product: { select: { id: true, name: true, sku: true, stock: true, stockKg: true } } } });
+        if (!sphere || !sphere.price) throw new ConflictException("Viên đá quý vừa hết hoặc chưa có giá bán để chọn đổi.");
+        await tx.$queryRaw`SELECT "id" FROM "products" WHERE "id" = ${productId}::uuid FOR UPDATE`;
+        const product = await tx.product.findUnique({ where: { id: productId }, select: { id: true, stock: true, stockKg: true } });
+        if (!product || product.stock < 1 || Number(product.stockKg) < Number(sphere.weightKg)) throw new ConflictException("Tồn kho tổng của sản phẩm không đủ để giữ viên đá này.");
+        await tx.productSphereItem.update({ where: { id: sphereItemId }, data: { status: "RESERVED" } });
+        await tx.product.update({ where: { id: productId }, data: { stock: { decrement: 1 }, stockKg: { decrement: sphere.weightKg } } });
+        replacement = { productId, variantId: null, sphereItemId, name: `${sphere.product.name}${sphere.label ? ` · ${sphere.label}` : ""}`, sku: sphere.product.sku, price: Number(sphere.price), quantityKg: Number(sphere.weightKg) };
+        movementBefore = { stock: product.stock, stockKg: product.stockKg, quantityKg: Number(sphere.weightKg) };
+        await tx.inventoryMovement.create({ data: { productId, sphereItemId, productName: replacement.name, productSku: replacement.sku, type: "OUT", quantity: 1, quantityKg: sphere.weightKg, stockBefore: product.stock, stockAfter: product.stock - 1, stockBeforeKg: product.stockKg, stockAfterKg: Number(product.stockKg) - Number(sphere.weightKg), reference: current.code, note: "Giữ viên đá thay thế cho phiếu đổi hàng" } });
+      } else if (variantId) {
+        await tx.$queryRaw`SELECT "id" FROM "product_price_variants" WHERE "id" = ${variantId}::uuid FOR UPDATE`;
+        const variant = await tx.productPriceVariant.findFirst({ where: { id: variantId, productId, stock: { gt: 0 }, stockKg: { lte: 0 }, product: { status: "ACTIVE" } }, include: { product: { select: { id: true, name: true, sku: true, stock: true } } } });
+        if (!variant) throw new ConflictException("Biến thể vừa hết hàng hoặc không đủ điều kiện để đổi.");
+        await tx.$queryRaw`SELECT "id" FROM "products" WHERE "id" = ${productId}::uuid FOR UPDATE`;
+        const product = await tx.product.findUnique({ where: { id: productId }, select: { stock: true } });
+        if (!product || product.stock < 1) throw new ConflictException("Tồn kho tổng của sản phẩm không đủ để giữ biến thể này.");
+        const changed = await tx.productPriceVariant.updateMany({ where: { id: variantId, stock: { gt: 0 } }, data: { stock: { decrement: 1 } } });
+        if (changed.count !== 1) throw new ConflictException("Biến thể vừa được giữ bởi một giao dịch khác.");
+        await tx.product.update({ where: { id: productId }, data: { stock: { decrement: 1 } } });
+        replacement = { productId, variantId, sphereItemId: null, name: `${variant.product.name}${variant.quality ? ` · ${variant.quality}` : ""}${variant.shape ? ` · ${variant.shape}` : ""}${variant.beadSize ? ` · ${variant.beadSize}` : ""}`, sku: variant.sku || variant.product.sku, price: Number(variant.price) };
+        movementBefore = { stock: variant.stock, stockKg: null };
+        await tx.inventoryMovement.create({ data: { productId, variantId, productName: replacement.name, productSku: replacement.sku, type: "OUT", quantity: 1, stockBefore: variant.stock, stockAfter: variant.stock - 1, reference: current.code, note: "Giữ biến thể thay thế cho phiếu đổi hàng" } });
+      } else {
+        await tx.$queryRaw`SELECT "id" FROM "products" WHERE "id" = ${productId}::uuid FOR UPDATE`;
+        const product = await tx.product.findFirst({ where: { id: productId, status: "ACTIVE", stock: { gt: 0 }, stockKg: { lte: 0 }, sphereStoneTypeId: null, price: { not: null }, variants: { none: {} } }, select: { id: true, name: true, sku: true, price: true, stock: true, stockKg: true } });
+        if (!product?.price) throw new ConflictException("Sản phẩm vừa hết hàng hoặc chưa có giá bán để đổi.");
+        const changed = await tx.product.updateMany({ where: { id: productId, stock: { gt: 0 } }, data: { stock: { decrement: 1 } } });
+        if (changed.count !== 1) throw new ConflictException("Sản phẩm vừa được giữ bởi giao dịch khác.");
+        replacement = { productId, variantId: null, sphereItemId: null, name: product.name, sku: product.sku, price: Number(product.price) };
+        movementBefore = { stock: product.stock, stockKg: product.stockKg };
+        await tx.inventoryMovement.create({ data: { productId, productName: product.name, productSku: product.sku, type: "OUT", quantity: 1, stockBefore: product.stock, stockAfter: product.stock - 1, reference: current.code, note: "Giữ sản phẩm thay thế cho phiếu đổi hàng" } });
+      }
+
+      const orderLines = await tx.orderItem.findMany({ where: { id: { in: current.items.map((item) => item.orderItemId) } }, select: { id: true, quantity: true, lineTotal: true } });
+      const originalById = new Map(orderLines.map((line) => [line.id, line]));
+      const returnValue = current.items.reduce((sum, item) => {
+        const original = originalById.get(item.orderItemId);
+        if (!original || original.quantity <= 0) throw new ConflictException("Không tính được giá mua ban đầu của dòng trả hàng.");
+        return sum + Math.floor(Number(original.lineTotal) * item.quantity / original.quantity);
+      }, 0);
+      if (!Number.isSafeInteger(returnValue) || returnValue <= 0) throw new ConflictException("Không xác định được giá trị sản phẩm được đổi.");
+      if (replacement.price < returnValue) throw new BadRequestException("Sản phẩm đổi phải bằng hoặc cao hơn giá trị hàng trả. Nếu thấp hơn, hãy xử lý theo luồng hoàn tiền.");
+      const differenceAmount = replacement.price - returnValue;
+      const now = new Date();
+      const exchangeData = {
+        returnId: current.id, code: shortCode("EX"), status: differenceAmount ? "WAITING_PAYMENT" : "READY",
+        paymentStatus: differenceAmount ? "PENDING" : "NONE", replacementProductId: replacement.productId,
+        replacementVariantId: replacement.variantId, replacementSphereItemId: replacement.sphereItemId,
+        replacementName: replacement.name, replacementSku: replacement.sku, replacementPrice: replacement.price,
+        returnValue, differenceAmount, ...(differenceAmount ? { qrStartedAt: now, qrExpiresAt: new Date(now.getTime() + 15 * 60_000) } : {}),
+        paidAt: null, sepayTransactionId: null, reservedAt: now, completedAt: null,
+      };
+      const exchange = current.exchange
+        ? await tx.orderReturnExchange.update({ where: { id: current.exchange.id }, data: exchangeData })
+        : await tx.orderReturnExchange.create({ data: exchangeData });
+      await tx.product.updateMany({ where: { id: productId }, data: { pos365StockSyncStatus: "PENDING", pos365StockSyncAttempts: 0, pos365StockSyncLastAttemptAt: null, pos365StockSyncNextAttemptAt: now, pos365StockSyncedAt: null, pos365StockSyncError: null } });
+      await tx.auditLog.create({ data: { adminId: actor.id, correlationId: actor.correlationId, action: "RETURN_EXCHANGE_RESERVED", entityType: "ORDER_RETURN", entityId: current.id, before: { exchange: current.exchange?.status || null }, after: { exchangeId: exchange.id, code: exchange.code, ...replacement, returnValue, differenceAmount, movementBefore } } });
+      return exchange;
+    });
+  }
+
+  getReturnExchange(id: string) {
+    return this.prisma.orderReturnExchange.findUnique({ where: { returnId: id }, include: { replacementProduct: { select: { name: true, sku: true } }, replacementVariant: true, replacementSphereItem: true, returnCase: { select: { id: true, code: true, status: true, orderId: true } } } });
+  }
+
+  async completeReturnExchange(id: string, actor: AdminIdentity, body: Row) {
+    const choices = Array.isArray(body.items) ? body.items : [];
+    return this.prisma.$transaction(async (tx) => {
+      const identity = await tx.orderReturnExchange.findUnique({ where: { returnId: id }, select: { id: true } });
+      if (!identity) throw new NotFoundException("Phiếu này chưa chọn sản phẩm thay thế.");
+      await tx.$queryRaw`SELECT "id" FROM "order_return_exchanges" WHERE "id" = ${identity.id}::uuid FOR UPDATE`;
+      await tx.$queryRaw`SELECT "id" FROM "order_returns" WHERE "id" = ${id}::uuid FOR UPDATE`;
+      const exchange = await tx.orderReturnExchange.findUnique({ where: { id: identity.id }, include: { returnCase: { include: { items: true, order: true } } } });
+      if (!exchange) throw new NotFoundException("Không tìm thấy thông tin đổi sản phẩm.");
+      if (exchange.returnCase.status !== "APPROVED" || exchange.returnCase.requestType !== "EXCHANGE") throw new ConflictException("Yêu cầu đổi hàng chưa được duyệt hoặc không đúng loại.");
+      if (exchange.status !== "READY" || (Number(exchange.differenceAmount) > 0 && exchange.paymentStatus !== "PAID")) throw new BadRequestException("Chỉ xác nhận sau khi hệ thống đã nhận đủ tiền chênh lệch (nếu có).");
+      if (choices.length !== exchange.returnCase.items.length) throw new BadRequestException("Cần kiểm tra tình trạng từng món trả về trước khi hoàn tất đổi hàng.");
+      const byItem = new Map<string, Row>();
+      for (const value of choices) {
+        const choice = value && typeof value === "object" ? value as Row : {};
+        const itemId = String(choice.id || "");
+        if (!exchange.returnCase.items.some((item) => item.id === itemId) || byItem.has(itemId) || typeof choice.restock !== "boolean") throw new BadRequestException("Thông tin kiểm tra hàng trả không hợp lệ.");
+        byItem.set(itemId, choice);
+      }
+      const changedProductIds = new Set<string>();
+      for (const item of exchange.returnCase.items as Row[]) {
+        const choice = byItem.get(item.id)!;
+        const conditionNote = typeof choice.conditionNote === "string" ? choice.conditionNote.trim().slice(0, 1000) : null;
+        if (choice.restock && !item.productId) throw new ConflictException(`SKU ${item.productSku} chưa còn liên kết với sản phẩm; không thể nhập lại kho.`);
+        if (choice.restock && item.productId) {
+          const kg = item.quantityKg == null ? 0 : Number(item.quantityKg);
+          if (item.sphereItemId) {
+            await tx.$queryRaw`SELECT "id" FROM "product_sphere_items" WHERE "id" = ${item.sphereItemId}::uuid FOR UPDATE`;
+            const sphere = await tx.productSphereItem.findFirst({ where: { id: item.sphereItemId, productId: item.productId }, select: { status: true, weightKg: true } });
+            if (!sphere || !["SOLD", "RESERVED"].includes(sphere.status)) throw new ConflictException(`Món đá quý ${item.productSku} không ở trạng thái có thể nhận lại.`);
+            const changed = await tx.productSphereItem.updateMany({ where: { id: item.sphereItemId, status: sphere.status }, data: { status: "AVAILABLE" } });
+            if (changed.count !== 1) throw new ConflictException(`Món đá quý ${item.productSku} vừa thay đổi trạng thái.`);
+            const product = await tx.product.findUnique({ where: { id: item.productId }, select: { stock: true, stockKg: true } });
+            if (!product) throw new ConflictException(`Không tìm thấy SKU ${item.productSku}.`);
+            const returnedKg = kg || Number(sphere.weightKg);
+            await tx.product.update({ where: { id: item.productId }, data: { stock: { increment: 1 }, stockKg: { increment: returnedKg }, soldOutAt: null } });
+            await tx.inventoryMovement.create({ data: { productId: item.productId, sphereItemId: item.sphereItemId, productName: item.productName, productSku: item.productSku, type: "IN", quantity: 1, quantityKg: returnedKg, stockBefore: product.stock, stockAfter: product.stock + 1, stockBeforeKg: product.stockKg, stockAfterKg: Number(product.stockKg) + returnedKg, reference: exchange.returnCase.code, note: conditionNote || "Nhận lại hàng đổi, đã kiểm tra và nhập kho" } });
+          } else if (item.variantId) {
+            const variant = await tx.productPriceVariant.findFirst({ where: { id: item.variantId, productId: item.productId }, select: { stock: true, stockKg: true } });
+            if (!variant) throw new ConflictException(`Không tìm thấy biến thể ${item.productSku} để nhập lại kho.`);
+            const product = await tx.product.findUnique({ where: { id: item.productId }, select: { stock: true, stockKg: true } });
+            if (!product) throw new ConflictException(`Không tìm thấy SKU ${item.productSku}.`);
+            await tx.productPriceVariant.update({ where: { id: item.variantId }, data: { stock: { increment: item.quantity }, ...(kg ? { stockKg: { increment: kg } } : {}) } });
+            await tx.product.update({ where: { id: item.productId }, data: { stock: { increment: item.quantity }, ...(kg ? { stockKg: { increment: kg } } : {}), soldOutAt: null } });
+            await tx.inventoryMovement.create({ data: { productId: item.productId, variantId: item.variantId, productName: item.productName, productSku: item.productSku, type: "IN", quantity: item.quantity, ...(kg ? { quantityKg: kg, stockBeforeKg: variant.stockKg, stockAfterKg: Number(variant.stockKg) + kg } : {}), stockBefore: variant.stock, stockAfter: variant.stock + item.quantity, reference: exchange.returnCase.code, note: conditionNote || "Nhận lại hàng đổi, đã kiểm tra và nhập kho" } });
+          } else {
+            const product = await tx.product.findUnique({ where: { id: item.productId }, select: { stock: true, stockKg: true } });
+            if (!product) throw new ConflictException(`Không tìm thấy SKU ${item.productSku}.`);
+            await tx.product.update({ where: { id: item.productId }, data: { stock: { increment: item.quantity }, ...(kg ? { stockKg: { increment: kg } } : {}), soldOutAt: null } });
+            await tx.inventoryMovement.create({ data: { productId: item.productId, productName: item.productName, productSku: item.productSku, type: "IN", quantity: item.quantity, ...(kg ? { quantityKg: kg, stockBeforeKg: product.stockKg, stockAfterKg: Number(product.stockKg) + kg } : {}), stockBefore: product.stock, stockAfter: product.stock + item.quantity, reference: exchange.returnCase.code, note: conditionNote || "Nhận lại hàng đổi, đã kiểm tra và nhập kho" } });
+          }
+          changedProductIds.add(item.productId);
+        }
+        await tx.orderReturnItem.update({ where: { id: item.id }, data: { restock: choice.restock, conditionNote, ...(choice.restock ? { restockedAt: new Date() } : {}) } });
+      }
+      if (exchange.replacementSphereItemId) {
+        const held = await tx.productSphereItem.updateMany({ where: { id: exchange.replacementSphereItemId, status: "RESERVED" }, data: { status: "SOLD" } });
+        if (held.count !== 1) throw new ConflictException("Viên đá thay thế không còn ở trạng thái đang giữ.");
+      }
+      changedProductIds.add(exchange.replacementProductId);
+      if (changedProductIds.size) await tx.product.updateMany({ where: { id: { in: [...changedProductIds] } }, data: { pos365StockSyncStatus: "PENDING", pos365StockSyncAttempts: 0, pos365StockSyncLastAttemptAt: null, pos365StockSyncNextAttemptAt: new Date(), pos365StockSyncedAt: null, pos365StockSyncError: null } });
+      const now = new Date();
+      await tx.orderReturnExchange.update({ where: { id: exchange.id }, data: { status: "COMPLETED", completedAt: now } });
+      const saved = await tx.orderReturn.update({ where: { id }, data: { status: "CLOSED", closedAt: now }, include: { items: true, refunds: true, exchange: true, order: true } });
+      await tx.auditLog.create({ data: { adminId: actor.id, correlationId: actor.correlationId, action: "RETURN_EXCHANGE_COMPLETED", entityType: "ORDER_RETURN", entityId: id, before: { exchangeStatus: exchange.status, paymentStatus: exchange.paymentStatus }, after: { exchangeId: exchange.id, code: exchange.code, replacementSku: exchange.replacementSku, differenceAmount: exchange.differenceAmount, returnedItems: exchange.returnCase.items.map((item) => ({ id: item.id, restock: byItem.get(item.id)?.restock, conditionNote: byItem.get(item.id)?.conditionNote })) } } });
+      return saved;
+    });
+  }
+
+  async cancelReturnExchange(id: string, actor: AdminIdentity, reasonInput: unknown) {
+    const reason = String(reasonInput || "").trim();
+    if (reason.length < 5) throw new BadRequestException("Ghi rõ lý do hủy giữ hàng (tối thiểu 5 ký tự).");
+    return this.prisma.$transaction(async (tx) => {
+      const identity = await tx.orderReturnExchange.findUnique({ where: { returnId: id }, select: { id: true } });
+      if (!identity) throw new NotFoundException("Không tìm thấy giữ hàng đổi sản phẩm.");
+      await tx.$queryRaw`SELECT "id" FROM "order_return_exchanges" WHERE "id" = ${identity.id}::uuid FOR UPDATE`;
+      const exchange = await tx.orderReturnExchange.findUnique({ where: { id: identity.id } });
+      if (!exchange) throw new NotFoundException("Không tìm thấy giữ hàng đổi sản phẩm.");
+      if (["COMPLETED", "CANCELLED", "EXPIRED"].includes(exchange.status)) return exchange;
+      if (exchange.paymentStatus === "PAID") throw new ConflictException("Đã nhận tiền chênh lệch; cần xử lý khoản thu trước khi hủy giữ hàng.");
+      await tx.$queryRaw`SELECT "id" FROM "products" WHERE "id" = ${exchange.replacementProductId}::uuid FOR UPDATE`;
+      const product = await tx.product.findUnique({ where: { id: exchange.replacementProductId }, select: { stock: true, stockKg: true } });
+      if (!product) throw new ConflictException("Sản phẩm thay thế không còn tồn tại để trả tồn.");
+      if (exchange.replacementSphereItemId) {
+        const sphere = await tx.productSphereItem.findUnique({ where: { id: exchange.replacementSphereItemId }, select: { status: true, weightKg: true } });
+        if (!sphere || sphere.status !== "RESERVED") throw new ConflictException("Viên đá thay thế không còn được giữ; cần đối chiếu tồn kho thủ công.");
+        await tx.productSphereItem.update({ where: { id: exchange.replacementSphereItemId }, data: { status: "AVAILABLE" } });
+        await tx.product.update({ where: { id: exchange.replacementProductId }, data: { stock: { increment: 1 }, stockKg: { increment: sphere.weightKg }, soldOutAt: null } });
+        await tx.inventoryMovement.create({ data: { productId: exchange.replacementProductId, sphereItemId: exchange.replacementSphereItemId, productName: exchange.replacementName, productSku: exchange.replacementSku, type: "IN", quantity: 1, quantityKg: sphere.weightKg, stockBefore: product.stock, stockAfter: product.stock + 1, stockBeforeKg: product.stockKg, stockAfterKg: Number(product.stockKg) + Number(sphere.weightKg), reference: exchange.code, note: `Trả tồn sau khi hủy giữ hàng đổi: ${reason}` } });
+      } else if (exchange.replacementVariantId) {
+        const variant = await tx.productPriceVariant.findUnique({ where: { id: exchange.replacementVariantId }, select: { stock: true } });
+        if (!variant) throw new ConflictException("Biến thể thay thế không còn tồn tại để trả tồn.");
+        await tx.productPriceVariant.update({ where: { id: exchange.replacementVariantId }, data: { stock: { increment: 1 } } });
+        await tx.product.update({ where: { id: exchange.replacementProductId }, data: { stock: { increment: 1 }, soldOutAt: null } });
+        await tx.inventoryMovement.create({ data: { productId: exchange.replacementProductId, variantId: exchange.replacementVariantId, productName: exchange.replacementName, productSku: exchange.replacementSku, type: "IN", quantity: 1, stockBefore: variant.stock, stockAfter: variant.stock + 1, reference: exchange.code, note: `Trả tồn sau khi hủy giữ hàng đổi: ${reason}` } });
+      } else {
+        await tx.product.update({ where: { id: exchange.replacementProductId }, data: { stock: { increment: 1 }, soldOutAt: null } });
+        await tx.inventoryMovement.create({ data: { productId: exchange.replacementProductId, productName: exchange.replacementName, productSku: exchange.replacementSku, type: "IN", quantity: 1, stockBefore: product.stock, stockAfter: product.stock + 1, reference: exchange.code, note: `Trả tồn sau khi hủy giữ hàng đổi: ${reason}` } });
+      }
+      const updated = await tx.orderReturnExchange.update({ where: { id: exchange.id }, data: { status: "CANCELLED" } });
+      await tx.product.update({ where: { id: exchange.replacementProductId }, data: { pos365StockSyncStatus: "PENDING", pos365StockSyncAttempts: 0, pos365StockSyncLastAttemptAt: null, pos365StockSyncNextAttemptAt: new Date(), pos365StockSyncedAt: null, pos365StockSyncError: null } });
+      await tx.auditLog.create({ data: { adminId: actor.id, correlationId: actor.correlationId, action: "RETURN_EXCHANGE_CANCELLED", entityType: "ORDER_RETURN", entityId: id, after: { exchangeId: exchange.id, code: exchange.code, reason, releasedProductId: exchange.replacementProductId } } });
+      return updated;
+    });
   }
 
   async updateReturnStatus(id: string, actor: AdminIdentity, body: Row) {
@@ -180,6 +448,10 @@ export class OperationsService {
       const allowed: Record<string, string[]> = { REQUESTED: ["APPROVED", "REJECTED"], APPROVED: ["RECEIVED"], RECEIVED: ["CLOSED"], REJECTED: [], CLOSED: [] };
       if (current.status === target) return current;
       if (!allowed[current.status]?.includes(target)) throw new ConflictException(`Không thể chuyển phiếu trả từ ${current.status} sang ${target}.`);
+      if (current.requestType === "EXCHANGE" && ["RECEIVED", "CLOSED"].includes(target)) {
+        throw new BadRequestException("Phiếu đổi phải hoàn tất qua bước chọn và giữ sản phẩm thay thế để hệ thống đối soát kho, giá và thanh toán.");
+      }
+      if (target === "CLOSED" && current.requestType !== "EXCHANGE" && current.refundStatus !== "REFUNDED") throw new BadRequestException("Chỉ đóng phiếu hoàn trả sau khi đã ghi nhận hoàn đủ tiền thực tế.");
       const changedProductIds = new Set<string>();
       if (target === "RECEIVED") {
         const restockById = new Map<string, Row>();
@@ -195,17 +467,30 @@ export class OperationsService {
           const conditionNote = typeof choice.conditionNote === "string" ? choice.conditionNote.trim().slice(0, 1000) : null;
           if (choice.restock && !item.productId) throw new ConflictException(`SKU ${item.productSku} chưa liên kết sản phẩm; không thể nhập lại kho tự động.`);
           if (choice.restock && item.productId) {
-            if (item.variantId) {
-              const variant = await tx.productPriceVariant.findFirst({ where: { id: item.variantId, productId: item.productId }, select: { stock: true } });
+            const kg = item.quantityKg == null ? 0 : Number(item.quantityKg);
+            if (item.sphereItemId) {
+              const sphere = await tx.productSphereItem.findFirst({ where: { id: item.sphereItemId, productId: item.productId }, select: { status: true, weightKg: true } });
+              if (!sphere || !["SOLD", "RESERVED"].includes(sphere.status)) throw new ConflictException(`Món đá quý ${item.productSku} không ở trạng thái đã bán để nhận lại kho.`);
+              const changed = await tx.productSphereItem.updateMany({ where: { id: item.sphereItemId, status: sphere.status }, data: { status: "AVAILABLE" } });
+              if (changed.count !== 1) throw new ConflictException(`Món đá quý ${item.productSku} vừa được cập nhật bởi người khác.`);
+              const product = await tx.product.findUnique({ where: { id: item.productId }, select: { stock: true, stockKg: true } });
+              if (!product) throw new ConflictException(`Không tìm thấy SKU ${item.productSku} để nhập lại kho.`);
+              const sphereKg = Number(item.quantityKg ?? sphere.weightKg);
+              await tx.product.update({ where: { id: item.productId }, data: { stock: { increment: 1 }, stockKg: { increment: sphereKg }, soldOutAt: null } });
+              await tx.inventoryMovement.create({ data: { productId: item.productId, sphereItemId: item.sphereItemId, productName: item.productName, productSku: item.productSku, type: "IN", quantity: 1, quantityKg: sphereKg, stockBefore: product.stock, stockAfter: product.stock + 1, stockBeforeKg: product.stockKg, stockAfterKg: Number(product.stockKg) + sphereKg, reference: current.code, note: "Nhận lại viên đá sau khi kiểm tra hàng đổi trả" } });
+            } else if (item.variantId) {
+              const variant = await tx.productPriceVariant.findFirst({ where: { id: item.variantId, productId: item.productId }, select: { stock: true, stockKg: true } });
               if (!variant) throw new ConflictException(`Không tìm thấy biến thể cần nhập lại kho (${item.productSku}).`);
-              await tx.productPriceVariant.update({ where: { id: item.variantId }, data: { stock: { increment: item.quantity } } });
-              await tx.product.update({ where: { id: item.productId }, data: { stock: { increment: item.quantity }, soldOutAt: null } });
-              await tx.inventoryMovement.create({ data: { productId: item.productId, variantId: item.variantId, productName: item.productName, productSku: item.productSku, type: "IN", quantity: item.quantity, stockBefore: variant.stock, stockAfter: variant.stock + item.quantity, reference: current.code, note: "Nhập kho hàng trả lại đã kiểm tra" } });
-            } else {
-              const product = await tx.product.findUnique({ where: { id: item.productId }, select: { stock: true } });
+              await tx.productPriceVariant.update({ where: { id: item.variantId }, data: { stock: { increment: item.quantity }, ...(kg ? { stockKg: { increment: kg } } : {}) } });
+              const product = await tx.product.findUnique({ where: { id: item.productId }, select: { stock: true, stockKg: true } });
               if (!product) throw new ConflictException(`Không tìm thấy sản phẩm cần nhập lại kho (${item.productSku}).`);
-              await tx.product.update({ where: { id: item.productId }, data: { stock: { increment: item.quantity }, soldOutAt: null } });
-              await tx.inventoryMovement.create({ data: { productId: item.productId, productName: item.productName, productSku: item.productSku, type: "IN", quantity: item.quantity, stockBefore: product.stock, stockAfter: product.stock + item.quantity, reference: current.code, note: "Nhập kho hàng trả lại đã kiểm tra" } });
+              await tx.product.update({ where: { id: item.productId }, data: { stock: { increment: item.quantity }, ...(kg ? { stockKg: { increment: kg } } : {}), soldOutAt: null } });
+              await tx.inventoryMovement.create({ data: { productId: item.productId, variantId: item.variantId, productName: item.productName, productSku: item.productSku, type: "IN", quantity: item.quantity, ...(kg ? { quantityKg: kg, stockBeforeKg: variant.stockKg, stockAfterKg: Number(variant.stockKg) + kg } : {}), stockBefore: variant.stock, stockAfter: variant.stock + item.quantity, reference: current.code, note: "Nhập kho hàng trả lại đã kiểm tra" } });
+            } else {
+              const product = await tx.product.findUnique({ where: { id: item.productId }, select: { stock: true, stockKg: true } });
+              if (!product) throw new ConflictException(`Không tìm thấy sản phẩm cần nhập lại kho (${item.productSku}).`);
+              await tx.product.update({ where: { id: item.productId }, data: { stock: { increment: item.quantity }, ...(kg ? { stockKg: { increment: kg } } : {}), soldOutAt: null } });
+              await tx.inventoryMovement.create({ data: { productId: item.productId, productName: item.productName, productSku: item.productSku, type: "IN", quantity: item.quantity, ...(kg ? { quantityKg: kg, stockBeforeKg: product.stockKg, stockAfterKg: Number(product.stockKg) + kg } : {}), stockBefore: product.stock, stockAfter: product.stock + item.quantity, reference: current.code, note: "Nhập kho hàng trả lại đã kiểm tra" } });
             }
             changedProductIds.add(item.productId);
           }

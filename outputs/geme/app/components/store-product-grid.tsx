@@ -8,6 +8,7 @@ import type { StorePromotion } from "../lib/store-api";
 import { formatStorePrice } from "../lib/store-format";
 import { formatStorePromotionPeriod, getStoreProductPrice } from "../lib/store-promotion";
 import { trackMarketingCartAdd } from "../lib/marketing-tracking";
+import { trackGa4Event } from "../lib/ga4";
 import { useWishlist } from "./wishlist-provider";
 import ViewportVideo from "./viewport-video";
 import { isStoreMediaProxyUrl, storeMediaDeliveryUrl } from "../lib/store-media";
@@ -112,6 +113,11 @@ export function StoreProductCard({ product, promotions, compact = false, priorit
     cart.push(line);
     sessionStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
     void trackMarketingCartAdd();
+    trackGa4Event("add_to_cart", {
+      currency: "VND",
+      value: Number(line.price),
+      items: [{ item_id: line.sku || product.id, item_name: product.name, item_category: product.category?.name || product.kind, item_variant: [line.shape, line.quality, line.beadSize, line.carat != null ? `${line.carat} ct` : "", line.gemstoneQuality].filter(Boolean).join(" · "), price: Number(line.price), quantity: 1 }],
+    });
     window.dispatchEvent(new CustomEvent("geme:cart-updated", { detail: { count: cart.reduce((sum, item) => sum + Number(item.quantity || 0), 0) } }));
     setIsInCart(true);
     setCartPickerOpen(false);

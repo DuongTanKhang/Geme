@@ -31,6 +31,7 @@ services:
         AEGIS_AUTH_API_URL: http://aegis:5130
         GEME_SITE_URL: https://geme.vn
         MEDIA_PUBLIC_BASE_URL: ${MEDIA_PUBLIC_BASE_URL:?Set MEDIA_PUBLIC_BASE_URL in production .env}
+        NEXT_PUBLIC_GA4_MEASUREMENT_ID: ${NEXT_PUBLIC_GA4_MEASUREMENT_ID:-}
     restart: unless-stopped
     environment:
       NODE_ENV: production
@@ -40,6 +41,7 @@ services:
       AEGIS_AUTH_API_URL: http://aegis:5130
       GEME_SITE_URL: https://geme.vn
       MEDIA_PUBLIC_BASE_URL: ${MEDIA_PUBLIC_BASE_URL:?Set MEDIA_PUBLIC_BASE_URL in production .env}
+      NEXT_PUBLIC_GA4_MEASUREMENT_ID: ${NEXT_PUBLIC_GA4_MEASUREMENT_ID:-}
       VIETMAP_API_KEY: ${VIETMAP_API_KEY:?Set VIETMAP_API_KEY in production .env}
       VIETMAP_TILEMAP_KEY: ${VIETMAP_TILEMAP_KEY:?Set VIETMAP_TILEMAP_KEY in production .env}
     expose: ["3000"]

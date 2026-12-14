@@ -22,7 +22,7 @@ const parseDate = (value: unknown, label: string, required = false): Date | null
 const caseSelect = {
   id: true, code: true, status: true, customerId: true, customerName: true, customerPhone: true, customerEmail: true,
   productId: true, productName: true, productSku: true, categoryName: true, orderId: true, orderItemId: true, invoiceCode: true,
-  serviceCategoryId: true, serviceCategoryName: true, serviceFee: true, note: true, receivedAt: true, expectedCompletionAt: true,
+  serviceCategoryId: true, serviceCategoryName: true, serviceFee: true, customerReason: true, note: true, receivedAt: true, expectedCompletionAt: true,
   completedAt: true, customerConfirmedAt: true, createdByAdminId: true, createdAt: true, updatedAt: true,
   customer: { select: { id: true, name: true, phone: true, email: true, authSubjectId: true } },
   product: { select: { id: true, sku: true, name: true, category: { select: { name: true } } } },

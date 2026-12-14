@@ -7,13 +7,15 @@ import type { AdminIdentity } from "./admin-auth.service.js";
 export const ADMIN_PERMISSION_KEY = "geme.admin.permissions";
 export const ADMIN_PERMISSION_CATALOG = [
   "dashboard.read",
+  "catalog.products.read", "catalog.accessories.read",
   "catalog.read", "catalog.write", "catalog.content.write", "catalog.price.write", "catalog.publish", "catalog.delete",
   "content.read", "content.write",
   "promotions.read", "promotions.write",
   "orders.read", "orders.write",
   "customers.read", "customers.write",
   "inventory.read", "inventory.write",
-  "returns.read", "returns.manage",
+  "returns.read", "returns.create", "returns.manage",
+  "reviews.read", "reviews.manage",
   "finance.read", "finance.manage",
   "audit.read", "access.manage",
   "settings.manage", "integrations.manage",
@@ -39,9 +41,12 @@ export const ADMIN_PAGE_ACCESS_CATALOG = [
   { id: "operations", label: "Vận hành & đối soát", permissions: ["returns.read", "finance.read", "audit.read"] },
   { id: "orders", label: "Đơn hàng", permissions: ["orders.read", "orders.write"] },
   { id: "shipping", label: "Quản lý giao hàng", permissions: ["shipping.read", "shipping.manage"] },
-  { id: "products", label: "Sản phẩm", permissions: ["catalog.read", "catalog.write", "catalog.content.write", "catalog.price.write", "catalog.publish", "catalog.delete"] },
+  { id: "products", label: "Sản phẩm", permissions: ["catalog.products.read", "catalog.read", "catalog.write", "catalog.content.write", "catalog.price.write", "catalog.publish", "catalog.delete"] },
+  { id: "accessories", label: "Vật phẩm", permissions: ["catalog.accessories.read", "catalog.read", "catalog.write", "catalog.content.write", "catalog.price.write", "catalog.publish", "catalog.delete"] },
   { id: "customers", label: "Khách hàng", permissions: ["customers.read", "customers.write"] },
   { id: "warranty", label: "Bảo hành", permissions: ["returns.read", "returns.manage"] },
+  { id: "returns", label: "Đổi trả hàng", permissions: ["returns.read", "returns.create"] },
+  { id: "reviews", label: "Đánh giá sản phẩm", permissions: ["reviews.read", "reviews.manage"] },
   { id: "loyalty", label: "Điểm thưởng", permissions: ["customers.read", "customers.write"] },
   { id: "contacts", label: "Tin nhắn liên hệ", permissions: ["contacts.read", "contacts.manage"] },
   { id: "gmail", label: "Gmail", permissions: ["settings.manage"] },
@@ -61,8 +66,8 @@ export const ADMIN_PAGE_ACCESS_CATALOG = [
 ] as const;
 export const ADMIN_STAFF_ROLE_SUGGESTIONS = [
   { id: "sales", label: "Nhân viên bán hàng", pages: ["overview", "orders", "customers"] },
-  { id: "operations", label: "Nhân viên vận hành", pages: ["overview", "operations", "orders", "shipping", "inventory"] },
-  { id: "products", label: "Nhân viên quản lý sản phẩm", pages: ["overview", "products", "inventory"] },
+  { id: "operations", label: "Nhân viên vận hành", pages: ["overview", "operations", "orders", "shipping", "inventory", "returns"] },
+  { id: "products", label: "Nhân viên quản lý sản phẩm", pages: ["overview", "products", "accessories", "inventory"] },
   { id: "content", label: "Nhân viên nội dung", pages: ["overview", "posts", "social"] },
   { id: "custom", label: "Tùy chỉnh", pages: [] },
 ] as const;

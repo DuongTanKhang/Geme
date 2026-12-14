@@ -31,6 +31,7 @@ services:
         AEGIS_AUTH_API_URL: http://aegis:5130
         GEME_SITE_URL: https://geme.vn
         MEDIA_PUBLIC_BASE_URL: ${MEDIA_PUBLIC_BASE_URL:-https://geme-public-media.geme-media-gateway.workers.dev}
+        NEXT_PUBLIC_GA4_MEASUREMENT_ID: ${NEXT_PUBLIC_GA4_MEASUREMENT_ID:-}
     restart: unless-stopped
     environment:
       NODE_ENV: production
@@ -40,6 +41,7 @@ services:
       AEGIS_AUTH_API_URL: http://aegis:5130
       GEME_SITE_URL: https://geme.vn
       MEDIA_PUBLIC_BASE_URL: ${MEDIA_PUBLIC_BASE_URL:-https://geme-public-media.geme-media-gateway.workers.dev}
+      NEXT_PUBLIC_GA4_MEASUREMENT_ID: ${NEXT_PUBLIC_GA4_MEASUREMENT_ID:-}
       VIETMAP_API_KEY: ${VIETMAP_API_KEY:-}
       VIETMAP_TILEMAP_KEY: ${VIETMAP_TILEMAP_KEY:-}
     expose: ["3000"]
@@ -205,6 +207,46 @@ services:
       timeout: 8s
       retries: 8
       start_period: 90s
+    networks:
+      app: {}
+      data: {}
+      egress:
+        gw_priority: 1
+
+  shopee-worker:
+    image: geme-staging-api
+    build:
+      context: ../../outputs/geme-api
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://geme:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/geme?schema=public
+      REDIS_URL: redis://redis:6379/0
+      SHOPEE_ENABLED: ${SHOPEE_ENABLED:-false}
+      SHOPEE_ENVIRONMENT: ${SHOPEE_ENVIRONMENT:-sandbox}
+      SHOPEE_PARTNER_ID: ${SHOPEE_PARTNER_ID:-}
+      SHOPEE_PARTNER_KEY: ${SHOPEE_PARTNER_KEY:-}
+      SHOPEE_REDIRECT_URI: ${SHOPEE_REDIRECT_URI:-}
+      SHOPEE_ADMIN_RETURN_URL: ${SHOPEE_ADMIN_RETURN_URL:-}
+      SHOPEE_TOKEN_ENCRYPTION_KEY: ${SHOPEE_TOKEN_ENCRYPTION_KEY:-}
+      SHOPEE_INITIAL_SYNC_DAYS: ${SHOPEE_INITIAL_SYNC_DAYS:-30}
+      SHOPEE_POLL_INTERVAL_MINUTES: ${SHOPEE_POLL_INTERVAL_MINUTES:-5}
+      SHOPEE_WORKER_CONCURRENCY: ${SHOPEE_WORKER_CONCURRENCY:-2}
+    depends_on:
+      api:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    command: ["pnpm", "shopee:worker"]
+    healthcheck:
+      test: ["CMD", "node", "dist/shopee/shopee.worker-health.js"]
+      interval: 30s
+      timeout: 15s
+      retries: 3
+      start_period: 20s
     networks:
       app: {}
       data: {}

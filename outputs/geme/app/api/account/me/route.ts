@@ -23,6 +23,8 @@ export async function PATCH(request: NextRequest) {
         name: body.name,
         phone: body.phone,
         defaultAddress: body.defaultAddress,
+        defaultAddressLatitude: body.defaultAddressLatitude,
+        defaultAddressLongitude: body.defaultAddressLongitude,
         avatarDataUrl: body.avatarDataUrl,
         removeAvatar: body.removeAvatar === true,
       }),

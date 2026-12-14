@@ -14,7 +14,7 @@ test("BullMQ invokes the custom strategy because the queued job uses type=custom
     SHOPEE_SYNC_JOB_OPTIONS.backoff,
     2,
     new ShopeeApiError("SHOPEE_NETWORK_ERROR", true),
-    { id: "sync-test", name: "sync-orders", data: {}, timestamp: Date.now(), opts: SHOPEE_SYNC_JOB_OPTIONS },
+    { id: "sync-test", name: "sync-orders", data: {}, timestamp: Date.now(), opts: SHOPEE_SYNC_JOB_OPTIONS } as any,
     strategy,
   );
   assert.equal(SHOPEE_SYNC_JOB_OPTIONS.attempts, 5);
@@ -23,7 +23,7 @@ test("BullMQ invokes the custom strategy because the queued job uses type=custom
 });
 
 test("Shopee Retry-After controls the actual BullMQ delay and delay remains bounded", async () => {
-  const job = { id: "sync-test", name: "sync-orders", data: {}, timestamp: Date.now(), opts: SHOPEE_SYNC_JOB_OPTIONS };
+  const job = { id: "sync-test", name: "sync-orders", data: {}, timestamp: Date.now(), opts: SHOPEE_SYNC_JOB_OPTIONS } as any;
   const delay = await Backoffs.calculate(
     SHOPEE_SYNC_JOB_OPTIONS.backoff,
     1,

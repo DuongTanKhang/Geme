@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ConflictException } from "@nestjs/common";
-import { retrySerializationConflict } from "./commerce.service.js";
+import { retrySerializationConflict } from "./order-management.service.js";
 
 test("serialization retry stops at its configured bound with a clear conflict and no partial commit", async () => {
   let attempts = 0;

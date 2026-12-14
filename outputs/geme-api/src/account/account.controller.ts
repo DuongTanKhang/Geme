@@ -29,6 +29,31 @@ export class AccountController {
     return this.account.orders(request.customerIdentity);
   }
 
+  @Get("after-sales")
+  afterSales(@Req() request: AuthenticatedRequest) {
+    return this.account.afterSales(request.customerIdentity);
+  }
+
+  @Post("after-sales/returns")
+  requestReturn(@Req() request: AuthenticatedRequest, @Body() body: Record<string, unknown>, @Headers("idempotency-key") idempotencyKey?: string) {
+    return this.account.requestReturn(request.customerIdentity, body, String(idempotencyKey || ""));
+  }
+
+  @Post("after-sales/warranty")
+  requestWarranty(@Req() request: AuthenticatedRequest, @Body() body: Record<string, unknown>) {
+    return this.account.requestWarranty(request.customerIdentity, body);
+  }
+
+  @Get("reviews")
+  reviewCenter(@Req() request: AuthenticatedRequest) {
+    return this.account.reviewCenter(request.customerIdentity);
+  }
+
+  @Post("reviews")
+  submitReview(@Req() request: AuthenticatedRequest, @Body() body: Record<string, unknown>) {
+    return this.account.submitReview(request.customerIdentity, body);
+  }
+
   @Post("orders/quote")
   async quoteOrder(@Req() request: AuthenticatedRequest, @Body() body: Record<string, any>) {
     const customerId = await this.account.customerId(request.customerIdentity);
