@@ -6,6 +6,7 @@ import { StorefrontCacheLifecycle } from "./components/storefront-cache-lifecycl
 import { StructuredData } from "./components/structured-data";
 import { WishlistProvider } from "./components/wishlist-provider";
 import { MarketingTracker } from "./components/marketing-tracker";
+import { ChatgptMeasurement } from "./components/chatgpt-measurement";
 import { Ga4Consent } from "./components/ga4-consent";
 import { absoluteSiteUrl, getPublicSiteUrl } from "./lib/seo";
 import "./globals.css";
@@ -37,6 +38,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
         <CatalogLiveSync />
         <StorefrontCacheLifecycle />
         <MarketingTracker />
+        <ChatgptMeasurement nonce={nonce} />
         <Ga4Consent measurementId={process.env.NEXT_PUBLIC_GA4_MEASUREMENT_ID || ""} nonce={nonce} />
         <WishlistProvider>{children}</WishlistProvider>
       </body>

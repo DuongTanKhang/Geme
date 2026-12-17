@@ -4,6 +4,7 @@ import { SiteFooter } from "../../components/site-footer";
 import { SiteHeader } from "../../components/site-header";
 import { getStorePolicy } from "../../lib/store-api";
 import { absoluteSiteUrl } from "../../lib/seo";
+import { ChatgptAdsPrivacy } from "../../components/chatgpt-ads-privacy";
 import styles from "./policy-page.module.css";
 
 type Props = { params: Promise<{ slug: string }> };
@@ -45,6 +46,7 @@ export default async function PolicyPage({ params }: Props) {
         <span className={styles.eyebrow}>GEME · THÔNG TIN KHÁCH HÀNG</span>
         <h1>{policy?.title || "Chính sách GEME"}</h1>
         {!connected ? <div className={styles.notice}>Chưa tải được nội dung. Vui lòng thử lại sau.</div> : policy?.status === "DRAFT" ? <div className={styles.notice}><strong>Bản nháp, chưa công bố.</strong> Nội dung này đang được GEME rà soát và sẽ cập nhật sau khi hoàn tất.</div> : policy ? <PolicyBody content={policy.content} /> : null}
+        {slug === "bao-mat" && <ChatgptAdsPrivacy />}
       </article>
     </main>
     <SiteFooter variant="catalog" />

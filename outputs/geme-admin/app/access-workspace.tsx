@@ -22,7 +22,9 @@ const labels: Record<string, string> = {
   "shipping.read": "Xem vận đơn", "shipping.manage": "Tạo vận đơn và nhãn giao hàng", "social.read": "Xem nội dung mạng xã hội",
   "social.draft": "Soạn nội dung mạng xã hội", "social.approve": "Duyệt nội dung mạng xã hội", "social.publish": "Đăng và quản lý lịch đăng", "social.connect": "Kết nối hoặc ngắt kết nối Meta",
   "social.manage": "Quyền cũ: soạn, duyệt, đăng và kết nối mạng xã hội",
-  "marketing.read": "Xem phân tích Marketing", "marketing.manage": "Ghi chi phí chiến dịch Marketing"
+  "marketing.read": "Xem phân tích Marketing", "marketing.manage": "Ghi chi phí chiến dịch Marketing",
+  "googleAds.manage": "Gửi thay đổi chiến dịch Google Ads", "googleAds.sensitive.manage": "Quản lý API đối tượng khách hàng Google Ads", "googleAds.billing.manage": "Quản lý API thanh toán Google Ads",
+  "gmc.manage": "Gửi thay đổi sản phẩm và cấu hình Merchant Center", "gmc.sensitive.manage": "Quản lý API dữ liệu khách hàng và quyền tài khoản Merchant Center"
 };
 
 export default function AccessWorkspace({ request }: Props) {

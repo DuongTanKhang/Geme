@@ -89,7 +89,7 @@ export default function MarketingWorkspace({ request, canManage }: Props) {
     </div>
     <div className={styles.bottomGrid}>
       <section className={styles.panel}>
-        <div className={styles.panelHeading}><div><h3>Kênh thu hút</h3><p>Phân nhóm theo utm_source; nguồn thiếu UTM được gom riêng</p></div></div>
+        <div className={styles.panelHeading}><div><h3>Kênh thu hút</h3><p>Nhận diện bằng UTM, mã nhấp quảng cáo và trang giới thiệu; phiên không có dấu nguồn được tách riêng, không tự gán cho Google</p></div></div>
         <div className={styles.tableWrap}><table><thead><tr><th>Kênh</th><th>Phiên</th><th>Đăng ký</th><th>Đơn trả tiền</th><th>Chi phí</th><th>CPA</th></tr></thead><tbody>{data.channels.map((row) => <tr key={row.source}><td><strong>{row.source}</strong><small>{row.medium || ""}</small></td><td>{row.sessions.toLocaleString("vi-VN")}</td><td>{row.signups.toLocaleString("vi-VN")}</td><td>{row.paidOrders.toLocaleString("vi-VN")}</td><td>{money(row.spend)}</td><td>{money(row.cpa)}</td></tr>)}{!data.channels.length && <tr><td colSpan={6} className={styles.emptyCell}>Chưa có nguồn truy cập được ghi nhận.</td></tr>}</tbody></table></div>
       </section>
       <section className={styles.panel}>

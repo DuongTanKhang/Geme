@@ -6,6 +6,7 @@ import { normalizeApiBaseUrl } from "../lib/api-base";
 import { getVietQrImageUrl, getVietQrTransferInfo, type BankQrSettings } from "../lib/bank-qr";
 import { PaymentCountdown } from "./payment-countdown";
 import { getMarketingSessionId, trackMarketingPageView } from "../lib/marketing-tracking";
+import { measureChatgptEvent } from "../lib/chatgpt-measurement";
 import { trackGa4Event } from "../lib/ga4";
 import CheckoutAddressPicker from "./checkout-address-picker";
 import { isValidEmailAddress, normalizeVietnamesePhone } from "../lib/customer-validation";
@@ -175,6 +176,19 @@ export function StoreCheckout() {
   const quoteSignature = `${cartSignature}:${accountSignedIn === null ? "pending" : accountSignedIn ? "member" : "guest"}:${pointsToRedeem}`;
   const activeQuote = quote?.signature === quoteSignature ? quote.value : null;
   const total = activeQuote?.totalAmount ?? 0;
+  const chatgptCheckoutTracked = useRef("");
+  useEffect(() => {
+    const track = () => {
+      if (!ready || !activeQuote || !activeQuote.items.length || chatgptCheckoutTracked.current === cartSignature) return;
+      const contents = activeQuote.items.map((item) => ({ id: item.productSku || item.productId, name: item.productName, content_type: "product" as const, quantity: item.quantity }));
+      const measured = measureChatgptEvent("checkout_started", contents, Math.max(0, Math.round(activeQuote.totalAmount)));
+      if (measured) chatgptCheckoutTracked.current = cartSignature;
+    };
+    track();
+    window.addEventListener("geme:chatgpt-pixel-ready", track);
+    window.addEventListener("geme:chatgpt-consent", track);
+    return () => { window.removeEventListener("geme:chatgpt-pixel-ready", track); window.removeEventListener("geme:chatgpt-consent", track); };
+  }, [ready, activeQuote, cartSignature]);
 
   useEffect(() => {
     if (!ready || !activeQuote || !lines.length || beginCheckoutTracked.current) return;

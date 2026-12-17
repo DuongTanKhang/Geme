@@ -86,6 +86,31 @@ test("social admin POST preserves body and safe headers", async () => {
   assert.equal(response.status, 201);
 });
 
+test("ChatGPT Ads uploads reach the admin controller with their multipart file", async () => {
+  process.env.GEME_API_BASE_URL = "http://geme-api:4000/api/v1";
+  for (const endpoint of ["favicon-upload", "creative-upload", "audience-upload"]) {
+    let observed;
+    globalThis.fetch = async (url, init) => {
+      observed = { url: String(url), init };
+      return Response.json({ file_id: "test-file" }, { status: 201 });
+    };
+    const form = new FormData();
+    form.set("file", new Blob(["test-image"], { type: "image/png" }), "logo.png");
+    const path = ["marketing", "chatgpt-ads", endpoint];
+    const response = await POST(makeRequest(path.join("/"), {
+      method: "POST",
+      headers: { host: "localhost:3001", origin: "http://localhost:3001", cookie: "geme_admin_session=secret" },
+      body: form,
+    }), { params: Promise.resolve({ path }) });
+    assert.equal(observed.url, `http://geme-api:4000/api/v1/admin/marketing/chatgpt-ads/${endpoint}`);
+    assert.equal(observed.init.headers.get("authorization"), "Bearer secret");
+    const forwarded = await new Response(observed.init.body, { headers: observed.init.headers }).formData();
+    assert.equal(forwarded.get("file").name, "logo.png");
+    assert.equal(await forwarded.get("file").text(), "test-image");
+    assert.equal(response.status, 201);
+  }
+});
+
 test("Shopee admin routes preserve method, query, body, session auth and same-origin protections", async () => {
   process.env.GEME_API_BASE_URL = "http://geme-api:4000/api/v1/";
   let observed;

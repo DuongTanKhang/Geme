@@ -778,6 +778,7 @@ model Order {
   promotionUsage  PromotionUsage?
   loyaltyPointTransactions LoyaltyPointTransaction[]
   warrantyCases WarrantyCase[]
+  chatgptConversionDelivery ChatgptConversionDelivery?
 
   @@index([status, placedAt(sort: Desc)])
   @@index([customerId, placedAt(sort: Desc)])
@@ -796,6 +797,8 @@ model Order {
 model MarketingSession {
   id           String   @id @db.Uuid
   visitorHash  String   @map("visitor_hash") @db.VarChar(64)
+  openaiAdsConsentAt DateTime? @map("openai_ads_consent_at") @db.Timestamptz(3)
+  openaiOppref String? @map("openai_oppref") @db.VarChar(512)
   source       String?  @db.VarChar(120)
   medium       String?  @db.VarChar(120)
   campaign     String?  @db.VarChar(160)
@@ -816,6 +819,20 @@ model MarketingSession {
   @@index([campaign, startedAt(sort: Desc)])
   @@index([cartAddedAt(sort: Desc)])
   @@map("marketing_sessions")
+}
+
+model ChatgptConversionDelivery {
+  orderId String @id @map("order_id") @db.Uuid
+  attempts Int @default(0)
+  nextAttemptAt DateTime @default(now()) @map("next_attempt_at") @db.Timestamptz(3)
+  leaseUntil DateTime? @map("lease_until") @db.Timestamptz(3)
+  sentAt DateTime? @map("sent_at") @db.Timestamptz(3)
+  stoppedAt DateTime? @map("stopped_at") @db.Timestamptz(3)
+  lastError String? @map("last_error") @db.VarChar(120)
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([sentAt, stoppedAt, nextAttemptAt])
+  @@map("chatgpt_conversion_deliveries")
 }
 
 model MarketingSpend {
@@ -1296,6 +1313,18 @@ model SiteSetting {
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   @@map("site_settings")
+}
+
+model AdminIntegrationSecret {
+  id              String   @id @default(uuid()) @db.Uuid
+  provider        String   @db.VarChar(60)
+  credentialKey   String   @map("credential_key") @db.VarChar(100)
+  encryptedValue  String   @map("encrypted_value") @db.Text
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([provider, credentialKey])
+  @@map("admin_integration_secrets")
 }
 
 model InventoryMovement {

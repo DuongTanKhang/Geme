@@ -8,6 +8,7 @@ import type { StorePromotion } from "../lib/store-api";
 import { formatStorePrice } from "../lib/store-format";
 import { formatStorePromotionPeriod, getStoreProductPrice } from "../lib/store-promotion";
 import { trackMarketingCartAdd } from "../lib/marketing-tracking";
+import { measureChatgptEvent } from "../lib/chatgpt-measurement";
 import { trackGa4Event } from "../lib/ga4";
 import { useWishlist } from "./wishlist-provider";
 import ViewportVideo from "./viewport-video";
@@ -113,6 +114,7 @@ export function StoreProductCard({ product, promotions, compact = false, priorit
     cart.push(line);
     sessionStorage.setItem(CART_STORAGE_KEY, JSON.stringify(cart));
     void trackMarketingCartAdd();
+    measureChatgptEvent("items_added", [{ id: line.sku || product.id, name: product.name, content_type: "product", quantity: 1, amount: Number(line.price), currency: "VND" }], Number(line.price));
     trackGa4Event("add_to_cart", {
       currency: "VND",
       value: Number(line.price),

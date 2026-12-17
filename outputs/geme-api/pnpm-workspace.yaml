@@ -4,9 +4,11 @@ packages:
 allowBuilds:
   '@prisma/engines': true
   '@scarf/scarf': false
+  cpu-features: false
   esbuild: true
   msgpackr-extract: false
   prisma: true
+  ssh2: false
 
 overrides:
   cross-spawn: 7.1.1

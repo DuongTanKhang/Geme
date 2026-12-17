@@ -25,7 +25,7 @@ export function contentSecurityPolicy(nonce: string, env: Record<string, string 
     "img-src 'self' https: data: blob:" + (development ? " http:" : ""),
     "media-src 'self' https: data: blob:" + (development ? " http:" : ""),
     "connect-src " + [...connect, "https://maps.vietmap.vn"].join(" "),
-    "frame-src 'self' blob: https://www.google.com",
+    "frame-src 'self' blob: https://www.google.com https://ads.openai.com",
     "worker-src 'self' blob:",
   ].join("; ");
 }

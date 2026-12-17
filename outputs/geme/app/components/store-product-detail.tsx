@@ -9,6 +9,7 @@ import { isStoreMediaProxyUrl, storeMediaDeliveryUrl } from "../lib/store-media"
 import { formatStorePrice } from "../lib/store-format";
 import { formatStorePromotionPeriod, getStoreProductPrice } from "../lib/store-promotion";
 import { trackMarketingCartAdd } from "../lib/marketing-tracking";
+import { measureChatgptEvent } from "../lib/chatgpt-measurement";
 import { trackGa4Event } from "../lib/ga4";
 import { useWishlist } from "./wishlist-provider";
 
@@ -52,6 +53,17 @@ export function StoreProductDetail({
   relatedProducts?: StoreProduct[];
   promotions?: StorePromotion[];
 }) {
+  const viewedForChatgpt = useRef("");
+  useEffect(() => {
+    const track = () => {
+      if (viewedForChatgpt.current === product.id) return;
+      if (measureChatgptEvent("contents_viewed", [{ id: product.sku || product.id, name: product.name, content_type: "product" }])) viewedForChatgpt.current = product.id;
+    };
+    track();
+    window.addEventListener("geme:chatgpt-pixel-ready", track);
+    window.addEventListener("geme:chatgpt-consent", track);
+    return () => { window.removeEventListener("geme:chatgpt-pixel-ready", track); window.removeEventListener("geme:chatgpt-consent", track); };
+  }, [product.id, product.sku, product.name]);
   const images = product.images;
   const productVariants = useMemo(
     () => product.variants.slice().sort((a, b) => a.sortOrder - b.sortOrder),
@@ -256,6 +268,7 @@ export function StoreProductDetail({
     else cart.push(cartLine);
     sessionStorage.setItem(key, JSON.stringify(cart));
     void trackMarketingCartAdd();
+    measureChatgptEvent("items_added", [{ id: cartLine.sku || product.id, name: product.name, content_type: "product", quantity, amount: Number(cartLine.price), currency: "VND" }], Number(cartLine.price) * quantity);
     trackGa4Event("add_to_cart", {
       currency: "VND",
       value: Number(cartLine.price) * Number(quantity),

@@ -1,6 +1,7 @@
 "use client";
 
 import { normalizeApiBaseUrl } from "./api-base";
+import { readChatgptAdsConsent } from "./chatgpt-ads-consent";
 
 const SESSION_KEY = "geme-marketing-session-v1";
 const VISITOR_KEY = "geme-marketing-visitor-v1";
@@ -39,6 +40,49 @@ function getVisitorId() {
   } catch { return uuid(); }
 }
 
+function getIncomingAttribution() {
+  const query = new URLSearchParams(window.location.search);
+  const hasClickId = (...names: string[]) => names.some((name) => Boolean(query.get(name)?.trim()));
+  const utmSource = query.get("utm_source")?.trim();
+  const utmMedium = query.get("utm_medium")?.trim();
+  const campaign = query.get("utm_campaign")?.trim();
+  let source = utmSource || "";
+  let medium = utmMedium || "";
+
+  // Keep the platform signal from ad click IDs even when a campaign URL has no UTM tags.
+  if (!source && hasClickId("gclid", "gbraid", "wbraid")) {
+    source = "Google";
+    medium = medium || "cpc";
+  } else if (!source && hasClickId("dclid")) {
+    source = "Google";
+    medium = medium || "display";
+  } else if (!source && hasClickId("msclkid")) {
+    source = "Bing";
+    medium = medium || "cpc";
+  } else if (!source && hasClickId("ttclid")) {
+    source = "TikTok";
+    medium = medium || "paid_social";
+  } else if (!source && hasClickId("fbclid")) {
+    source = "Facebook";
+    medium = medium || "social";
+  } else if (!source && hasClickId("twclid")) {
+    source = "X";
+    medium = medium || "paid_social";
+  } else if (!source && hasClickId("epik")) {
+    source = "Pinterest";
+    medium = medium || "paid_social";
+  }
+
+  let referrer = "";
+  try {
+    const referrerUrl = document.referrer ? new URL(document.referrer) : null;
+    // Ignore navigation between GEME's own hostnames so it cannot replace the original source.
+    if (referrerUrl && !/(^|\.)geme\.vn$/i.test(referrerUrl.hostname)) referrer = referrerUrl.origin;
+  } catch { /* Ignore malformed browser referrers. */ }
+
+  return { source, medium, campaign: campaign || "", referrer };
+}
+
 export async function trackMarketingPageView(pathname: string, options: { ensure?: boolean } = {}) {
   if (typeof window === "undefined" || !pathname.startsWith("/")) return false;
   const sessionId = getMarketingSessionId();
@@ -51,28 +95,34 @@ export async function trackMarketingPageView(pathname: string, options: { ensure
   if (!visitorId) return false;
   const hasPreviousPath = Boolean(session.lastPath);
 
-  if (!session.source && !session.medium && !session.campaign && !session.referrer) {
-    const query = new URLSearchParams(location.search);
-    session.source = query.get("utm_source") || (query.has("gclid") ? "google" : query.has("fbclid") ? "facebook" : "");
-    session.medium = query.get("utm_medium") || (query.has("gclid") ? "cpc" : query.has("fbclid") ? "social" : "");
-    session.campaign = query.get("utm_campaign") || "";
-    try {
-      if (document.referrer) {
-        const referrerUrl = new URL(document.referrer);
-        if (referrerUrl.origin !== location.origin) session.referrer = referrerUrl.origin;
-      }
-    } catch { session.referrer = ""; }
+  const incoming = getIncomingAttribution();
+  const hasIncomingSource = Boolean(incoming.source || incoming.referrer);
+  const hasKnownSessionSource = Boolean(session.source || session.referrer);
+  // A detected source can repair a first page-view that was sent before hydration finished.
+  // Otherwise keep the source already captured for this 30-minute visit.
+  if (hasIncomingSource && (!hasKnownSessionSource || session.source === "Trực tiếp / chưa gắn nguồn")) {
+    session.source = incoming.source || session.source || "";
+    session.medium = incoming.medium || session.medium || "";
+    session.campaign = incoming.campaign || session.campaign || "";
+    session.referrer = incoming.referrer || session.referrer || "";
+  } else if (!hasKnownSessionSource) {
+    session.source = incoming.source;
+    session.medium = incoming.medium;
+    session.campaign = incoming.campaign;
+    session.referrer = incoming.referrer;
   }
   session.lastPath = pathname;
   session.lastTrackedAt = Date.now();
   try { sessionStorage.setItem(SESSION_KEY, JSON.stringify(session)); } catch { /* Tracking should not interrupt shopping. */ }
 
   const apiBase = normalizeApiBaseUrl(process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:4000/api/v1");
+  const adsConsent = readChatgptAdsConsent();
+  const oppref = adsConsent === "granted" ? new URLSearchParams(window.location.search).get("oppref") : null;
   try {
     const response = await fetch(`${apiBase}/marketing/page-view`, {
       method: "POST", keepalive: true, credentials: "omit", signal: AbortSignal.timeout(options.ensure ? 1200 : 4000),
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sessionId, visitorId, path: pathname, source: session.source, medium: session.medium, campaign: session.campaign, referrer: session.referrer, touchOnly: Boolean(options.ensure && hasPreviousPath) }),
+      body: JSON.stringify({ sessionId, visitorId, path: pathname, source: session.source, medium: session.medium, campaign: session.campaign, referrer: session.referrer, ...(adsConsent ? { chatgptAdsConsent: adsConsent } : {}), ...(oppref && oppref.length <= 512 ? { oppref } : {}), touchOnly: Boolean(options.ensure && hasPreviousPath) }),
     });
     return response.ok;
   } catch { return false; }

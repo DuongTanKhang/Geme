@@ -3,6 +3,8 @@
 import { useEffect, useState } from "react";
 import Script from "next/script";
 import { GA4_CONSENT_STORAGE_KEY } from "../lib/ga4";
+import { chatgptAdsConsentAvailable, readChatgptAdsConsent, saveChatgptAdsConsent } from "../lib/chatgpt-ads-consent";
+import { trackMarketingPageView } from "../lib/marketing-tracking";
 
 type Consent = "granted" | "denied" | null;
 
@@ -45,12 +47,16 @@ export function Ga4Consent({ measurementId, nonce }: { measurementId: string; no
   const [consent, setConsent] = useState<Consent>(null);
   const [ready, setReady] = useState(false);
   const [tagReady, setTagReady] = useState(false);
+  const [adsPending, setAdsPending] = useState(false);
+  const [adsChoice, setAdsChoice] = useState(false);
+  const [gaChoice, setGaChoice] = useState(false);
 
   useEffect(() => {
     try {
       const saved = localStorage.getItem(GA4_CONSENT_STORAGE_KEY);
       if (saved === "granted" || saved === "denied") setConsent(saved);
     } catch { /* Without storage, analytics stays off until this page's visitor opts in. */ }
+    setAdsPending(chatgptAdsConsentAvailable && !readChatgptAdsConsent());
     setReady(true);
   }, []);
 
@@ -65,12 +71,19 @@ export function Ga4Consent({ measurementId, nonce }: { measurementId: string; no
     }
   }, [consent, measurementId, nonce, ready]);
 
-  if (!measurementId || !ready) return null;
+  if ((!measurementId && !chatgptAdsConsentAvailable) || !ready) return null;
 
   const choose = (value: Exclude<Consent, null>) => {
-    setConsent(value);
-    try { localStorage.setItem(GA4_CONSENT_STORAGE_KEY, value); } catch { /* Current-page choice still applies. */ }
-    if (value === "granted" && measurementId) {
+    if (measurementId && consent === null) {
+      setConsent(value);
+      try { localStorage.setItem(GA4_CONSENT_STORAGE_KEY, value); } catch { /* Current-page choice still applies. */ }
+    }
+    if (adsPending) {
+      saveChatgptAdsConsent(adsChoice ? "granted" : "denied");
+      setAdsPending(false);
+      void trackMarketingPageView(window.location.pathname, { ensure: true });
+    }
+    if (value === "granted" && measurementId && consent === null) {
       startGoogleAnalytics(measurementId);
       setTagReady(true);
     }
@@ -91,11 +104,12 @@ export function Ga4Consent({ measurementId, nonce }: { measurementId: string; no
         window.__gemeGa4InitialPageViewSent = true;
       }
     }} onError={() => { window.__gemeGa4TagReady = false; }} />}
-    {consent === null && <aside className="ga4-consent" role="dialog" aria-label="Tùy chọn phân tích truy cập">
-      <div className="ga4-consent-copy"><strong>GEME cải thiện website</strong><p>Cho phép Google Analytics ghi nhận lượt xem trang và tương tác với sản phẩm. GEME không gửi tên, email, số điện thoại, địa chỉ hoặc thông tin thanh toán sang Google.</p></div>
+    {((measurementId && consent === null) || adsPending) && <aside className="ga4-consent" role="dialog" aria-label="Tùy chọn phân tích truy cập">
+      <div className="ga4-consent-copy"><strong>Tùy chọn đo lường của GEME</strong>{measurementId && consent === null && <p><label><input type="checkbox" checked={gaChoice} onChange={(event) => setGaChoice(event.target.checked)}/> Cho phép Google Analytics ghi nhận lượt xem trang và tương tác với sản phẩm.</label></p>}
+      {adsPending && <p><label><input type="checkbox" checked={adsChoice} onChange={(event) => setAdsChoice(event.target.checked)}/> Cho phép GEME gửi lượt xem sản phẩm, thêm giỏ, bắt đầu thanh toán, giá trị đơn đã thanh toán và mã nhấp quảng cáo (nếu có) tới OpenAI để đo hiệu quả quảng cáo. Pixel sử dụng cookie và có thể tự nhận diện, băm thông tin liên hệ để đối sánh.</label></p>}</div>
       <div className="ga4-consent-actions">
-        <button type="button" className="ga4-consent-secondary" onClick={() => choose("denied")}>Từ chối</button>
-        <button type="button" className="ga4-consent-primary" onClick={() => choose("granted")}>Đồng ý</button>
+        <button type="button" className="ga4-consent-secondary" onClick={() => { setAdsChoice(false); if (adsPending) { saveChatgptAdsConsent("denied"); setAdsPending(false); void trackMarketingPageView(window.location.pathname, { ensure: true }); } if (measurementId && consent === null) { setConsent("denied"); try { localStorage.setItem(GA4_CONSENT_STORAGE_KEY, "denied"); } catch {} } }}>Từ chối</button>
+        <button type="button" className="ga4-consent-primary" onClick={() => choose(gaChoice ? "granted" : "denied")}>Lưu lựa chọn</button>
       </div>
     </aside>}
   </>;

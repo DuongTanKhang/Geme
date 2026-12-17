@@ -2,8 +2,8 @@ const SAFE_FORWARD_HEADERS = ["content-type", "accept-language", "last-event-id"
 const READ_ONLY_METHODS = new Set(["GET", "HEAD", "OPTIONS"]);
 
 /**
- * The Social admin controller has an additional `admin/` segment after the
- * global API prefix. Keep every other admin proxy route on its existing path.
+ * Social, Shopee and ChatGPT Ads admin controllers have an additional
+ * `admin/` segment after the global API prefix.
  * The OAuth callback is a separate, public state-validated backend route.
  * @param {string[]} segments
  */
@@ -13,6 +13,7 @@ function mapAdminSegments(segments) {
     && !(segments[1] === "meta" && segments[2] === "callback");
   if (isSocialAdminRoute) return ["admin", ...segments];
   if (segments[0] === "shopee") return ["admin", ...segments];
+  if (segments[0] === "marketing" && segments[1] === "chatgpt-ads") return ["admin", ...segments];
   return segments;
 }
 
@@ -35,6 +36,7 @@ export function isAdminEventStreamRequest(request) {
 
 /** @param {string[]} segments */
 export function adminProxyTimeoutMs(segments) {
+  if (segments.join('/') === 'admin/marketing/gmc/api-catalog') return 120_000;
   return 30_000;
 }
 

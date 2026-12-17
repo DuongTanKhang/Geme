@@ -17,14 +17,14 @@ export function contentSecurityPolicy(nonce: string, env: Record<string, string 
     "object-src 'none'",
     "frame-ancestors 'none'",
     "form-action 'self'",
-    "script-src 'self' 'nonce-" + nonce + "' 'strict-dynamic' https://unpkg.com https://www.googletagmanager.com" + (development ? " 'unsafe-eval'" : ""),
+    "script-src 'self' 'nonce-" + nonce + "' 'strict-dynamic' https://unpkg.com https://www.googletagmanager.com https://bzrcdn.openai.com" + (development ? " 'unsafe-eval'" : ""),
     "script-src-attr 'none'",
     // React uses inline style attributes for gallery sizing and editing previews.
     "style-src 'self' 'unsafe-inline' https://unpkg.com",
     "font-src 'self' data: https://maps.vietmap.vn",
     "img-src 'self' https: data: blob:" + (development ? " http:" : ""),
     "media-src 'self' https: data: blob:" + (development ? " http:" : ""),
-    "connect-src " + [...connect, "https://maps.vietmap.vn", "https://www.googletagmanager.com", "https://*.google-analytics.com", "https://*.google.com"].join(" "),
+    "connect-src " + [...connect, "https://maps.vietmap.vn", "https://www.googletagmanager.com", "https://*.google-analytics.com", "https://*.google.com", "https://bzr.openai.com", "https://bzrcdn.openai.com"].join(" "),
     "frame-src 'self' blob: https://www.google.com https://www.googletagmanager.com",
     "worker-src 'self' blob:",
   ].join("; ");
