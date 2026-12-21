@@ -10,6 +10,7 @@ import { normalizeVietnamesePhone } from "../lib/customer-validation";
 import { PaymentCountdown } from "./payment-countdown";
 import CheckoutAddressPicker from "./checkout-address-picker";
 import CustomerAfterSalesWorkspace from "./customer-after-sales";
+import GoogleAdsConsent from "./google-ads-consent";
 
 type AccountMode = "login" | "register";
 type SavedProfile = { name?: string; email?: string; phone?: string };
@@ -25,6 +26,7 @@ type AccountProfile = {
   orderCount: number;
   favoriteCount?: number;
   loyaltyPoints?: number;
+  googleAdsConsent?: boolean;
 };
 type AccountOrder = {
   id: string;
@@ -215,6 +217,7 @@ export function AuthPage({ mode, bannerImage, privacyPolicy }: { mode: AccountMo
     const password = String(values.get("password") || "");
 
     const privacyConsent = values.get("privacy-consent") === "on";
+    const adsConsent = values.get("google-ads-consent") === "on";
     if (isRegister && !canSubmitRegistration(privacyConsent, privacyPolicy)) {
       setMessage(privacyConsent
         ? "Chính sách bảo mật chưa được công bố hoặc chưa tải được. Vui lòng thử lại sau."
@@ -270,6 +273,12 @@ export function AuthPage({ mode, bannerImage, privacyPolicy }: { mode: AccountMo
         throw new Error(result.message || "Không thể xử lý yêu cầu.");
       }
       if (isRegister) {
+        // Save the optional choice only for this tab. Apply it after the
+        // matching email has been verified and the customer signs in.
+        try {
+          if (adsConsent) sessionStorage.setItem("geme-pending-google-consent", JSON.stringify({ email: submittedEmail, at: Date.now() }));
+          else sessionStorage.removeItem("geme-pending-google-consent");
+        } catch { /* Account settings remain available if storage is disabled. */ }
         setPendingEmailVerification(submittedEmail);
         setCodeLength(Number(result.codeLength) || 6);
         setLifetimeMinutes(Number(result.lifetimeMinutes) || 5);
@@ -278,6 +287,17 @@ export function AuthPage({ mode, bannerImage, privacyPolicy }: { mode: AccountMo
         setMessage(result.message || "Mã xác nhận đã được gửi. Hãy kiểm tra email của bạn.");
         setSubmitted(true);
         return;
+      }
+      if (result.success === true) {
+        try {
+          const raw = sessionStorage.getItem("geme-pending-google-consent");
+          const pending = raw ? JSON.parse(raw) as { email?: string; at?: number } : null;
+          if (pending?.email === submittedEmail && typeof pending.at === "number" && Date.now() - pending.at < 86400000) {
+            const saved = await fetch("/api/account/google-ads-consent", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ consent: true }) });
+            sessionStorage.removeItem("geme-pending-google-consent");
+            if (!saved.ok) { window.location.assign("/tai-khoan?consent=unavailable"); return; }
+          } else if (raw) sessionStorage.removeItem("geme-pending-google-consent");
+        } catch { window.location.assign("/tai-khoan?consent=unavailable"); return; }
       }
       window.location.assign(postLoginDestination());
     } catch (error) {
@@ -526,6 +546,7 @@ export function AuthPage({ mode, bannerImage, privacyPolicy }: { mode: AccountMo
           {isRegister && <label>Xác nhận mật khẩu<input name="confirm-password" autoComplete="new-password" type={showPassword ? "text" : "password"} placeholder="Nhập lại mật khẩu" minLength={10} maxLength={128} required /></label>}
           {!isRegister && <div className="auth-form-options"><label className="auth-checkbox"><input type="checkbox" name="remember" /> Ghi nhớ đăng nhập</label><button type="button" className="text-button" onClick={startPasswordReset}>Quên mật khẩu?</button></div>}
           {isRegister && <div className="auth-consent-row"><input id="privacy-consent" name="privacy-consent" type="checkbox" required disabled={!canRegisterWithPrivacyPolicy(privacyPolicy)} /><label htmlFor="privacy-consent">Tôi đã đọc và đồng ý với</label><button className="auth-policy-link" type="button" onClick={() => setShowPrivacyPolicy(true)} disabled={!canRegisterWithPrivacyPolicy(privacyPolicy)}>{privacyPolicy?.title || "Chính sách bảo mật"}</button><span>.</span></div>}
+          {isRegister && <div className="auth-consent-row"><input id="google-ads-consent" name="google-ads-consent" type="checkbox" /><label htmlFor="google-ads-consent">Tôi tự nguyện đồng ý để GEME chia sẻ email đã băm với Google nhằm cá nhân hóa quảng cáo. Tôi có thể rút đồng ý trong tài khoản bất cứ lúc nào.</label></div>}
           {isRegister && !canRegisterWithPrivacyPolicy(privacyPolicy) && <p className="auth-policy-unavailable">Chính sách bảo mật đang được GEME hoàn thiện hoặc chưa tải được. Đăng ký sẽ mở lại khi chính sách được công bố.</p>}
           <button className="auth-submit" type="submit" disabled={busy}>{busy ? "ĐANG XỬ LÝ..." : isRegister ? "TẠO TÀI KHOẢN" : "ĐĂNG NHẬP"}</button>
           {message && <div className={`auth-feedback${submitted ? " is-success" : ""}`} role="status">{message}{submitted && <a href="/dang-nhap">Đến trang đăng nhập →</a>}</div>}
@@ -683,6 +704,10 @@ export function ProfilePage() {
 
   useEffect(() => {
     const requestedTab = new URLSearchParams(window.location.search).get("tab");
+    if (new URLSearchParams(window.location.search).get("consent") === "unavailable") {
+      setTab("profile");
+      setNotice("Chưa lưu được lựa chọn quảng cáo cá nhân hóa. Bạn có thể chọn lại trong mục Quảng cáo cá nhân hóa.");
+    }
     if (accountTabs.some(([id]) => id === requestedTab)) setTab(requestedTab!);
 
     let cancelled = false;
@@ -858,6 +883,7 @@ export function ProfilePage() {
           </>}
           {tab === "orders" && <section className="profile-panel"><div className="profile-panel-heading"><h2>Đơn hàng của tôi</h2><span>{orders.length} đơn hàng</span></div><OrderList orders={orders} bankQr={bankQr} bankQrReady={bankQrReady} payingOrderId={payingOrderId} failedQrOrderId={failedQrOrderId} startingQrOrderId={startingQrOrderId} onTogglePayment={toggleOrderPayment} onPaymentExpired={refreshOrdersAfterPaymentExpiry} onQrError={setFailedQrOrderId} /></section>}
           {tab === "after-sales" && <section className="profile-panel"><CustomerAfterSalesWorkspace /></section>}
+          {tab === "profile" && <GoogleAdsConsent initial={Boolean(profile.googleAdsConsent)} onChange={value => setProfile(current => current ? { ...current, googleAdsConsent: value } : current)} />}
           {tab === "favorites" && <section className="profile-panel"><div className="profile-panel-heading"><h2>Sản phẩm yêu thích</h2><span>{favorites.length} sản phẩm</span></div>{favorites.length ? <div className="profile-favorites-grid">{favorites.map((product) => <StoreProductCard key={product.id} product={product} promotions={[]} />)}</div> : <div className="profile-favorites-empty">Bạn chưa có sản phẩm yêu thích.</div>}</section>}
           {tab === "points" && <section className="profile-panel profile-loyalty-panel"><div className="profile-panel-heading"><h2>Điểm thưởng GEME</h2><strong>{Number(loyalty?.availablePoints ?? profile.loyaltyPoints ?? 0).toLocaleString("vi-VN")} điểm</strong></div>{loyalty?.settings.enabled && <p>Mỗi {loyalty.settings.minimumRedeemPoints.toLocaleString("vi-VN")} điểm có thể bắt đầu đổi; 1 điểm tương đương {loyalty.settings.pointValueVnd.toLocaleString("vi-VN")} ₫ khi thanh toán. Điểm tối đa đổi cho đơn là {loyalty.settings.maximumRedeemPercent}% giá trị hàng.</p>}{loyalty?.ledger.length ? <div className="profile-loyalty-ledger">{loyalty.ledger.map((entry) => <article key={entry.id}><span><strong>{entry.note || entry.type}</strong><small>{new Date(entry.createdAt).toLocaleString("vi-VN")}</small></span><b className={entry.points >= 0 ? "is-earned" : "is-redeemed"}>{entry.points > 0 ? "+" : ""}{entry.points.toLocaleString("vi-VN")} điểm</b></article>)}</div> : <p className="profile-orders-empty">{loyalty ? "Chưa có giao dịch điểm thưởng." : "Đang tải lịch sử điểm thưởng…"}</p>}</section>}
           {tab === "addresses" && <section className="profile-panel profile-edit-panel"><div className="profile-panel-heading"><h2>Địa chỉ giao hàng mặc định</h2><span>Địa chỉ đã xác nhận được dùng khi đặt hàng</span></div><form className="profile-form" onSubmit={saveProfile}><label>Số điện thoại<input type="tel" inputMode="tel" autoComplete="tel" value={phone} aria-invalid={phoneError ? true : undefined} aria-describedby={phoneError ? "profile-address-phone-error" : undefined} onChange={(event) => { setPhone(event.target.value); setPhoneTouched(true); setNotice(""); }} onBlur={() => setPhoneTouched(true)} placeholder="0901234567 hoặc +84901234567" />{phoneError && <small id="profile-address-phone-error" className="profile-field-error" aria-live="polite">{phoneError}</small>}</label><div className="profile-form-address"><CheckoutAddressPicker value={defaultAddress} point={defaultAddressPoint} required={false} onAddressChange={(value) => { setDefaultAddress(value); setAddressTouched(true); setNotice(""); }} onPointChange={(point) => { setDefaultAddressPoint(point); if (point) setAddressTouched(true); }} /><small>Checkout sẽ dùng lại vị trí VietMap này. Nếu ghim chưa đúng cửa hoặc điểm nhận, hãy chỉnh ghim trước khi lưu.</small>{addressError && <p id="profile-address-error" className="profile-field-error" aria-live="polite">{addressError}</p>}</div><button type="submit" disabled={busy}>{busy ? "ĐANG LƯU..." : "LƯU THAY ĐỔI"}</button></form></section>}

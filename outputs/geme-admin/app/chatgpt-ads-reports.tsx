@@ -38,8 +38,8 @@ function show(value: unknown, key: string, currency: string) {
   }
   return String(value);
 }
-export default function ChatgptAdsReports({ read, timezone, currency, scope }: { read: Read; timezone: string; currency: string; scope?: { level: CampaignLevel; id: string } }) {
-  const [report, setReport] = useState<Report>("delivery");
+export default function ChatgptAdsReports({ read, timezone, currency, scope, initialReport = "delivery" }: { read: Read; timezone: string; currency: string; scope?: { level: CampaignLevel; id: string }; initialReport?: Report }) {
+  const [report, setReport] = useState<Report>(initialReport);
   const [level, setLevel] = useState<"account" | CampaignLevel>(scope?.level || "campaigns");
   const [segment, setSegment] = useState("");
   const [granularity, setGranularity] = useState("none");
@@ -210,7 +210,9 @@ export default function ChatgptAdsReports({ read, timezone, currency, scope }: {
       <button type="button" disabled={loading || !rows.length || !keys.length} onClick={exportCsv}>Xuất CSV</button>
     </div>
     {coverage && <div className={styles.managerOptions}>{coverage}</div>}
-    {error && <div role="alert" className={styles.managerError}>{error} Kiểm tra quyền và trạng thái tài khoản nếu lỗi tiếp diễn.</div>}
+    {error && <div role="alert" className={styles.managerError}>{error}
+      {report !== "agent" && " Kiểm tra quyền và trạng thái tài khoản nếu lỗi tiếp diễn."}
+    </div>}
     {loading ? <div className={styles.managerEmpty}>Đang tải báo cáo…</div> : !error && (rows.length && keys.length
       ? <div className={styles.tableWrap}><table><thead><tr>{keys.map((key) => <th key={key}>{label(key)}</th>)}</tr></thead>
         <tbody>{rows.map((row, i) => <tr key={i}>{keys.map((key) => <td key={key}>{show(row[key], key, currency)}</td>)}</tr>)}</tbody></table></div>

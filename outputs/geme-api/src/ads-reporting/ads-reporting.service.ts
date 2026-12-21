@@ -68,7 +68,7 @@ export class AdsReportingService {
         case "chatgpt-ads": result = await this.openAiAds(from, to); break;
       }
     } catch (error) {
-      if (error instanceof BadRequestException || error instanceof ServiceUnavailableException) throw error;
+      if (error instanceof BadRequestException || error instanceof ServiceUnavailableException || error instanceof BadGatewayException) throw error;
       throw new BadGatewayException({ code: "ADS_PROVIDER_UNAVAILABLE", message: `Không lấy được báo cáo từ ${PLATFORM_NAMES[platform]}. Kiểm tra quyền API và thử lại.` });
     }
 
@@ -179,7 +179,16 @@ export class AdsReportingService {
       grouped.set(key, row);
     }
     const rows = [...grouped.values()];
-    return { rows, currency: rows.find((row) => row.currency)?.currency || null };
+    let currency = rows.find((row) => row.currency)?.currency || null;
+    if (!currency && !rows.length) {
+      const account = await this.json(`${GOOGLE_BASE}/${version}/customers/${customerId}/googleAds:searchStream`, {
+        method: "POST", headers, body: JSON.stringify({ query: "SELECT customer.currency_code FROM customer LIMIT 1" }),
+      }, "Google Ads");
+      const batches = Array.isArray(account) ? account : [account];
+      currency = batches.flatMap((b: any) => Array.isArray(b?.results) ? b.results : [])
+        .map((r: any) => textValue(r.customer?.currencyCode)).find(Boolean) || null;
+    }
+    return { rows, currency };
   }
 
   private async merchantCenter(from: string, to: string): Promise<ProviderResponse> {
@@ -202,6 +211,7 @@ export class AdsReportingService {
       pageToken = textValue(response.nextPageToken || response.next_page_token);
       if (!pageToken) break;
     }
+    if (pageToken) throw new BadGatewayException("Báo cáo GMC chưa tải hết các trang.");
     return { rows, spendAvailable: false };
   }
 
@@ -221,9 +231,10 @@ export class AdsReportingService {
         const clicks = numberValue(item.clicks);
         rows.push({ id: textValue(item.campaign_id), name: textValue(item.campaign_name) || `Campaign ${textValue(item.campaign_id)}`, impressions, clicks, ctr: ratio(clicks, impressions), spend: item.spend == null ? null : numberValue(item.spend), currency: null });
       }
-      after = textValue(response.paging?.cursors?.after);
+      after = response.paging?.next ? textValue(response.paging?.cursors?.after) : "";
       if (!after) break;
     }
+    if (after) throw new BadGatewayException("Báo cáo Meta chưa tải hết các trang.");
     return { rows, currency: textValue(currencyResult.currency) || null };
   }
 
@@ -232,23 +243,35 @@ export class AdsReportingService {
     params.set("aggregation_level", "campaign");
     params.set("time_granularity", "none");
     params.set("time_ranges[]", JSON.stringify({ type: "date_range", since: from, until: to, timezone: process.env.ADS_REPORT_TIMEZONE?.trim() || "Asia/Ho_Chi_Minh" }));
-    for (const field of ["campaign_id", "campaign_name", "impressions", "clicks", "spend"]) params.append("fields[]", field);
+    for (const field of ["campaign.id", "campaign.name", "campaign.impressions", "campaign.clicks", "campaign.spend"]) params.append("fields[]", field);
     params.set("limit", "1000");
     const rows: ReportRow[] = [];
     let after = "";
     let currency = "";
+    const cursors = new Set<string>();
     for (let page = 0; page < 20; page += 1) {
       if (after) params.set("after", after);
       const response = await this.json(`${OPENAI_BASE}/v1/ad_account/insights?${params.toString()}`, { headers: { authorization: `Bearer ${process.env.OPENAI_ADS_API_KEY!.trim()}` } }, "ChatGPT Ads");
+      if (!Array.isArray(response.data)) throw new BadGatewayException("ChatGPT Ads chưa trả báo cáo hợp lệ.");
       currency ||= textValue(response.account_currency);
       for (const item of Array.isArray(response.data) ? response.data : []) {
+        if (item.impressions == null || item.clicks == null) throw new BadGatewayException("ChatGPT Ads chưa trả đủ lượt hiển thị và lượt nhấp.");
         const impressions = numberValue(item.impressions);
         const clicks = numberValue(item.clicks);
         const id = textValue(item.campaign_id || item.id);
         rows.push({ id, name: textValue(item.campaign_name) || `Campaign ${id}`, impressions, clicks, ctr: ratio(clicks, impressions), spend: item.spend == null ? null : numberValue(item.spend), currency: textValue(response.account_currency) || null });
       }
       after = response.has_more ? textValue(response.last_id) : "";
+      if (response.has_more && (!after || cursors.has(after))) throw new BadGatewayException("ChatGPT Ads chưa trả đủ các trang báo cáo.");
+      if (after) cursors.add(after);
       if (!after) break;
+    }
+    if (after) throw new BadGatewayException("Báo cáo ChatGPT Ads chưa tải hết các trang.");
+    // An empty insights response can omit account_currency even when the account
+    // has a valid currency. Verify it before treating an empty day as zero spend.
+    if (!currency) {
+      const account = await this.json(`${OPENAI_BASE}/v1/ad_account`, { headers: { authorization: `Bearer ${process.env.OPENAI_ADS_API_KEY!.trim()}` } }, "ChatGPT Ads");
+      currency = textValue(account.currency_code);
     }
     return { rows, currency: currency || null };
   }

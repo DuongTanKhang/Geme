@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service.js";
+import { Prisma } from "../generated/prisma/client.js";
 import {
   includeProduct,
   includeStorefrontProduct,
@@ -33,6 +34,7 @@ export class CatalogReadService {
     this.categoryCacheVersion += 1;
     this.categoryCache = null;
     this.categoryLoad = null;
+    this.invalidateProductCache();
   }
 
   private cachedPublicProductRead(key: string, load: () => Promise<any[]>) {
@@ -301,7 +303,35 @@ export class CatalogReadService {
       : query.view === "admin-summary"
         ? this.prisma.product.findMany({ where, select: selectAdminProductSummary, orderBy, take, skip }).then((records) => records.map((record) => ({ ...record, adminSummary: true })))
         : query.view === "admin-list"
-          ? this.prisma.product.findMany({ where, select: selectAdminProductList, orderBy, take, skip }).then((records) => records.map((record) => ({ ...record, adminSummary: true })))
+          ? this.prisma.product.findMany({ where, select: selectAdminProductList, orderBy, take, skip }).then(async (records) => {
+              if (query.all !== "true" || !records.length) return records.map((record) => ({ ...record, adminSummary: true }));
+              const ids = records.map((record) => record.id);
+              const [images, prices, descriptions] = await Promise.all([
+                this.prisma.product.findMany({ where: {
+                  id: { in: ids }, images: { none: { url: { not: "" } } },
+                  variants: { none: { imageUrls: { isEmpty: false } } },
+                  sphereItems: { none: { imageUrls: { isEmpty: false } } },
+                  mediaAssets: { none: { tag: "PRODUCT_IMAGE" } },
+                }, select: { id: true } }),
+                this.prisma.product.findMany({ where: {
+                  id: { in: ids }, OR: [{ price: null }, { price: { lte: 0 } }],
+                  variants: { none: { price: { gt: 0 } } }, sphereItems: { none: { price: { gt: 0 } } },
+                }, select: { id: true } }),
+                this.prisma.$queryRaw<Array<{ id: string }>>`
+                  SELECT id FROM products
+                  WHERE id::text IN (${Prisma.join(ids)})
+                    AND btrim(regexp_replace(coalesce(description, ''), '<[^>]*>', '', 'g')) = ''
+                    AND btrim(regexp_replace(coalesce(full_description, ''), '<[^>]*>', '', 'g')) = ''
+                `,
+              ]);
+              const missingImages = new Set(images.map((item) => item.id));
+              const missingPrices = new Set(prices.map((item) => item.id));
+              const missingDescriptions = new Set(descriptions.map((item) => item.id));
+              return records.map((record) => ({ ...record, adminSummary: true, contentQuality: {
+                missingImage: missingImages.has(record.id), missingPrice: missingPrices.has(record.id),
+                missingDescription: missingDescriptions.has(record.id),
+              } }));
+            })
         : this.prisma.product.findMany({ where, include: query.view === "storefront" ? includeStorefrontProduct : includeProduct, orderBy, take, skip }).then((records) => query.view === "storefront" ? this.mapStorefrontProductsWithOfflineReserve(records) : records);
     if (query.all === "true" || search || !["storefront", "storefront-list"].includes(query.view)) return load();
     const cacheKey = JSON.stringify(Object.entries(query).sort(([left], [right]) => left.localeCompare(right)));

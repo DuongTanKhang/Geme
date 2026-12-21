@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import styles from "./chatgpt-ads-workspace.module.css";
+import CatalogAuditPanel from "./catalog-audit-panel";
 
 type Request = (path: string, method?: string, body?: unknown) => Promise<any>;
 type Upload = { state: "found" | "not_found" | "unavailable"; status?: string; accepted?: number | null; rejected?: number | null; eligible?: number | null; uploadedAt?: string | null; completedAt?: string | null; diagnostics?: { code: string; field: string | null; rows: number | null }[] };
@@ -47,6 +48,7 @@ export default function ChatgptCatalogSyncDialog({ feedId, feedName, request, on
       <div className={styles.catalogBody}>
         {error && <div className={styles.errorBox} role="alert">{error}</div>}
         {notice && <div className={styles.successBox}>{notice}</div>}
+        <CatalogAuditPanel request={request} path={`admin/marketing/catalog-audit/chatgpt/${encodeURIComponent(feedId)}`} platform="ChatGPT Ads"/>
         {!status ? <p>Đang tải trạng thái…</p> : <>
           <div className={styles.catalogBlock}>
             <strong>{status.enabled ? "Đang tự đồng bộ" : "Chưa bật tự đồng bộ"}</strong>

@@ -6,6 +6,7 @@ import type { AdminIdentity } from "../admin-auth/admin-auth.service.js";
 import { ChatgptAdsService, type AdsFile } from "./chatgpt-ads.service.js";
 import { ChatgptCatalogService } from "./chatgpt-catalog.service.js";
 import { ChatgptCatalogSyncService } from "./chatgpt-catalog-sync.service.js";
+import { ChatgptConversionWorker } from "./chatgpt-conversion-worker.service.js";
 
 type AdminRequest = { adminIdentity: AdminIdentity };
 const fileOptions = { limits: { fileSize: 20 * 1024 * 1024, files: 1 } };
@@ -13,7 +14,11 @@ const fileOptions = { limits: { fileSize: 20 * 1024 * 1024, files: 1 } };
 @Controller("admin/marketing/chatgpt-ads")
 @UseGuards(AdminAuthGuard)
 export class ChatgptAdsController {
-  constructor(private readonly ads: ChatgptAdsService, private readonly catalog: ChatgptCatalogService, private readonly sync: ChatgptCatalogSyncService) {}
+  constructor(private readonly ads: ChatgptAdsService, private readonly catalog: ChatgptCatalogService, private readonly sync: ChatgptCatalogSyncService, private readonly conversion: ChatgptConversionWorker) {}
+
+  @Get("measurement/health")
+  @RequireAdminPermissions("marketing.read")
+  measurementHealth() { return this.conversion.health(); }
 
   @Get("catalog/categories")
   @RequireAdminPermissions("marketing.read")

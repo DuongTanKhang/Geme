@@ -12,6 +12,22 @@ export const gemstoneOptionKey = (cut: string, size: string, carat: string, gems
 export const gemstoneCaratSkuToken = (value: string) => value.trim().replace(/([0-9])[.,]([0-9])/g, "$1P$2").replace(/[^0-9A-Za-z]/g, "").toLocaleUpperCase("en");
 export const gemstoneQualitySkuToken = (value: string) => gemstoneCutSkuToken(value).slice(0, 16);
 export const bangleShapeLabel = (value: unknown) => ({ ROUND: "Tròn", OVAL: "Oval", SQUARE: "Vuông" } as Record<string, string>)[String(value || "").trim().toLocaleUpperCase("en")] || "";
+// The supplier's quality code is independent of the displayed quality (e.g. 31 = 3A).
+export const bangleQualityCodeSku = (productSku: string, code: unknown, beadSize: unknown) => {
+  const qualityCode = String(code || "").trim();
+  const parts = qualityCode.match(/^([ORS]?)(\d{1,6})$/);
+  const size = String(beadSize || "").trim().match(/^(\d{1,2})(?:\s*MM)?$/i)?.[1];
+  if (qualityCode === "A" && size && Number(size) >= 1 && Number(size) <= 99) {
+    const sku = `${productSku}${Number(size)}`;
+    if (sku.length > 64) throw new BadRequestException("Mã SKU vượt quá 64 ký tự.");
+    return sku;
+  }
+  if (!parts || (parts[1] && productSku !== "NSBLN") || !size || Number(size) < 1 || Number(size) > 99)
+    throw new BadRequestException("Kiềng cần mã chất lượng theo file sỉ và size 1–99 mm.");
+  const sku = `${parts[1] ? "NSB" + parts[1] + "LN" : productSku}${parts[2]}S${Number(size)}`;
+  if (sku.length > 64) throw new BadRequestException("Mã SKU vượt quá 64 ký tự.");
+  return sku;
+};
 export const bangleVariantSku = (productSku: string, shape: unknown, quality: unknown, beadSize: unknown) => {
   const shapeToken = ({ ROUND: "R", OVAL: "O", SQUARE: "SQ" } as Record<string, string>)[String(shape || "").trim().toLocaleUpperCase("en")];
   const gradeText = String(quality || "").trim().toLocaleUpperCase("en");
@@ -30,6 +46,29 @@ export const bangleVariantIssue = (productSku: string, variant: Input) => {
   const shape = String(variant.shape || "").trim().toLocaleUpperCase("en");
   const quality = String(variant.quality || "").trim().toLocaleUpperCase("en");
   const beadSize = String(variant.beadSize || "").trim();
+  // New supplier format. Keep the legacy branch below for records awaiting migration.
+  if (!shape) {
+    const formMatch = productSku === "NSBLN" ? sku.match(/^NSB([ORS])LN(\d{1,6})S\d{1,2}$/i) : null;
+    if (formMatch) {
+      try {
+        return quality && bangleQualityCodeSku(productSku, formMatch[1].toUpperCase() + formMatch[2], beadSize) === sku.toUpperCase()
+          ? null : `SKU ${sku}: size không khớp mã kiềng.`;
+      } catch { return `SKU ${sku}: mã kiềng không hợp lệ.`; }
+    }
+    const suffix = sku.toLocaleUpperCase("en").startsWith(productSku.toLocaleUpperCase("en")) ? sku.slice(productSku.length) : "";
+    if (quality === "A" && /^\d{1,2}$/.test(suffix)) {
+      try { return bangleQualityCodeSku(productSku, "A", beadSize) === sku.toUpperCase() ? null : `SKU ${sku}: size không khớp mã kiềng.`; }
+      catch { return `SKU ${sku}: mã kiềng không hợp lệ.`; }
+    }
+    const code = suffix.match(/^(\d{1,6})S\d{1,2}$/i)?.[1];
+    if (!quality || !code || !beadSize || !/^\d{1,2}(?:\s*MM)?$/i.test(beadSize))
+      return `SKU ${sku || "(chưa có mã)"}: cần chất lượng, mã chất lượng và size.`;
+    try {
+      if (bangleQualityCodeSku(productSku, code, beadSize).toLocaleUpperCase("en") !== sku.toLocaleUpperCase("en"))
+        return `SKU ${sku}: size không khớp mã kiềng.`;
+    } catch { return `SKU ${sku}: mã kiềng không hợp lệ.`; }
+    return null;
+  }
   const issues: string[] = [];
   if (!bangleShapeLabel(shape)) issues.push("dáng (Tròn/Oval/Vuông)");
   const gradeText = quality === "A" ? "1" : quality.match(/^(\d{1,2})A$/)?.[1];

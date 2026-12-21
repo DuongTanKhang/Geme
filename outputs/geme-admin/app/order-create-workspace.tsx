@@ -17,6 +17,7 @@ type Props = {
   offlineStockReserves?: Record<string, number>;
   onSaveOfflineStockReserves?: (reserves: Record<string, number>) => Promise<void>;
   customers: Customer[];
+  initialCustomer?: Customer | null;
   onBack: () => void;
   onCreateCustomer: (customer: { name: string; phone: string }) => Promise<Customer>;
   onCreateOrder: (order: Record<string, unknown>) => Promise<CreatedOrder>;
@@ -27,10 +28,10 @@ const money = (value: number) => `${new Intl.NumberFormat("vi-VN").format(value 
 const phoneDigits = (value: string) => value.replace(/\D/g, "");
 const customerId = (customer: Customer) => String(customer.apiId || customer.id || "");
 
-export default function OrderCreateWorkspace({ products, offlineOrders = [], offline = false, offlineStockReserves = {}, onSaveOfflineStockReserves, customers, onBack, onCreateCustomer, onCreateOrder, onLoadBankQr }: Props) {
-  const [customerMode, setCustomerMode] = useState<"guest" | "existing" | "new">("guest");
+export default function OrderCreateWorkspace({ products, offlineOrders = [], offline = false, offlineStockReserves = {}, onSaveOfflineStockReserves, customers, initialCustomer, onBack, onCreateCustomer, onCreateOrder, onLoadBankQr }: Props) {
+  const [customerMode, setCustomerMode] = useState<"guest" | "existing" | "new">(initialCustomer && !offline ? "existing" : "guest");
   const [customerSearch, setCustomerSearch] = useState("");
-  const [selectedCustomerId, setSelectedCustomerId] = useState("");
+  const [selectedCustomerId, setSelectedCustomerId] = useState(initialCustomer && !offline ? customerId(initialCustomer) : "");
   const [newCustomer, setNewCustomer] = useState({ name: "", phone: "" });
   const [guest, setGuest] = useState({ name: "", phone: "" });
   const [lines, setLines] = useState<Line[]>([]);
@@ -92,13 +93,14 @@ export default function OrderCreateWorkspace({ products, offlineOrders = [], off
     );
   }, [availableProducts, category, kind, search, offline, offlineStockReserves, offlineOrders]);
   const shownProducts = matchingProducts.slice(0, 9);
+  const availableCustomers = useMemo(() => initialCustomer && !customers.some((customer) => customerId(customer) === customerId(initialCustomer)) ? [initialCustomer, ...customers] : customers, [customers, initialCustomer]);
   const matchingCustomers = useMemo(() => {
     const query = customerSearch.trim().toLocaleLowerCase("vi");
-    return customers.filter((customer) => !query || `${customer.name || ""} ${customer.phone || ""} ${customer.email || ""}`.toLocaleLowerCase("vi").includes(query)).slice(0, 8);
-  }, [customers, customerSearch]);
+    return availableCustomers.filter((customer) => !query || `${customer.name || ""} ${customer.phone || ""} ${customer.email || ""}`.toLocaleLowerCase("vi").includes(query)).slice(0, 8);
+  }, [availableCustomers, customerSearch]);
   const subtotal = lines.reduce((sum, line) => sum + (line.sphereItem?.price || line.variant?.price || line.product.price) * line.quantity, 0);
   const totalQuantity = lines.reduce((sum, line) => sum + line.quantity, 0);
-  const selectedCustomer = customers.find((customer) => customerId(customer) === selectedCustomerId);
+  const selectedCustomer = availableCustomers.find((customer) => customerId(customer) === selectedCustomerId);
   const duplicatePhoneCustomer = customerMode === "new" && phoneDigits(newCustomer.phone).length >= 8
     ? customers.find((customer) => phoneDigits(String(customer.phone || "")) === phoneDigits(newCustomer.phone))
     : undefined;

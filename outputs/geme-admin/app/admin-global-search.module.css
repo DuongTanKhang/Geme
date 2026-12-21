@@ -1,0 +1,43 @@
+.container {
+  position: relative;
+  width: min(550px, 60%);
+  min-width: 0;
+}
+.container :global(.global-search) { width: 100%; }
+.dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  width: max(100%, 300px);
+  max-width: calc(100vw - 32px);
+  max-height: min(65vh, 520px);
+  overflow: auto;
+  z-index: 100;
+  border: 1px solid #d8e4dd;
+  border-radius: 12px;
+  background: #fff;
+  box-shadow: 0 12px 36px #183b3026;
+  padding: 6px;
+  color: #263d32;
+}
+.group { padding: 9px 10px 4px; font-size: 12px; font-weight: 700; color: #687b70; }
+.option {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  border: 0;
+  border-radius: 7px;
+  padding: 8px 10px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.option[aria-selected="true"], .option:hover { background: #eaf3ed; }
+.option small { color: #67776d; font-size: 12px; }
+.message { padding: 10px; margin: 0; font-size: 14px; }
+@media (max-width: 790px) {
+  .container { flex: 1; width: auto; }
+}

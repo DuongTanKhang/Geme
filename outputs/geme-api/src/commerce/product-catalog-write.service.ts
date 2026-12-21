@@ -9,6 +9,7 @@ import { CatalogReadService } from "./catalog-read.service.js";
 import { includeProduct } from "./product-read-queries.js";
 import { bangleVariantIssue, enumValue, gemstoneSkuSuffix, isCaratPricing, isWeightBasedProduct, slugify, variantOptionKey } from "./commerce-helpers.js";
 import { usesPhysicalItemInventory } from "./physical-item-inventory.js";
+import { jewelryCategoryForSku } from "./jewelry-category-sku.js";
 
 type Input = Record<string, any>;
 type ProductCatalogWriteHooks = {
@@ -436,6 +437,11 @@ export class ProductCatalogWriteService {
       await this.hooks.assertCategoryAllowsMaterial(this.prisma, data.categoryId, data.materialOptionId, !unchangedAssociation);
     }
     const productCategory = await this.prisma.category.findUnique({ where: { id: data.categoryId }, select: { slug: true } });
+    const expectedJewelryCategory = data.kind === "JEWELRY" ? jewelryCategoryForSku(data.sku) : undefined;
+    if (expectedJewelryCategory && (!existingProduct || Object.hasOwn(input, "categoryId") || Object.hasOwn(input, "sku"))
+      && productCategory?.slug !== expectedJewelryCategory) {
+      throw new BadRequestException(`SKU ${data.sku}: danh mục không khớp quy ước NSSN/NSSP.`);
+    }
     const isBangleProduct = data.kind === "JEWELRY" && productCategory?.slug === "vong-kieng";
     const imageInputs = (Array.isArray(effectiveInput.gallery) ? effectiveInput.gallery : effectiveInput.image ? [effectiveInput.image] : []).filter((url: unknown) => typeof url === "string" && url.length > 0).slice(0, 10) as string[];
     const images = await Promise.all(imageInputs.map((url, index) => url.startsWith("data:image/") ? this.hooks.persistDataImageReference(url, `product-${data.sku}-${index + 1}.webp`, data.name) : url));
@@ -540,14 +546,17 @@ export class ProductCatalogWriteService {
       } else if (shape) {
         throw new BadRequestException("Chỉ sản phẩm thuộc danh mục Vòng Kiềng mới dùng biến thể dáng.");
       }
-      if ((!isBangleProduct || validateBangleStructure) && (!sku || !sku.startsWith(data.sku) || sku.length > 64 || !/^[A-Za-z0-9]+$/.test(sku))) {
+      const supplierFormSku = isBangleProduct && data.sku === "NSBLN" && /^NSB[ORS]LN\d{1,6}S\d{1,2}$/i.test(sku);
+      if ((!isBangleProduct || validateBangleStructure) && (!sku || (!sku.startsWith(data.sku) && !supplierFormSku) || sku.length > 64 || !/^[A-Za-z0-9]+$/.test(sku))) {
         throw new BadRequestException(`SKU biến thể ${quality}${beadSize ? ` · ${beadSize}` : ""} phải là mã chữ/số bắt đầu bằng SKU mẹ ${data.sku}.`);
       }
       if (data.kind === "GEMSTONE" && sku.toLocaleUpperCase("en") !== `${data.sku}${gemstoneSkuSuffix(quality, gemstonePricingMode, beadSize || "", carat || "", gemstoneQuality || "")}`.toLocaleUpperCase("en")) {
         throw new BadRequestException("SKU biến thể đá quý phải khớp dạng cắt và size hoặc carat/chất lượng đã chọn.");
       }
       return {
-        optionKey: variantOptionKey(shape || "", quality, beadSize || "", carat || "", gemstoneQuality || ""),
+        optionKey: isBangleProduct && !shape && (sku.startsWith(data.sku) || supplierFormSku)
+          ? `BANGLE::${supplierFormSku ? sku.match(/^NSB([ORS])LN(\d{1,6})S/i)!.slice(1, 3).join("") : sku.slice(data.sku.length).match(/^(\d{1,6})S\d{1,2}$/i)?.[1] || ""}::${beadSize || ""}`
+          : variantOptionKey(shape || "", quality, beadSize || "", carat || "", gemstoneQuality || ""),
         quality, shape, beadSize, carat, gemstoneQuality, sku,
         imageUrls: savedImageUrls,
         videoUrl,

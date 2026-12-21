@@ -1,4 +1,7 @@
 "use client";
+import ChatgptMeasurementHealth from "./chatgpt-measurement-health";
+import ChatgptConversionsPanel from "./chatgpt-conversions-panel";
+import ChatgptOverviewPanel from "./chatgpt-overview-panel";
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
 import { adminPath } from "../lib/api";
@@ -19,7 +22,7 @@ import { readAdsPages, type CampaignLevel } from "./chatgpt-campaign-utils";
 
 type Request = (path: string, method?: string, body?: unknown) => Promise<any>;
 type Props = { request: Request; canManage: boolean; canManageSensitive: boolean; canManageBilling: boolean };
-type Section = "overview" | "campaigns" | "groups" | "ads" | "products" | "bulk" | "feeds" | "reports" | "conversions" | "audiences" | "account" | "activity";
+type Section = "overview" | "campaigns" | "groups" | "ads" | "products" | "bulk" | "feeds" | "reports" | "conversions" | "audiences" | "account" | "activity" | "business-agent" | "billing";
 type Payload = Record<string, any>;
 type AccountStatus = { configured?: boolean; state?: string; dashboardUrl?: string; account?: Payload | null; error?: string | null; credentialEncryptionConfigured?: boolean; capiKeyStored?: boolean; conversionAutomation?: { configured: boolean; enabled: boolean; pending?: number; stopped?: number; sent?: number; error?: string; recent?: Array<{ orderId: string; attempts: number; nextAttemptAt: string; sentAt?: string | null; stoppedAt?: string | null; lastError?: string | null }> } };
 
@@ -31,9 +34,11 @@ const NAV: Array<{ id: Section; label: string; group: string; mark: string }> = 
   { id: "bulk", label: "Cập nhật hàng loạt", group: "QUẢNG CÁO", mark: "⇧" },
   { id: "feeds", label: "Sản phẩm & danh mục", group: "QUẢNG CÁO", mark: "◇" },
   { id: "reports", label: "Báo cáo hiệu quả", group: "ĐO LƯỜNG", mark: "▥" },
+  { id: "business-agent", label: "Trợ lý doanh nghiệp", group: "ĐO LƯỜNG", mark: "✧" },
   { id: "conversions", label: "Chuyển đổi", group: "ĐO LƯỜNG", mark: "↗" },
   { id: "audiences", label: "Đối tượng khách hàng", group: "ĐO LƯỜNG", mark: "♧" },
   { id: "account", label: "Tài khoản & ngân sách", group: "CÀI ĐẶT", mark: "₫" },
+  { id: "billing", label: "Thanh toán", group: "CÀI ĐẶT", mark: "▤" },
   { id: "activity", label: "Nhật ký hoạt động", group: "CÀI ĐẶT", mark: "≡" },
 ];
 
@@ -46,6 +51,8 @@ const SECTION_META: Record<Section, { title: string; intro: string; path?: strin
   bulk: { title: "Cập nhật hàng loạt", intro: "Theo dõi một đợt cập nhật nhiều chiến dịch, nhóm quảng cáo hoặc mẫu quảng cáo cùng lúc." },
   feeds: { title: "Sản phẩm & danh mục", intro: "Quản lý nguồn sản phẩm, thiết lập nguồn và kiểm tra các sản phẩm được gửi đi.", path: "feeds" },
   reports: { title: "Báo cáo hiệu quả", intro: "Xem hiệu quả theo chiến dịch, sản phẩm, nền tảng và các kết quả chuyển đổi." },
+  "business-agent": { title: "Trợ lý doanh nghiệp", intro: "Theo dõi mức độ thương hiệu xuất hiện trong hội thoại ChatGPT." },
+  billing: { title: "Thanh toán", intro: "Kiểm tra thiết lập thanh toán và truy cập chứng từ trong Ads Manager." },
   conversions: { title: "Chuyển đổi", intro: "Thiết lập nguồn theo dõi, sự kiện chuyển đổi và kiểm tra việc nhận dữ liệu.", path: "conversions/pixels" },
   audiences: { title: "Đối tượng khách hàng", intro: "Quản lý nhóm đối tượng được phép sử dụng cho quảng cáo. Tải dữ liệu khách hàng chỉ khi có căn cứ và quyền phù hợp.", path: "custom_audiences" },
   account: { title: "Tài khoản & ngân sách", intro: "Xem thông tin tài khoản và đặt giới hạn chi tiêu có xác nhận.", path: "ad_account" },
@@ -142,6 +149,7 @@ export default function ChatgptAdsWorkspace({ request, canManage, canManageSensi
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [updatedAt, setUpdatedAt] = useState("");
+  const [conversionRefresh, setConversionRefresh] = useState(0);
   const [modal, setModal] = useState<"campaign" | "campaign-edit" | "group" | "group-edit" | "ad" | "ad-edit" | "feed" | "feed-edit" | "feed-product-edit" | "feed-sftp" | "pixel" | "pixel-edit" | "conversion" | "audience" | "audience-merge" | "budget" | "brand" | "spend-window" | "spend-window-edit" | "audience-members" | "capi-key" | "capi-send" | null>(null);
   const [draft, setDraft] = useState<Payload>({});
   const [adPreview, setAdPreview] = useState<{ id: string; name: string } | null>(null);
@@ -188,25 +196,25 @@ export default function ChatgptAdsWorkspace({ request, canManage, canManageSensi
   const loadSection = useCallback(async (target: Section, options: { quiet?: boolean } = {}) => {
     const version = ++sectionLoadVersion.current;
     const current = () => version === sectionLoadVersion.current;
+    if (target === "conversions") {
+      setConversionRefresh((n) => n + 1);
+      setUpdatedAt(new Date().toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" }));
+      setBusy(false);
+      return;
+    }
     if (target === "overview") {
       if (!options.quiet) setBusy(true);
       setError(""); setNotice("");
       try {
-        const [accountResult, insightsResult] = await Promise.allSettled([
-          call("read", "GET", "ad_account"),
-          call("read", "GET", "ad_account/insights", undefined, { aggregation_level: "ad_account", time_granularity: "daily", "time_ranges[]": [JSON.stringify({ type: "date_range", since: dateDaysAgo(30), until: dateYesterday(), timezone: String(account?.timezone || "Asia/Ho_Chi_Minh") })], "fields[]": insightFields("ad_account"), limit: 100 }),
-        ]);
+        const accountResult = await call("read", "GET", "ad_account");
         if (!current()) return;
-        if (accountResult.status === "fulfilled") { const value = unwrapAccount(accountResult.value); setAccount(value); setSecondaryRows(asRows(value)); }
-        else { setAccount(null); throw accountResult.reason; }
-        if (insightsResult.status === "fulfilled") setRows(listFrom(insightsResult.value, ["data", "insights"]));
-        else setRows([]);
+        const value = unwrapAccount(accountResult); setAccount(value); setSecondaryRows(asRows(value));
         setUpdatedAt(new Date().toLocaleString("vi-VN", { dateStyle: "short", timeStyle: "short" }));
       } catch (reason) { if (current()) setError(messageOf(reason, "Không tải được thông tin tài khoản quảng cáo.")); }
       finally { if (current()) setBusy(false); }
       return;
     }
-    if (!SECTION_META[target].path) { setBusy(false); return; }
+    if (!SECTION_META[target].path) { setBusy(false); setError(""); setNotice(""); setSelected(null); return; }
      if (!options.quiet) { setBusy(true); setError(""); setNotice(""); setRows([]); setSecondaryRows([]); setRelatedRows([]); setRelatedKind(""); setFeedPage(null); setSelected(null); }
     try {
       const path = SECTION_META[target].path!;
@@ -214,15 +222,14 @@ export default function ChatgptAdsWorkspace({ request, canManage, canManageSensi
         ["campaigns", "groups", "ads"].includes(target)
           ? readManagerList(path).then((data) => ({ data }))
           : call("read", "GET", path, undefined, { limit: 100 }),
-        target === "conversions" ? call("read", "GET", "conversions/event_settings", undefined, { limit: 100 }).catch(() => null)
-          : target === "feeds" ? call("read", "GET", "feeds/uploads", undefined, { limit: 50 }).catch(() => null)
+        target === "feeds" ? call("read", "GET", "feeds/uploads", undefined, { limit: 50 }).catch(() => null)
           : target === "account" ? call("read", "GET", "ad_account/spend_limit_windows", undefined, { limit: 50 }).catch(() => null)
           : Promise.resolve(null),
       ]);
       if (!current()) return;
       if (target === "account") setAccount(unwrapAccount(main));
       setRows(target === "account" ? [] : asRows(main, [path.split("/").at(-1)!]));
-      setSecondaryRows(secondary ? asRows(secondary, target === "conversions" ? ["event_settings"] : target === "feeds" ? ["uploads"] : target === "account" ? ["spend_limit_windows"] : ["events"]) : []);
+      setSecondaryRows(secondary ? asRows(secondary, target === "feeds" ? ["uploads"] : target === "account" ? ["spend_limit_windows"] : ["events"]) : []);
       if (target === "groups" || target === "ads") {
         const parents = await readManagerList(target === "groups" ? "campaigns" : "ad_groups");
         if (!current()) return;
@@ -310,7 +317,9 @@ export default function ChatgptAdsWorkspace({ request, canManage, canManageSensi
       const result = await call("manage", method, path, body, undefined, pending?.key);
       if (/^feeds\/[^/]+\/products$/.test(path) && result?.accepted !== true) throw new Error("OpenAI chưa xác nhận tiếp nhận cập nhật sản phẩm.");
       if (pending) pendingRequests.current.delete(pending.fingerprint);
-      setNotice(success);
+      setNotice(/^conversions\/pixels\/[^/]+$/.test(path) && result?.pixel_config_publication === "pending"
+        ? "Đã lưu cài đặt nhưng cấu hình Pixel chưa được xuất bản. Hãy mở lại cài đặt và lưu cùng lựa chọn để thử lại."
+        : success);
       setModal(null); setSelected(null);
       await loadSection(section, { quiet: true });
     } catch (reason) { setError(messageOf(reason, "ChatGPT Ads chưa nhận thay đổi.")); }
@@ -439,14 +448,19 @@ export default function ChatgptAdsWorkspace({ request, canManage, canManageSensi
         await loadSection(section, { quiet: true });
         setBusy(false);
       } else if (modal === "pixel") {
+        if (!sensitiveWritable) throw new Error("Bạn chưa có quyền tạo nguồn theo dõi.");
         const name = get("name"); if (name.length < 3) throw new Error("Nhập tên nguồn theo dõi từ 3 ký tự.");
+        if (!window.confirm("Tạo nguồn website? OpenAI mặc định bật đối sánh nâng cao tự động cho nguồn mới. Hãy kiểm tra căn cứ sử dụng dữ liệu khách trước khi tiếp tục.")) return;
         await submitAction("POST", "conversions/pixels", { client_type: "web", name }, "Đã tạo nguồn theo dõi. Sao chép Pixel ID từ kết quả của ChatGPT Ads.");
       } else if (modal === "pixel-edit") {
-        const id = String(draft.id || draft.source_id || ""); const name = get("name");
-        if (!id || name.length < 3) throw new Error("Tên nguồn theo dõi cần ít nhất 3 ký tự.");
-        await submitAction("POST", `conversions/pixels/${encodeURIComponent(id)}`, { name }, "Đã cập nhật nguồn theo dõi.");
+        if (!sensitiveWritable) throw new Error("Bạn chưa có quyền thay đổi cài đặt đối sánh.");
+        const id = String(draft.pixel_id || "");
+        if (!id) throw new Error("Chưa xác định được mã Pixel.");
+        const enabled = get("advanced_matching") === "true";
+        if (!window.confirm("Xác nhận thay đổi đối sánh nâng cao cho nguồn website này?")) return;
+        await submitAction("POST", `conversions/pixels/${encodeURIComponent(id)}`, { automatic_advanced_matching_enabled: enabled }, "Đã gửi cài đặt đối sánh nâng cao. Kiểm tra trạng thái nguồn sau khi tải lại.");
       } else if (modal === "conversion") {
-        const sourceIds = get("source_ids").split(/[\s,;]+/).filter(Boolean); const eventType = get("event_type"); const name = get("name"); const customEventName = get("custom_event_name");
+        const sourceIds = form.getAll("source_ids").map(String).filter(Boolean); const eventType = get("event_type"); const name = get("name"); const customEventName = get("custom_event_name");
         if (!name || !eventType || !sourceIds.length || (eventType === "custom" && !customEventName)) throw new Error("Nhập tên, loại sự kiện, mã nguồn và tên sự kiện riêng nếu chọn loại riêng.");
         await submitAction("POST", "conversions/event_settings", { name, event_type: eventType, source_ids: sourceIds, attribution_window_days: Number(get("attribution_window_days") || 30), ...(eventType === "custom" ? { custom_event_name: customEventName } : {}) }, "Đã tạo định nghĩa chuyển đổi.");
       } else if (modal === "audience") {
@@ -749,7 +763,7 @@ export default function ChatgptAdsWorkspace({ request, canManage, canManageSensi
     <div className={styles.layout}>
       <aside className={styles.sidebar}>{tabGroups.map((group) => <div className={styles.navGroup} key={group.group}><span>{group.group}</span>{group.items.map((item) => <button key={item.id} type="button" className={section === item.id ? styles.activeNav : ""} onClick={() => { setSection(item.id); setSelected(null); setOneTimeSftp(null); }}><i>{item.mark}</i>{item.label}</button>)}</div>)}<div className={styles.sideFoot}><span>Quyền tài khoản</span><strong>{canManage ? "Quản lý" : "Chỉ xem"}</strong><small>Thao tác nâng cao cần quyền riêng</small></div></aside>
       <main className={styles.main}>
-        <div className={styles.pageHeading}><div><span className={styles.eyebrow}>QUẢNG CÁO · GEME</span><h1>{headerTitle}</h1><p>{SECTION_META[section].intro}</p></div><div className={styles.pageTools}>{section !== "overview" && section !== "bulk" && section !== "products" && <button type="button" onClick={() => void loadSection(section)} disabled={busy}>{busy ? "Đang tải…" : "Làm mới dữ liệu"}</button>}</div></div>
+        <div className={styles.pageHeading}><div><span className={styles.eyebrow}>QUẢNG CÁO · GEME</span><h1>{headerTitle}</h1><p>{SECTION_META[section].intro}</p></div><div className={styles.pageTools}>{!["overview", "bulk", "products", "reports", "business-agent", "billing"].includes(section) && <button type="button" onClick={() => void loadSection(section)} disabled={busy}>{busy ? "Đang tải…" : "Làm mới dữ liệu"}</button>}</div></div>
         {!status?.configured && !statusBusy && <div className={styles.setupNotice}><div>!</div><span><strong>Máy chủ chưa có khóa kết nối ChatGPT Ads</strong><p>Khóa được lưu trong cấu hình máy chủ, không nhập hoặc hiển thị ở trang Admin. Khi đã cấu hình xong, bấm Làm mới để kiểm tra.</p><small>Liên hệ quản trị hệ thống để hoàn tất biến OPENAI_ADS_API_KEY.</small></span></div>}
         {status?.state === "connection_error" && <div className={styles.errorBox} role="alert"><strong>Không kết nối được tài khoản ChatGPT Ads</strong><p>{status.error || "Kiểm tra khóa, quyền API và trạng thái tài khoản."}</p><button type="button" onClick={() => void loadStatus()}>Thử kết nối lại</button></div>}
         {error && <div className={styles.errorBox} role="alert"><strong>Chưa hoàn tất được thao tác</strong><p>{error}</p><small>Thông tin lỗi từ OpenAI được giữ để quản trị viên có thể xác định nguyên nhân.</small></div>}
@@ -757,9 +771,10 @@ export default function ChatgptAdsWorkspace({ request, canManage, canManageSensi
         {oneTimeSftp && <div className={styles.oneTimeSecret} role="status"><strong>Thông tin SFTP · chỉ hiển thị lần này</strong><span>Địa chỉ kết nối</span><code>{text(oneTimeSftp.connectionUri)}</code>{oneTimeSftp.oneTimePassword && <><span>Mật khẩu một lần</span><code>{text(oneTimeSftp.oneTimePassword)}</code></>}<small>Lưu thông tin vào nơi an toàn trước khi rời trang. GEME không lưu mật khẩu này.</small><button type="button" onClick={() => setOneTimeSftp(null)}>Đã lưu, ẩn thông tin</button></div>}
 
         {section === "overview" && <>
-          <div className={styles.summaryGrid}><article><span>Kết nối tài khoản</span><strong>{status?.state === "connected" ? "Đã sẵn sàng" : status?.configured ? "Đang kiểm tra" : "Chưa thiết lập"}</strong><small>{account?.name || account?.brand_name || "ChatGPT Ads GEME"}</small></article><article><span>Tình trạng chiến dịch</span><strong>{account?.status ? humanize(String(account.status)) : rows.length ? "Có dữ liệu" : "—"}</strong><small>{account?.review?.status ? `Xét duyệt: ${humanize(String(account.review.status))}` : "Trạng thái do OpenAI Ads cung cấp"}</small></article><article><span>Tiền tệ tài khoản</span><strong>{currency}</strong><small>Ngân sách sẽ dùng đơn vị tiền tệ cài trong Ads Manager</small></article><article><span>Khóa đo lường chuyển đổi</span><strong>{status?.capiKeyStored ? "Đã lưu an toàn" : "Chưa tạo"}</strong><small>{status?.credentialEncryptionConfigured ? "Mã hóa và chỉ dùng ở máy chủ" : "Cần khóa mã hóa máy chủ để lưu"}</small></article></div>
+          {status?.state === "connection_error" && <div role="alert" className={styles.setupNotice}><span><strong>Không xác minh được kết nối ChatGPT Ads</strong><p>{status.error || "Kiểm tra khóa API và quyền tài khoản trên máy chủ."}</p></span></div>}
+          <div className={styles.summaryGrid}><article><span>Kết nối tài khoản</span><strong>{status?.state === "connected" ? "Đã sẵn sàng" : status?.state === "connection_error" ? "Kết nối lỗi" : status?.configured ? "Đang kiểm tra" : "Chưa thiết lập"}</strong><small>{account?.name || account?.brand_name || "ChatGPT Ads GEME"}</small></article><article><span>Tình trạng chiến dịch</span><strong>{account?.status ? humanize(String(account.status)) : rows.length ? "Có dữ liệu" : "—"}</strong><small>{account?.review?.status ? `Xét duyệt: ${humanize(String(account.review.status))}` : "Trạng thái do OpenAI Ads cung cấp"}</small></article><article><span>Tiền tệ tài khoản</span><strong>{currency}</strong><small>Ngân sách sẽ dùng đơn vị tiền tệ cài trong Ads Manager</small></article><article><span>Khóa đo lường chuyển đổi</span><strong>{status?.capiKeyStored ? "Đã lưu an toàn" : "Chưa tạo"}</strong><small>{status?.credentialEncryptionConfigured ? "Mã hóa và chỉ dùng ở máy chủ" : "Cần khóa mã hóa máy chủ để lưu"}</small></article></div>
           <div className={styles.actionGrid}>{NAV.filter((item) => item.id !== "overview").map((item) => <button type="button" key={item.id} onClick={() => setSection(item.id)} className={styles.actionCard}><span>{item.mark}</span><strong>{item.label}</strong><small>{SECTION_META[item.id].intro}</small><i>Mở mục →</i></button>)}</div>
-          <section className={styles.panel}><header className={styles.panelHeader}><div><h2>Hiệu quả tài khoản</h2><p>Số liệu tổng hợp trong 30 ngày gần nhất theo múi giờ tài khoản.</p></div><button type="button" onClick={() => void loadInsights()} disabled={!status?.configured || busy}>{busy ? "Đang tải…" : "Xem báo cáo"}</button></header>{rows.length ? renderTable(rows, "activity") : <div className={styles.emptyState}><strong>{busy ? "Đang tải báo cáo…" : "Chưa có số liệu báo cáo"}</strong><p>Kiểm tra kết nối hoặc xem báo cáo sau khi tài khoản có hoạt động.</p></div>}</section>
+          {status?.configured && <ChatgptOverviewPanel read={readReports} timezone={String(account?.timezone || "UTC")} currency={currency}/>}
           <section className={styles.infoPanel}><h2>Những gì GEME có thể quản lý</h2><p>Chiến dịch, nhóm quảng cáo, mẫu quảng cáo và hình ảnh; nguồn sản phẩm; pixel và sự kiện chuyển đổi; nhóm đối tượng khách hàng; giới hạn chi tiêu; báo cáo và nhật ký hoạt động. Một số tính năng chỉ dùng được khi OpenAI bật quyền cho tài khoản.</p><a href="https://developers.openai.com/ads/reference/overview" target="_blank" rel="noreferrer">Xem danh mục API chính thức ↗</a></section>
         </>}
 
@@ -795,6 +810,27 @@ export default function ChatgptAdsWorkspace({ request, canManage, canManageSensi
         />}
         {section === "products" && status?.configured && <ChatgptAdsProducts read={readReports} navigate={(next) => { setSection(next); setSelected(null); }}/>}
         {section === "reports" && status?.configured && <ChatgptAdsReports read={readReports} timezone={String(account?.timezone || "UTC")} currency={currency}/>}
+        {section === "business-agent" && <>
+          <section className={styles.infoPanel}><h2>Thiết lập trợ lý doanh nghiệp</h2>
+            <p>Để nhận diện thương hiệu và cấu hình trợ lý trong ChatGPT, mở mục Trợ lý doanh nghiệp trong Ads Manager và hoàn tất xác minh quyền đại diện.</p>
+            <a href="https://ads.openai.com/" target="_blank" rel="noreferrer">Mở Ads Manager ↗</a>
+            <small>GEME hiển thị báo cáo hội thoại qua API được cấp quyền. Việc tạo và xác minh trợ lý hiện thực hiện trên Ads Manager.</small>
+          </section>
+          {status?.configured && <ChatgptAdsReports read={readReports} timezone={String(account?.timezone || "UTC")} currency={currency} initialReport="agent"/>}
+        </>}
+        {section === "billing" && <section className={styles.infoPanel}><h2>Thanh toán và chứng từ</h2>
+          <p>Kiểm tra phương thức thanh toán, giao dịch và chứng từ trong mục Billing của Ads Manager. GEME chưa có API công khai để thay đổi thẻ hoặc tải chứng từ.</p>
+          <div className={styles.panelActions}><a href="https://ads.openai.com/" target="_blank" rel="noreferrer">Mở Ads Manager ↗</a>
+            <button type="button" onClick={() => setSection("account")}>Quản lý giới hạn chi tiêu</button></div>
+          <small>Để xem hoặc sửa thông tin thanh toán, tài khoản OpenAI đang đăng nhập cần có quyền tương ứng trên nền tảng.</small>
+        </section>}
+        {section === "conversions" && status?.configured && <ChatgptConversionsPanel read={readReports} refreshKey={String(conversionRefresh)}
+          writable={writable} sensitiveWritable={sensitiveWritable}
+          createSource={() => openModal("pixel")} createDefinition={(sources) => openModal("conversion", { availableSources: sources })}
+          editSource={(row) => openModal("pixel-edit", row)} sendEvent={() => openModal("capi-send")}
+          createKey={() => openModal("capi-key", { name: "GEME server conversion key" })}
+          needsKey={Boolean(status?.credentialEncryptionConfigured && !status.capiKeyStored)}/>}
+        {section === "conversions" && <ChatgptMeasurementHealth request={request}/>}
         {section === "conversions" && <section className={styles.infoPanel}><h2>Đồng bộ đơn đã thanh toán</h2>
           <p>{status?.conversionAutomation?.configured ? "Đã bật cấu hình tự động. Chỉ gửi đơn website đã thanh toán, có sự đồng ý của khách." : "Chưa bật tự động gửi. Cần cấu hình Pixel, ngày bắt đầu, URL HTTPS, khóa Conversions API và lựa chọn đồng ý trên website."}</p>
           {status?.conversionAutomation?.error && <p role="alert">{status.conversionAutomation.error}</p>}
@@ -805,7 +841,7 @@ export default function ChatgptAdsWorkspace({ request, canManage, canManageSensi
             </tbody></table></div></details>}
           <small>GEME dùng cùng mã sự kiện khi thử lại. Đơn đã hủy hoặc hoàn tiền sẽ được bỏ qua trước khi gửi.</small>
         </section>}
-        {section !== "overview" && section !== "bulk" && section !== "reports" && section !== "products" && !["campaigns", "groups", "ads"].includes(section) && <section className={styles.panel}>
+        {section !== "overview" && section !== "bulk" && section !== "reports" && section !== "products" && !["campaigns", "groups", "ads", "conversions", "business-agent", "billing"].includes(section) && <section className={styles.panel}>
           <header className={styles.panelHeader}><div><h2>{headerTitle}</h2><p>{updatedAt ? `Cập nhật ${updatedAt}` : "Dữ liệu được đọc trực tiếp từ tài khoản quảng cáo."}</p></div><div className={styles.panelActions}>
             {section === "campaigns" && actionButton("Tạo chiến dịch tạm dừng", "campaign")}
             {section === "groups" && actionButton("Tạo nhóm quảng cáo", "group")}
@@ -943,8 +979,11 @@ function FormFields({ modal, rows, selected, currency, timezone, fileId, uploadi
     </>}
 
     {modal === "pixel" && <>{labelForModal("Tên nguồn theo dõi", "name", "text", true, "Website GEME") }<div className={styles.fieldHelp}>OpenAI sẽ tạo mã Pixel ID. Sau đó cần cài Pixel lên website hoặc gửi sự kiện qua Conversions API.</div></>}
-    {modal === "pixel-edit" && labelForModal("Tên nguồn theo dõi", "name", "text", true)}
-    {modal === "conversion" && <>{labelForModal("Tên chuyển đổi", "name", "text", true, "Đơn hàng GEME") }<label className={styles.formField}><span>Loại sự kiện</span><select name="event_type" defaultValue="order_created"><option value="order_created">Đơn hàng hoàn tất</option><option value="checkout_started">Bắt đầu thanh toán</option><option value="contents_viewed">Xem sản phẩm/nội dung</option><option value="page_viewed">Xem trang</option><option value="items_added">Thêm sản phẩm</option><option value="lead_created">Khách hàng tiềm năng</option><option value="registration_completed">Hoàn tất đăng ký</option><option value="appointment_scheduled">Đặt lịch tư vấn</option><option value="subscription_created">Đăng ký trả phí</option><option value="trial_started">Bắt đầu dùng thử</option><option value="custom">Sự kiện riêng</option></select></label>{labelForModal("Tên sự kiện riêng (chỉ khi chọn sự kiện riêng)", "custom_event_name", "text", false, "Ví dụ: gem_product_inquiry")}{labelForModal("Mã nguồn theo dõi (source ID)", "source_ids", "text", true, "Nhập source ID, có thể phân cách bằng dấu phẩy")}{labelForModal("Cửa sổ ghi nhận (ngày)", "attribution_window_days", "number", true, "30")}<div className={styles.fieldHelp}>Với sự kiện riêng, nhập tên sự kiện theo yêu cầu OpenAI trước khi gửi dữ liệu.</div></>}
+    {modal === "pixel-edit" && <><div className={styles.fieldStatic}><span>Nguồn website</span><strong>{String(draft.name || draft.pixel_id || "—")}</strong></div>
+      <label className={styles.formField}><span>Đối sánh nâng cao tự động</span><select name="advanced_matching" defaultValue={String(draft.automatic_advanced_matching_enabled === true)}>
+        <option value="false">Tắt</option><option value="true">Bật</option></select></label>
+      <div className={styles.fieldHelp}>Tính năng phụ thuộc quyền tài khoản và lựa chọn quyền riêng tư của khách. OpenAI áp dụng cho nguồn Pixel này.</div></>}
+    {modal === "conversion" && <>{labelForModal("Tên chuyển đổi", "name", "text", true, "Đơn hàng GEME") }<label className={styles.formField}><span>Loại sự kiện</span><select name="event_type" defaultValue="order_created"><option value="order_created">Đơn hàng hoàn tất</option><option value="checkout_started">Bắt đầu thanh toán</option><option value="contents_viewed">Xem sản phẩm/nội dung</option><option value="page_viewed">Xem trang</option><option value="items_added">Thêm sản phẩm</option><option value="lead_created">Khách hàng tiềm năng</option><option value="registration_completed">Hoàn tất đăng ký</option><option value="appointment_scheduled">Đặt lịch tư vấn</option><option value="subscription_created">Đăng ký trả phí</option><option value="trial_started">Bắt đầu dùng thử</option><option value="custom">Sự kiện riêng</option></select></label>{labelForModal("Tên sự kiện riêng (chỉ khi chọn sự kiện riêng)", "custom_event_name", "text", false, "Ví dụ: gem_product_inquiry")}<label className={styles.formField}><span>Nguồn theo dõi</span><select name="source_ids" multiple required size={Math.min(5, Math.max(2, (draft.availableSources || []).length))}>{(draft.availableSources || []).map((source: Payload) => <option key={String(source.id)} value={String(source.id)}>{String(source.name || source.id)}</option>)}</select><small>Chọn một hoặc nhiều nguồn. Giữ Ctrl để chọn nhiều nguồn.</small></label>{labelForModal("Cửa sổ ghi nhận (ngày)", "attribution_window_days", "number", true, "30")}<div className={styles.fieldHelp}>Với sự kiện riêng, nhập tên sự kiện theo yêu cầu OpenAI trước khi gửi dữ liệu.</div></>}
     {modal === "audience" && <>{labelForModal("Tên nhóm đối tượng", "name", "text", true, "Khách hàng GEME") }{labelForModal("Mô tả", "description", "text", false, "Mục đích sử dụng nhóm") }<label className={styles.formField}><span>Loại dữ liệu trong tệp</span><select name="identifier_type" defaultValue="email"><option value="email">Email</option><option value="phone">Số điện thoại</option><option value="email_sha256">Email đã mã hóa SHA-256</option><option value="phone_number_sha256">Số điện thoại đã mã hóa SHA-256</option></select></label><label className={`${styles.formField} ${styles.wideField}`}><span>Tệp khách hàng (CSV/TXT, tối đa 20 MB)</span><input type="file" accept=".csv,.txt,text/csv,text/plain" onChange={(event) => uploadFile(event, true)} disabled={uploading}/><small>{fileId ? `Đã tải tệp ${String(draft.filename || "")} (mã ${fileId})` : "Chỉ tải tệp khi đã có quyền sử dụng dữ liệu."}</small></label></>}
     {modal === "audience-merge" && <>{labelForModal("Tên nhóm mới sau khi gộp", "name", "text", true, "Khách hàng GEME") }<label className={`${styles.formField} ${styles.wideField}`}><span>Chọn từ 2 đến 64 nhóm</span><select name="custom_audience_ids" multiple required size={Math.min(8, Math.max(3, rows.length))}>{rows.map((row) => <option key={recordId(row)} value={recordId(row)}>{text(row.name || recordId(row))} · {recordId(row)}</option>)}</select><small>Giữ Ctrl để chọn nhiều nhóm. Nhóm gốc sẽ không bị xóa.</small></label></>}
     {modal === "budget" && <><div className={styles.fieldHelp}>Giới hạn này được gửi đến tài khoản quảng cáo. Hãy chọn số tiền phù hợp với ngân sách GEME.</div>{labelForModal(`Giới hạn chi tiêu mỗi ngày (${currency})`, "daily_spend_limit", "number", true, "Nhập số tiền")}</>}
@@ -962,7 +1001,7 @@ function modalTitle(modal: ChatgptAdsWorkspaceModal) { return ({ campaign: "Tạ
 function messageOf(reason: unknown, fallback: string) { return reason instanceof Error && reason.message ? reason.message : fallback; }
 function firstValue(row: Payload, target: Section) { const keys = target === "campaigns" ? ["name"] : target === "groups" ? ["name"] : target === "ads" ? ["name", "creative.title", "title"] : target === "feeds" ? ["name"] : target === "conversions" ? ["name", "pixel_id", "id"] : target === "audiences" ? ["name"] : target === "activity" ? ["action", "event", "actor", "resource_name"] : ["name", "brand_name", "id"]; return getNested(row, keys.find((key) => getNested(row, key) != null) || "id"); }
 function getNested(row: Payload, key: string): any { return key.split(".").reduce((value, part) => value && typeof value === "object" ? value[part] : undefined, row); }
-function columnKeys(rows: Payload[], target: Section) { const preference: Record<Section, string[]> = { bulk: [], reports: [], products: [], overview: ["start_time", "end_time", "impressions", "clicks", "spend", "conversions"], campaigns: ["status", "objective", "bidding_type", "budget", "start_time", "end_time"], groups: ["campaign_id", "status", "bidding_config", "description"], ads: ["status", "review_status", "creative", "updated_at"], feeds: ["countries", "updated_at", "status"], conversions: ["client_type", "pixel_id", "event_type", "attribution_window_days", "archived"], audiences: ["status", "matched_user_count_range", "uploaded_identifier_count_range", "membership_revision"], account: ["status", "currency_code", "timezone", "daily_spend_limit"], activity: ["created_at", "actor", "action", "resource_name"], };
+function columnKeys(rows: Payload[], target: Section) { const preference: Record<Section, string[]> = { "business-agent": [], billing: [], bulk: [], reports: [], products: [], overview: ["start_time", "end_time", "impressions", "clicks", "spend", "conversions"], campaigns: ["status", "objective", "bidding_type", "budget", "start_time", "end_time"], groups: ["campaign_id", "status", "bidding_config", "description"], ads: ["status", "review_status", "creative", "updated_at"], feeds: ["countries", "updated_at", "status"], conversions: ["client_type", "pixel_id", "event_type", "attribution_window_days", "archived"], audiences: ["status", "matched_user_count_range", "uploaded_identifier_count_range", "membership_revision"], account: ["status", "currency_code", "timezone", "daily_spend_limit"], activity: ["created_at", "actor", "action", "resource_name"], };
   const keys = [...new Set(rows.flatMap((row) => Object.keys(row)))].filter((key) => !/id|name|secret|token|password|credential|api_key|creative|targeting|bidding_config/i.test(key));
   const picked = preference[target].filter((key) => keys.includes(key));
   return (picked.length ? picked : keys).slice(0, 4);

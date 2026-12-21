@@ -4,6 +4,7 @@ import { AdminAuthService } from "../admin-auth/admin-auth.service.js";
 import { AdminPermissionService, RequireAdminPermissions, type AdminPermission } from "../admin-auth/admin-permissions.js";
 import type { AdminIdentity } from "../admin-auth/admin-auth.service.js";
 import { CommerceService } from "./commerce.service.js";
+import { AdminGlobalSearchService } from "./admin-global-search.service.js";
 import { InventoryReadService } from "./inventory-read.service.js";
 import { onlineOrderInput, onlineOrderQuoteInput } from "./online-order-input.js";
 import { MediaAssetsService } from "../media/media-assets.service.js";
@@ -24,7 +25,9 @@ const admin = (...permissions: AdminPermission[]) => permissions.length
 
 @Controller()
 export class CommerceController {
-  constructor(private readonly commerce: CommerceService, private readonly adminAuth: AdminAuthService, private readonly adminPermissions: AdminPermissionService, private readonly mediaStore: MediaAssetsService, private readonly sepayBankAccount: SePayBankAccountService, private readonly loyalty: LoyaltyService, private readonly inventoryRead: InventoryReadService, private readonly operations: OperationsService, private readonly productReviews: ProductReviewsService) {}
+  @Get("admin/search") @admin() @Header("Cache-Control", "no-store")
+  globalSearch(@Req() request: AdminRequest, @Query("q") q?: string) { return this.globalSearchService.search(request.adminIdentity, q); }
+  constructor(private readonly commerce: CommerceService, private readonly adminAuth: AdminAuthService, private readonly adminPermissions: AdminPermissionService, private readonly mediaStore: MediaAssetsService, private readonly sepayBankAccount: SePayBankAccountService, private readonly loyalty: LoyaltyService, private readonly inventoryRead: InventoryReadService, private readonly operations: OperationsService, private readonly productReviews: ProductReviewsService, private readonly globalSearchService: AdminGlobalSearchService) {}
 
   @Get("categories/public")
   @Header("Cache-Control", "no-store")
@@ -151,9 +154,11 @@ export class CommerceController {
   @Get("inventory") @admin("inventory.read") inventory() { return this.inventoryRead.inventory(); }
   @Get("inventory/movements") @admin("inventory.read") inventoryMovements(@Query("limit") limit?: string) { return this.inventoryRead.inventoryMovements(limit); }
   @Get("inventory/sku-rules") @admin("inventory.read") inventorySkuRules() { return this.inventoryRead.inventorySkuRules(); }
+  @Get("inventory/gemstone-cut-rules") @admin("inventory.read") gemstoneCutRules() { return this.commerce.gemstoneCutRules(); }
+  @Patch("inventory/gemstone-cut-rules") @admin("inventory.write") saveGemstoneCutRules(@Req() request: AdminRequest, @Body() body: Record<string, any>) { return this.commerce.saveGemstoneCutRules(body, request.adminIdentity); }
   @Get("inventory/spheres/catalog") @admin("inventory.read") sphereInventoryCatalog() { return this.inventoryRead.sphereInventoryCatalog(); }
   @Patch("inventory/sku-rules") @admin("inventory.write") saveInventorySkuRules(@Body() body: Record<string, any>) { return this.commerce.saveInventorySkuRules(body); }
-  @Get("inventory/sku-next") @admin("inventory.read") nextInventorySku(@Query("categoryId") categoryId?: string, @Query("materialOptionId") materialOptionId?: string, @Query("sequence") sequence?: string, @Query("bangleShape") bangleShape?: string, @Query("bangleQuality") bangleQuality?: string, @Query("bangleSizeMm") bangleSizeMm?: string) { return this.commerce.nextInventorySku(categoryId || "", materialOptionId, sequence, { bangleShape, bangleQuality, bangleSizeMm }); }
+  @Get("inventory/sku-next") @admin("inventory.read") nextInventorySku(@Query("categoryId") categoryId?: string, @Query("materialOptionId") materialOptionId?: string, @Query("sequence") sequence?: string, @Query("bangleShape") bangleShape?: string, @Query("bangleQuality") bangleQuality?: string, @Query("bangleSizeMm") bangleSizeMm?: string, @Query("autoSequence") autoSequence?: string, @Query("standaloneJadeSku") standaloneJadeSku?: string) { return this.commerce.nextInventorySku(categoryId || "", materialOptionId, sequence, { bangleShape, bangleQuality, bangleSizeMm, autoSequence, standaloneJadeSku }); }
   @Get("inventory/receipts/next-number") @admin("inventory.read") nextInventoryReceiptNumber(@Query("date") date?: string) { return this.commerce.nextInventoryReceiptNumber(date); }
   @Get("inventory/receipts") @admin("inventory.read") inventoryReceipts(@Query("limit") limit?: string) { return this.commerce.inventoryReceipts(limit); }
   @Get("inventory/receipts/:id") @admin("inventory.read") inventoryReceipt(@Param("id") id: string) { return this.commerce.inventoryReceipt(id); }

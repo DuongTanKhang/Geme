@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { usesPhysicalItemInventory } from "./physical-item-inventory.js";
 import { findInventoryStockIssues } from "./stock-reconciliation.js";
+import { chainDisplayName, groupChainDisplayProducts } from "./chain-inventory-display.js";
 
 @Injectable()
 export class InventoryReadService {
@@ -20,6 +21,14 @@ export class InventoryReadService {
           status: true,
           stock: true,
           stockKg: true,
+          stockCarat: true,
+          gemstoneCutCode: true,
+          gemstoneSize: true,
+          gemstoneQuality: true,
+          chainParentSku: true,
+          chainSizeMm: true,
+          chainQuality: true,
+          chainBeadShape: true,
           minimumStock: true,
           price: true,
           kind: true,
@@ -100,6 +109,7 @@ export class InventoryReadService {
         reservedStock: reservedByProduct.get(product.id) || 0,
         onHandStock: (product.variants.length ? product.variants.reduce((sum, variant) => sum + variant.stock, 0) : product.stock) + (reservedByProduct.get(product.id) || 0),
         stockKg: Number(product.stockKg) || 0,
+        stockCarat: product.stockCarat == null ? null : Number(product.stockCarat),
         availableStockKg: Number(product.stockKg) || 0,
         reservedStockKg: reservedKgByProduct.get(product.id) || 0,
         onHandStockKg: (Number(product.stockKg) || 0) + (reservedKgByProduct.get(product.id) || 0),
@@ -134,6 +144,7 @@ export class InventoryReadService {
       ? product.gemstoneType?.name || product.materialOption?.name || ""
       : product.sphereStoneType?.name || (product.materialOption?.kind === "STONE" ? product.materialOption.name : "");
     const statusOf = (product: any) => {
+      if (product.stockCarat != null) return Number(product.stockCarat) > 0 ? "Còn hàng" : "Hết hàng";
       if (usesPhysicalItemInventory(product)) return Number(product.stock) <= 0 || Number(product.stockKg) <= 0 ? "Hết hàng" : "Còn hàng";
       if (Number(product.stock) <= 0) return "Hết hàng";
       return Number(product.stock) <= Number(product.minimumStock) ? "Sắp hết" : "Còn hàng";
@@ -154,6 +165,8 @@ export class InventoryReadService {
     const page = Math.max(1, Math.min(10_000, Math.floor(Number(query.page) || 1)));
     const pageSize = 10;
     const all = query.all === "true";
+    const displayGroups = query.groupChains === "true" ? groupChainDisplayProducts(matching) : null;
+    const pageGroups = displayGroups && !all ? displayGroups.slice((page - 1) * pageSize, page * pageSize) : displayGroups;
     const weightProducts = matching.filter((product) => usesPhysicalItemInventory(product) && (product.sphereStoneType || product.sphereQuality || product.sphereItems?.length));
     const summary = {
       total: products.length,
@@ -162,8 +175,9 @@ export class InventoryReadService {
       empty: products.filter((product) => statusOf(product) === "Hết hàng").length,
     };
     return {
-      products: all ? matching : matching.slice((page - 1) * pageSize, page * pageSize),
-      total: matching.length,
+      products: pageGroups ? pageGroups.map((group) => group.products[0]) : all ? matching : matching.slice((page - 1) * pageSize, page * pageSize),
+      chainGroups: pageGroups?.filter((group) => group.parentSku).map((group) => ({ parentSku: group.parentSku, name: chainDisplayName(group.products), products: group.products })) || [],
+      total: displayGroups?.length ?? matching.length,
       page,
       pageSize,
       weightProducts,

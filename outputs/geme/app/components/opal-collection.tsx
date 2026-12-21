@@ -480,6 +480,14 @@ export function OpalCollection({ products: initialProducts, total: initialTotal,
           }}>{category.name}</button>;
         })}
       </div>
+      {categoryContext && categoryContextChildren.length > 0 && <div className="new-arrivals-tabs catalog-subcategory-tabs" role="group" aria-label={`Danh mục con của ${categoryContext.name}`}>
+        <span className="catalog-subcategory-label">Danh mục con</span>
+        <button type="button" className={selectedTypes.includes(categoryContext.id) ? "is-selected" : ""} aria-pressed={selectedTypes.includes(categoryContext.id)}
+          onClick={() => { setSelectedTypes([categoryContext.id]); setDraftTypes([categoryContext.id]); setSelectedStones([]); setDraftStones([]); setSelectedSizes([]); setDraftSizes([]); setPriceRange(""); setDraftPriceRange(""); setPage(1); }}>Tất cả {categoryContext.name}</button>
+        {categoryContextChildren.map(({ category }) => <button type="button" key={category.id}
+          className={selectedTypes.includes(category.id) ? "is-selected" : ""} aria-pressed={selectedTypes.includes(category.id)}
+          onClick={() => { setSelectedTypes([category.id]); setDraftTypes([category.id]); setSelectedStones([]); setDraftStones([]); setSelectedSizes([]); setDraftSizes([]); setPriceRange(""); setDraftPriceRange(""); setPage(1); }}>{category.name}</button>)}
+      </div>}
       <div className="new-arrivals-actions">
         <button type="button" className="new-arrivals-filter-toggle" aria-expanded={filtersOpen} aria-controls="catalog-filter-panel" onClick={openFilters}>
           Bộ lọc{activeFilterCount > 0 ? ` (${activeFilterCount})` : ""}<span aria-hidden="true">{filtersOpen ? "−" : "+"}</span>
@@ -495,7 +503,7 @@ export function OpalCollection({ products: initialProducts, total: initialTotal,
       <div className="new-arrivals-filter-panel" id="catalog-filter-panel" ref={filterPanelRef} role={isMobile ? "dialog" : undefined} aria-modal={isMobile ? true : undefined} aria-labelledby="catalog-filter-title" tabIndex={isMobile ? -1 : undefined}>
         <div className="new-arrivals-filter-header"><h3 id="catalog-filter-title">Bộ lọc</h3><button type="button" aria-label="Đóng bộ lọc" onClick={() => setFiltersOpen(false)}>×</button></div>
         <div className="new-arrivals-filter-primary">
-          {categoryKind !== "JEWELRY" && showCategoryFacet && filterCategoryOptions.length > 0 && <fieldset>
+          {showCategoryFacet && filterCategoryOptions.length > 0 && <fieldset>
             <legend>{draftCategoryContext ? "Danh mục con" : "Loại sản phẩm"}</legend>
             {filterCategoryOptions.map(({ category, depth, count }) => <label key={category.id} style={{ marginInlineStart: draftCategoryContext ? 0 : Math.min(depth, 3) * 12 }}><input type="checkbox" checked={draftTypes.includes(category.id)} onChange={() => toggleContextCategory(category.id)} />{category.name} <span>({count})</span></label>)}
           </fieldset>}

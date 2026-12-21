@@ -24,6 +24,11 @@ export class AccountController {
     return this.account.updateProfile(request.customerIdentity, body);
   }
 
+  @Patch("google-ads-consent")
+  googleAdsConsent(@Req() request: AuthenticatedRequest, @Body() body: Record<string, unknown>) {
+    return this.account.setGoogleAdsConsent(request.customerIdentity, body.consent);
+  }
+
   @Get("orders")
   orders(@Req() request: AuthenticatedRequest) {
     return this.account.orders(request.customerIdentity);

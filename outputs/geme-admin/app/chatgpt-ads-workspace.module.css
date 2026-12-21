@@ -243,6 +243,29 @@
 .oneTimeSecret code { overflow-wrap: anywhere; padding: 8px; background: #fff; }
 .oneTimeSecret button { justify-self: start; }
 
+.overviewChart {
+  display: flex;
+  align-items: stretch;
+  gap: 5px;
+  height: 150px;
+  margin: 16px 20px 8px;
+  border-bottom: 1px solid #cad8d0;
+}
+.overviewChart > div { flex: 1; display: flex; align-items: flex-end; min-width: 0; }
+.overviewChart span { width: 100%; background: #397b60; border-radius: 4px 4px 0 0; }
+.summaryGrid > button {
+  display: grid;
+  gap: 5px;
+  text-align: left;
+  padding: 14px;
+  color: #244b39;
+  background: #f5f8f5;
+  border: 1px solid #d7e3da;
+  border-radius: 10px;
+  cursor: pointer;
+}
+.summaryGrid > button[aria-pressed=true] { border-color: #397b60; background: #e7f1e9; }
+
 @container (max-width: 620px) {
   .summaryGrid, .actionGrid, .formGrid, .accountSummary, .detailGrid { grid-template-columns: 1fr; }
   .panelHeader, .bulkUpload, .managerToolbar, .managerOptions, .managerMeta, .filters {

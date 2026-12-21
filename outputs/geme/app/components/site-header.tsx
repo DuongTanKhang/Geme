@@ -208,6 +208,34 @@ function categoryChildHref(category: MenuCategory, root: MenuCategory, byId: Map
   return `/da-quy?loai=${encodeURIComponent(category.slug)}`;
 }
 
+function ShopCategoryLink({ category, root, categories, byId, onNavigate, ancestors = [] }: {
+  category: MenuCategory; root: MenuCategory; categories: MenuCategory[]; byId: Map<string, MenuCategory>;
+  onNavigate?: () => void; ancestors?: string[];
+}) {
+  const [hovered, setHovered] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const children = categories.filter((item) => item.parentId === category.id && item.status === "ACTIVE" &&
+    item.usage === "PRODUCT_CATEGORY" && !ancestors.includes(item.id) && item.id !== category.id)
+    .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name, "vi"));
+  const open = hovered || expanded;
+  return <div className="shop-category-branch"
+    onMouseEnter={() => { if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) setHovered(true); }}
+    onMouseLeave={() => setHovered(false)}
+    onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { setExpanded(false); setHovered(false); } }}>
+    <div className="shop-category-row">
+      <a className="shop-mega-category-link" href={categoryChildHref(category, root, byId)} onClick={onNavigate}>
+        {category.imageUrl && <img src={category.imageUrl} alt="" loading="lazy"/>}<span>{category.name}</span>
+      </a>
+      {children.length > 0 && <button type="button" className="shop-category-toggle" aria-label={`Danh mục con của ${category.name}`}
+        aria-expanded={open} onClick={() => { setHovered(false); setExpanded(!open); }}><span aria-hidden="true">{open ? "−" : "+"}</span></button>}
+    </div>
+    {children.length > 0 && open && <div className="shop-category-children">
+      {children.map((child) => <ShopCategoryLink key={child.id} category={child} root={root} categories={categories}
+        byId={byId} onNavigate={onNavigate} ancestors={[...ancestors, category.id]}/>)}
+    </div>}
+  </div>;
+}
+
 function ShopCategoryMenu({ roots, categories, compact = false, editorialMedia, menuOpen = false, onNavigate }: { roots: MenuCategory[]; categories: MenuCategory[]; compact?: boolean; editorialMedia: ShopMenuEditorialMedia; menuOpen?: boolean; onNavigate?: () => void }) {
   const byId = new Map(categories.map((category) => [category.id, category]));
   const orderedRoots = [...roots].sort((left, right) => {
@@ -217,10 +245,7 @@ function ShopCategoryMenu({ roots, categories, compact = false, editorialMedia, 
 
   return <div className={`shop-mega-grid${compact ? " is-compact" : ""}${editorialMedia.enabled ? " has-editorial" : ""}`} style={{ "--shop-menu-root-count": Math.max(1, orderedRoots.length) } as CSSProperties}>
     {orderedRoots.map((root) => {
-      // Show only the categories directly under each primary category. Nested
-      // subcategories (for example Charm đá under Charm) stay out of this menu.
-      // Gemstone/material choices remain omitted until their dedicated
-      // navigation is configured.
+      // Show direct children first. Their own categories expand on hover or tap.
       const childCategories = categories
         .filter((category) => category.status === "ACTIVE" && category.usage === "PRODUCT_CATEGORY" && category.parentId === root.id)
         .sort((left, right) => (left.sortOrder ?? 0) - (right.sortOrder ?? 0) || left.name.localeCompare(right.name, "vi"));
@@ -229,13 +254,7 @@ function ShopCategoryMenu({ roots, categories, compact = false, editorialMedia, 
       return <section className="shop-mega-section" key={root.id} aria-label={title}>
         <a className="shop-mega-title" href={categoryRootHref(root)} onClick={onNavigate}>{title}</a>
         <div className="shop-mega-links">
-          {childCategories.map((category) => {
-            const depth = Math.max(0, category.level - root.level - 1);
-            return <a className="shop-mega-category-link" href={categoryChildHref(category, root, byId)} key={category.id} style={{ "--category-depth": Math.min(depth, 2) } as CSSProperties} onClick={onNavigate}>
-              {category.imageUrl && <img src={category.imageUrl} alt="" loading="lazy" />}
-              <span>{category.name}</span>
-            </a>;
-          })}
+          {childCategories.map((category) => <ShopCategoryLink key={category.id} category={category} root={root} categories={categories} byId={byId} onNavigate={onNavigate}/>)}
           {!childCategories.length && <p className="shop-mega-empty">Danh mục sản phẩm sẽ được cập nhật.</p>}
         </div>
       </section>;

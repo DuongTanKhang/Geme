@@ -25,7 +25,7 @@ export class GoogleAdsController {
 
   @Post("query")
   @RequireAdminPermissions("marketing.read")
-  query(@Body() body: unknown) { return this.googleAds.query(body); }
+  query(@Req() request: AdminRequest, @Body() body: unknown) { return this.googleAds.query(body, request.adminIdentity); }
 
   @Post("api-preview")
   @RequireAdminPermissions("marketing.read")
@@ -34,4 +34,8 @@ export class GoogleAdsController {
   @Post("api-execute")
   @RequireAdminPermissions("googleAds.manage")
   execute(@Req() request: AdminRequest, @Body() body: unknown) { return this.googleAds.execute(body, request.adminIdentity); }
+
+  @Post("video-upload")
+  @RequireAdminPermissions("marketing.read", "googleAds.manage")
+  uploadVideo(@Req() request: AdminRequest, @Body() body: unknown) { return this.googleAds.uploadVideo(body, request.adminIdentity); }
 }

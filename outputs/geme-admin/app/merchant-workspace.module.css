@@ -53,3 +53,9 @@
 .settingsForm .checkLabel{display:flex;align-items:center;gap:8px;font-weight:500}
 .settingsGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:12px}
 .settingsSummary{display:grid;gap:6px;padding:12px;background:#f5f8f6;border-radius:8px}
+.productState{display:grid;gap:4px;min-width:155px}
+.productState strong{font-size:12px;font-weight:650;color:#52665a}
+.productState strong[data-tone=ok]{color:#256646}
+.productState strong[data-tone=warning]{color:#875e20}
+.productState strong[data-tone=error]{color:#a34035}
+.productState small{font-size:11px;color:#607567;line-height:1.45}

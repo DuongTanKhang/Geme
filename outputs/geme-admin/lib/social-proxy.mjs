@@ -36,6 +36,7 @@ export function isAdminEventStreamRequest(request) {
 
 /** @param {string[]} segments */
 export function adminProxyTimeoutMs(segments) {
+  if (segments.join('/') === 'admin/marketing/google-ads/video-upload') return 150_000;
   if (segments.join('/') === 'admin/marketing/gmc/api-catalog') return 120_000;
   return 30_000;
 }

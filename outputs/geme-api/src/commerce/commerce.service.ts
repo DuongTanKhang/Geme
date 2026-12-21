@@ -362,13 +362,16 @@ export class CommerceService implements OnModuleInit, OnModuleDestroy {
     return this.inventoryOperations.inventoryResetPreview(input);
   }
 
-  async nextInventorySku(categoryId: string, materialOptionId?: string, sequence?: string, bangle: { bangleShape?: string; bangleQuality?: string; bangleSizeMm?: string } = {}) {
+  async nextInventorySku(categoryId: string, materialOptionId?: string, sequence?: string, bangle: { bangleShape?: string; bangleQuality?: string; bangleSizeMm?: string; autoSequence?: string; standaloneJadeSku?: string } = {}) {
     return this.inventoryOperations.nextInventorySku(categoryId, materialOptionId, sequence, bangle);
   }
 
   async inventoryReceiptPasswordStatus(identity: AdminIdentity) {
     return this.inventoryOperations.inventoryReceiptPasswordStatus(identity);
   }
+
+  gemstoneCutRules() { return this.inventoryOperations.gemstoneCutRules(); }
+  saveGemstoneCutRules(input: Input, identity: AdminIdentity) { return this.inventoryOperations.saveGemstoneCutRules(input, identity); }
 
   async setInventoryReceiptPassword(input: Input, identity: AdminIdentity) {
     return this.inventoryOperations.setInventoryReceiptPassword(input, identity);
@@ -427,6 +430,7 @@ export class CommerceService implements OnModuleInit, OnModuleDestroy {
 
     const where: Input = {};
     if (query.status === "ACTIVE" || query.status === "INACTIVE") where.status = query.status;
+    if (query.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(query.id)) where.id = query.id;
     const search = typeof query.search === "string" ? query.search.normalize("NFKC").trim().slice(0, 120) : "";
     if (search) where.OR = [{ name: { contains: search, mode: "insensitive" } }, { email: { contains: search, mode: "insensitive" } }, { phone: { contains: search, mode: "insensitive" } }];
     return this.prisma.customer.findMany({

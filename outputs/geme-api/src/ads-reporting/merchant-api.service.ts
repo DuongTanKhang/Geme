@@ -1,9 +1,12 @@
 import { BadGatewayException, BadRequestException, ForbiddenException, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
+import { Redis } from 'ioredis';
+import { redisConnectionOptions } from '../queue/redis-connection.js';
 import type { AdminIdentity } from '../admin-auth/admin-auth.service.js';
 import { AdminPermissionService } from '../admin-auth/admin-permissions.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { productTextChanges, returnPolicyBody, shippingSettingsBody } from './merchant-settings.js';
+import { filterMerchantProducts, normalizeMerchantProductFilter } from './merchant-product-filter.js';
 
 type Parameter = { type?: string; location?: string; required?: boolean; pattern?: string; repeated?: boolean; description?: string; enum?: string[] };
 type Property = { type?: string; description?: string; $ref?: string; enum?: string[]; readOnly?: boolean };
@@ -18,15 +21,357 @@ const PUBLISHED_MODULES = ['accounts_v1','accounts_v1alpha','conversions_v1','da
 
 @Injectable()
 export class MerchantApiService {
+  private readonly overviewHistory = process.env.REDIS_URL?.trim()
+    ? new Redis({ ...redisConnectionOptions(), lazyConnect: true, connectTimeout: 3000, commandTimeout: 3000 }) : null;
+  private dashboardCache = new Map<string, { expires: number; value: Awaited<ReturnType<MerchantApiService['loadDashboard']>> }>();
+  private dashboardLoads = new Map<string, ReturnType<MerchantApiService['loadDashboard']>>();
+  private overviewCache = new Map<number, { expires: number; value: Awaited<ReturnType<MerchantApiService['loadOverview']>> }>();
+  private overviewLoads = new Map<number, ReturnType<MerchantApiService['loadOverview']>>();
   private cached: { expires: number; methods: MerchantMethod[]; modules: Array<{ version: string; count: number; available: boolean; revision?: string }> } | null = null;
   private pending: Promise<NonNullable<MerchantApiService['cached']>> | null = null;
   private tokenCache: { token: string; expires: number } | null = null;
+  private productStatusCache: { expires: number; values: Map<string, string> } | null = null;
+  private productStatusLoad: Promise<Map<string, string>> | null = null;
+  private productListCache: { expires: number; products: Record<string, any>[] } | null = null;
+  private productListLoad: Promise<Record<string, any>[]> | null = null;
   constructor(private readonly prisma: PrismaService, private readonly permissions: AdminPermissionService) {}
+  onModuleDestroy() { this.overviewHistory?.disconnect(); }
 
   status() {
     const missing = ['GOOGLE_OAUTH_CLIENT_ID','GOOGLE_OAUTH_CLIENT_SECRET','GMC_REFRESH_TOKEN','GMC_MERCHANT_ID'].filter(key => !process.env[key]?.trim());
     if (process.env.GMC_MERCHANT_ID && !/^\d+$/.test(process.env.GMC_MERCHANT_ID.trim())) missing.push('GMC_MERCHANT_ID (chỉ gồm chữ số)');
     return { configured: !missing.length, merchantId: process.env.GMC_MERCHANT_ID?.trim() || null, missing, mutationsEnabled: enabled('GMC_MUTATIONS_ENABLED'), sensitiveOperationsEnabled: enabled('GMC_SENSITIVE_OPERATIONS_ENABLED') };
+  }
+
+  async dashboard(input: { days: number; comparison: string; method: string; statusDays: number }) {
+    if (![7, 28].includes(input.days) || ![7, 28].includes(input.statusDays) ||
+      !['period', 'year'].includes(input.comparison) || !['all', 'free', 'ads'].includes(input.method)) {
+      throw new BadRequestException('Bộ lọc tổng quan GMC không hợp lệ.');
+    }
+    const key = [input.days, input.comparison, input.method, input.statusDays].join(':');
+    const cached = this.dashboardCache.get(key);
+    if (cached && cached.expires > Date.now()) return cached.value;
+    const pending = this.dashboardLoads.get(key);
+    if (pending) return pending;
+    const load = this.loadDashboard(input);
+    this.dashboardLoads.set(key, load);
+    try {
+      const value = await load;
+      this.dashboardCache.set(key, { value, expires: Date.now() + (value.errors.length ? 60_000 : 300_000) });
+      return value;
+    } finally { this.dashboardLoads.delete(key); }
+  }
+
+  private async loadDashboard(input: { days: number; comparison: string; method: string; statusDays: number }) {
+    const account = this.merchantId(), token = await this.accessToken();
+    const headers = { authorization: 'Bearer ' + token, 'content-type': 'application/json' };
+    const shift = (date: string, days: number) => new Date(Date.parse(date) + days * 86400_000).toISOString().slice(0, 10);
+    const yearBack = (date: string) => {
+      const d = new Date(date + 'T00:00:00Z'), month = d.getUTCMonth();
+      d.setUTCFullYear(d.getUTCFullYear() - 1);
+      if (d.getUTCMonth() !== month) d.setUTCDate(0);
+      return d.toISOString().slice(0, 10);
+    };
+    const today = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
+    const to = shift(today, -1), from = shift(to, 1 - input.days);
+    const previousFrom = input.comparison === 'year' ? yearBack(from) : shift(from, -input.days);
+    const previousTo = input.comparison === 'year' ? yearBack(to) : shift(from, -1);
+    const errors: string[] = [], warnings: string[] = [];
+    const count = (v: unknown) => { const n = Number(v); return Number.isFinite(n) && n >= 0 ? n : 0; };
+    const fetchPages = async (query: string, field: string) => {
+      const rows: any[] = [], seen = new Set<string>();
+      let cursor = '';
+      do {
+        const page = await this.json('https://merchantapi.googleapis.com/reports/v1/accounts/' + account + '/reports:search', {
+          method: 'POST', headers, body: JSON.stringify({ query, pageSize: 1000, ...(cursor ? { pageToken: cursor } : {}) }),
+        });
+        if (page.results != null && !Array.isArray(page.results)) throw new BadGatewayException('Báo cáo GMC không hợp lệ.');
+        rows.push(...(page.results || []).map((r: any) => r[field]).filter(Boolean));
+        cursor = typeof page.nextPageToken === 'string' ? page.nextPageToken : '';
+        if (cursor && (seen.has(cursor) || seen.size >= 100)) throw new BadGatewayException('Chưa tải đủ báo cáo GMC.');
+        if (cursor) seen.add(cursor);
+      } while (cursor);
+      return rows;
+    };
+    const failed = (label: string, e: unknown) => {
+      const response = e instanceof BadGatewayException ? e.getResponse() : null;
+      const message = response && typeof response === 'object' && 'providerMessage' in response
+        ? String(response.providerMessage).slice(0, 400) : e instanceof Error ? e.message : 'Không tải được dữ liệu.';
+      errors.push(label + ': ' + message);
+      return null;
+    };
+    const performance = async (start: string, end: string) => {
+      const filter = input.method === 'all' ? '' : " AND marketing_method = '" + (input.method === 'free' ? 'ORGANIC' : 'ADS') + "'";
+      const rows = await fetchPages("SELECT date, marketing_method, clicks, impressions FROM product_performance_view WHERE date BETWEEN '" + start + "' AND '" + end + "'" + filter, 'productPerformanceView');
+      const daily = new Map<string, { date: string; clicks: number; impressions: number; methods?: Record<string, number> }>();
+      for (const r of rows) {
+        const d = r.date;
+        if (!d?.year || !d?.month || !d?.day) continue;
+        const date = String(d.year).padStart(4, '0') + '-' + String(d.month).padStart(2, '0') + '-' + String(d.day).padStart(2, '0');
+        const old = daily.get(date) || { date, clicks: 0, impressions: 0 };
+        old.clicks += count(r.clicks); old.impressions += count(r.impressions);
+        const methods = old.methods || (old.methods = {});
+        const method = String(r.marketingMethod || 'UNKNOWN');
+        methods[method] = (methods[method] || 0) + count(r.clicks);
+        daily.set(date, old);
+      }
+      return daily;
+    };
+    const status = async () => {
+      const context = input.method === 'free' ? 'FREE_LISTINGS' : input.method === 'ads' ? 'SHOPPING_ADS' : '';
+      const filter = context ? " WHERE reporting_context = '" + context + "'" : '';
+      const rows = await fetchPages('SELECT id, aggregated_reporting_context_status FROM product_view' + filter, 'productView');
+      const unique = new Map<string, string>();
+      for (const row of rows) if (typeof row.id === 'string') unique.set(row.id, String(row.aggregatedReportingContextStatus || ''));
+      const result = { total: unique.size, approved: 0, limited: 0, rejected: 0, pending: 0, unknown: 0 };
+      for (const s of unique.values()) {
+        if (s === 'ELIGIBLE') result.approved++;
+        else if (s === 'ELIGIBLE_LIMITED') result.limited++;
+        else if (s === 'NOT_ELIGIBLE_OR_DISAPPROVED') result.rejected++;
+        else if (s === 'PENDING') result.pending++;
+        else result.unknown++;
+      }
+      let previous: typeof result | null = null;
+      if (this.overviewHistory) {
+        const prefix = 'geme:gmc:overview:' + account + ':' + input.method + ':';
+        try {
+          await this.overviewHistory.set(prefix + today, JSON.stringify(result), 'EX', 400 * 86400);
+          const raw = await this.overviewHistory.get(prefix + shift(today, -input.statusDays));
+          if (raw) previous = JSON.parse(raw);
+        } catch { /* Current status remains available if history storage is down. */ }
+      }
+      return { current: result, previous };
+    };
+    // Google exposes non-product page clicks separately. Keep them distinct from
+    // product clicks and never apply product marketing-method filters to them.
+    const storePerformance = async () => {
+      const rows = await fetchPages("SELECT date, clicks, impressions FROM non_product_performance_view WHERE date BETWEEN '" + from + "' AND '" + to + "'", 'nonProductPerformanceView');
+      if (!rows.length) return null;
+      const daily = new Map<string, { date: string; clicks: number; impressions: number }>();
+      for (const row of rows) {
+        const d = row.date;
+        if (!d?.year || !d?.month || !d?.day) continue;
+        const date = String(d.year).padStart(4, '0') + '-' + String(d.month).padStart(2, '0') + '-' + String(d.day).padStart(2, '0');
+        const old = daily.get(date) || { date, clicks: 0, impressions: 0 };
+        old.clicks += count(row.clicks); old.impressions += count(row.impressions); daily.set(date, old);
+      }
+      if (!daily.size) return null;
+      const series = Array.from({ length: input.days }, (_, i) => {
+        const date = shift(from, i);
+        return daily.get(date) || { date, clicks: 0, impressions: 0 };
+      });
+      return { series, totals: series.reduce((sum, row) => ({ clicks: sum.clicks + row.clicks, impressions: sum.impressions + row.impressions }), { clicks: 0, impressions: 0 }) };
+    };
+    const [currentRaw, comparisonRaw, products, store] = await Promise.all([
+      performance(shift(from, -6), to).catch(e => failed('Hiệu suất', e)),
+      performance(shift(previousFrom, -6), previousTo).catch(e => failed('Kỳ so sánh', e)),
+      status().catch(e => failed('Trạng thái sản phẩm', e)),
+      input.method === 'all' ? storePerformance().catch(e => failed('Hiệu suất trang cửa hàng', e)) : Promise.resolve(null),
+    ]);
+    const current = currentRaw?.size ? currentRaw : null;
+    const comparison = comparisonRaw?.size ? comparisonRaw : null;
+    // Some accounts return aggregate metrics without daily segments. Query the
+    // exact selected period before declaring the product report unavailable.
+    const aggregate = async (start: string, end: string) => {
+      const filter = input.method === 'all' ? '' : " AND marketing_method = '" + (input.method === 'free' ? 'ORGANIC' : 'ADS') + "'";
+      const rows = await fetchPages("SELECT clicks, impressions FROM product_performance_view WHERE date BETWEEN '" + start + "' AND '" + end + "'" + filter, 'productPerformanceView');
+      if (!rows.length) return null;
+      return rows.reduce((sum, row) => ({ clicks: sum.clicks + count(row.clicks), impressions: sum.impressions + count(row.impressions) }), { clicks: 0, impressions: 0 });
+    };
+    const [currentAggregate, previousAggregate] = await Promise.all([
+      !current && currentRaw ? aggregate(from, to).catch(e => failed('Tổng lượt nhấp sản phẩm', e)) : Promise.resolve(null),
+      !comparison && comparisonRaw ? aggregate(previousFrom, previousTo).catch(e => failed('Tổng kỳ so sánh', e)) : Promise.resolve(null),
+    ]);
+    if (currentRaw && !current && !currentAggregate) warnings.push('Google chưa trả số liệu lượt nhấp sản phẩm cho kỳ hiện tại. Chưa thể kết luận là 0 lượt nhấp.');
+    if (comparisonRaw && !comparison && !previousAggregate) warnings.push('Google chưa trả số liệu lượt nhấp sản phẩm cho kỳ so sánh.');
+    const makeSeries = (map: Map<string, { date: string; clicks: number; impressions: number; methods?: Record<string, number> }>, start: string, end: string) =>
+      Array.from({ length: Math.round((Date.parse(end) - Date.parse(start)) / 86400_000) + 1 }, (_, i) => {
+      const date = shift(start, i), row = map.get(date) || { date, clicks: 0, impressions: 0 };
+      let sum = 0;
+      for (let j = 0; j < 7; j++) sum += map.get(shift(date, -j))?.clicks || 0;
+      return { ...row, clickAverage: sum / 7 };
+    });
+    const series = current ? makeSeries(current, from, to) : null;
+    const previousSeries = comparison ? makeSeries(comparison, previousFrom, previousTo) : null;
+    const totals = (map: Map<string, { clicks: number; impressions: number }>, a: string, b: string) =>
+      [...map.entries()].filter(([date]) => date >= a && date <= b).reduce((sum, [, row]) =>
+        ({ clicks: sum.clicks + row.clicks, impressions: sum.impressions + row.impressions }), { clicks: 0, impressions: 0 });
+    return { from, to, previousFrom, previousTo, series, previousSeries, totals: current ? totals(current, from, to) : currentAggregate,
+      comparison: comparison ? totals(comparison, previousFrom, previousTo) : previousAggregate, products, store, errors, warnings, checkedAt: new Date().toISOString() };
+  }
+
+  async overview(days: number) {
+    if (![7, 30, 90].includes(days)) throw new BadRequestException('Khoảng thời gian phải là 7, 30 hoặc 90 ngày.');
+    const cached = this.overviewCache.get(days);
+    if (cached && cached.expires > Date.now()) return cached.value;
+    const pending = this.overviewLoads.get(days);
+    if (pending) return pending;
+    const load = this.loadOverview(days);
+    this.overviewLoads.set(days, load);
+    try {
+      const value = await load;
+      this.overviewCache.set(days, { expires: Date.now() + (value.errors.length ? 60_000 : 300_000), value });
+      return value;
+    } finally { this.overviewLoads.delete(days); }
+  }
+
+  private async loadOverview(days: number) {
+    const account = this.merchantId();
+    const token = await this.accessToken();
+    const headers = { authorization: 'Bearer ' + token, 'content-type': 'application/json' };
+    const today = new Date(Date.now() + 7 * 3600_000).toISOString().slice(0, 10);
+    const from = new Date(Date.parse(today) - (days - 1) * 86400_000).toISOString().slice(0, 10);
+    const errors: string[] = [];
+    const pages = async (fetchPage: (cursor: string) => Promise<any>, field: string) => {
+      const rows: any[] = [], seen = new Set<string>();
+      let cursor = '';
+      do {
+        const page = await fetchPage(cursor);
+        if (page[field] != null && !Array.isArray(page[field])) throw new BadGatewayException('Dữ liệu GMC không hợp lệ.');
+        rows.push(...(page[field] || []));
+        cursor = typeof page.nextPageToken === 'string' ? page.nextPageToken : '';
+        if (cursor && (seen.has(cursor) || seen.size >= 100)) throw new BadGatewayException('Chưa tải đủ báo cáo GMC.');
+        if (cursor) seen.add(cursor);
+      } while (cursor);
+      return rows;
+    };
+    const safeError = (label: string, e: unknown) => {
+      const response = e instanceof BadGatewayException ? e.getResponse() : null;
+      const detail = response && typeof response === 'object' && 'providerMessage' in response
+        ? String(response.providerMessage).slice(0, 400) : e instanceof Error ? e.message : '';
+      errors.push(label + ': ' + (detail || 'Không tải được dữ liệu từ Google.'));
+    };
+    const [statuses, performance] = await Promise.all([
+      pages(cursor => {
+        const query = new URLSearchParams({ pageSize: '250', ...(cursor ? { pageToken: cursor } : {}) });
+        return this.json('https://merchantapi.googleapis.com/issueresolution/v1/accounts/' + account + '/aggregateProductStatuses?' + query, { headers });
+      }, 'aggregateProductStatuses').catch(e => { safeError('Trạng thái sản phẩm', e); return null; }),
+      pages(cursor => this.json('https://merchantapi.googleapis.com/reports/v1/accounts/' + account + '/reports:search', {
+        method: 'POST', headers, body: JSON.stringify({ query: "SELECT date, clicks, impressions FROM product_performance_view WHERE date BETWEEN '" + from + "' AND '" + today + "'", pageSize: 1000, ...(cursor ? { pageToken: cursor } : {}) }),
+      }), 'results').catch(e => { safeError('Hiệu suất', e); return null; }),
+    ]);
+    const count = (value: unknown) => { const n = Number(value); return Number.isFinite(n) && n >= 0 ? n : 0; };
+    const groups = statuses?.map(row => ({
+      context: String(row.reportingContext || ''), country: String(row.country || ''),
+      active: count(row.stats?.activeCount), pending: count(row.stats?.pendingCount),
+      disapproved: count(row.stats?.disapprovedCount), expiring: count(row.stats?.expiringCount),
+      issues: (Array.isArray(row.itemLevelIssues) ? row.itemLevelIssues : []).map((i: any) => ({
+        code: String(i.code || ''), description: String(i.description || ''), count: count(i.productCount),
+      })),
+    })) ?? null;
+    const daily = new Map<string, { date: string; clicks: number; impressions: number }>();
+    if (performance) for (const row of performance) {
+      const p = row.productPerformanceView || {}, d = p.date;
+      if (!d?.year || !d?.month || !d?.day) continue;
+      const date = String(d.year).padStart(4, '0') + '-' + String(d.month).padStart(2, '0') + '-' + String(d.day).padStart(2, '0');
+      const old = daily.get(date) || { date, clicks: 0, impressions: 0 };
+      old.clicks += count(p.clicks); old.impressions += count(p.impressions); daily.set(date, old);
+    }
+    // Google omits dates with no activity. Fill them only after a successful
+    // report, so a failed request never appears as zero activity.
+    const series = performance ? Array.from({ length: days }, (_, i) => {
+      const date = new Date(Date.parse(from) + i * 86400_000).toISOString().slice(0, 10);
+      return daily.get(date) || { date, clicks: 0, impressions: 0 };
+    }) : null;
+    return { from, to: today, groups, series, errors, checkedAt: new Date().toISOString() };
+  }
+
+  async auditProducts() {
+    const token = await this.accessToken();
+    const products: Array<{ id: string; price?: unknown; availability?: unknown; source?: string; language?: string; feedLabel?: string; salePrice?: unknown; archived?: boolean; link?: string; title?: string; excludedDestinations?: string[]; status?: Record<string, any> }> = [];
+    const cursors = new Set<string>();
+    let pageToken = "";
+    do {
+      const query = new URLSearchParams({ pageSize: "1000", ...(pageToken ? { pageToken } : {}) });
+      const page = await this.json(`https://merchantapi.googleapis.com/products/v1/accounts/${this.merchantId()}/products?${query}`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+      if (!Array.isArray(page.products) && page.products !== undefined) throw new BadGatewayException("Dữ liệu sản phẩm GMC không hợp lệ.");
+      for (const product of page.products || []) {
+        if (typeof product.offerId === "string") products.push({ id: product.offerId, price: product.productAttributes?.price, availability: product.productAttributes?.availability,
+          source: product.dataSource, language: product.contentLanguage, feedLabel: product.feedLabel, salePrice: product.productAttributes?.salePrice, archived: product.archived, link: product.productAttributes?.link,
+          title: product.productAttributes?.title, excludedDestinations: product.productAttributes?.excludedDestinations, status: product.productStatus });
+      }
+      pageToken = typeof page.nextPageToken === "string" ? page.nextPageToken : "";
+      if (pageToken && (cursors.has(pageToken) || cursors.size >= 100)) throw new BadGatewayException("Chưa đọc hết sản phẩm GMC.");
+      if (pageToken) cursors.add(pageToken);
+    } while (pageToken);
+    return products;
+  }
+
+  async catalogSource(name: string) {
+    if (!new RegExp('^accounts/' + this.merchantId() + '/dataSources/\\d+$').test(name)) throw new BadRequestException('Nguồn GMC không hợp lệ.');
+    const token = await this.accessToken();
+    return this.json('https://merchantapi.googleapis.com/datasources/v1/' + name, { headers: { authorization: 'Bearer ' + token } });
+  }
+
+  async setOwnedExcludedDestinations(id: string, source: string, destinations: string[]) {
+    const account = this.merchantId();
+    const sourceId = process.env.GMC_CATALOG_DATA_SOURCE_ID?.trim();
+    if (!enabled('GMC_CATEGORY_VISIBILITY_SYNC_ENABLED') || !/^\d+$/.test(sourceId || '') ||
+      source !== `accounts/${account}/dataSources/${sourceId}` || !/^[A-Za-z0-9_.~-]{1,100}$/.test(id) ||
+      destinations.some(d => !['SHOPPING_ADS', 'FREE_LISTINGS', 'DISPLAY_ADS', 'LOCAL_INVENTORY_ADS', 'FREE_LOCAL_LISTINGS', 'YOUTUBE_SHOPPING', 'YOUTUBE_SHOPPING_CHECKOUT', 'YOUTUBE_AFFILIATE', 'FREE_VEHICLE_LISTINGS', 'VEHICLE_ADS', 'CLOUD_RETAIL', 'LOCAL_CLOUD_RETAIL'].includes(d))) {
+      throw new ForbiddenException('Nguồn hoặc quyền đồng bộ hiển thị GMC không hợp lệ.');
+    }
+    const info = await this.catalogSource(source);
+    if (info.input !== 'API' || !info.primaryProductDataSource) throw new ForbiddenException('Nguồn GMC chưa được xác minh.');
+    const token = await this.accessToken();
+    const segment = Buffer.from(['vi', 'VN', id].join('~')).toString('base64url');
+    return this.json(`https://merchantapi.googleapis.com/products/v1/accounts/${account}/productInputs/${segment}?` +
+      new URLSearchParams({ dataSource: source, updateMask: 'productAttributes.excludedDestinations' }), {
+      method: 'PATCH', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ productAttributes: { excludedDestinations: destinations } }),
+    });
+  }
+
+  // Narrowly scoped service operation for the opt-in catalog worker. The general
+  // Merchant API write permission remains independent and disabled by default.
+  async writeOwnedCatalogOffer(item: { action: "insert" | "update"; id: string; language: string; feedLabel: string; source: string; price: number; inStock: boolean; title?: string; description?: string; imageLink?: string; link?: string }) {
+    const sourceId = process.env.GMC_CATALOG_DATA_SOURCE_ID?.trim();
+    const account = this.merchantId();
+    if (!enabled("GMC_CATALOG_AUTOSYNC_ENABLED") || !/^\d+$/.test(sourceId || "") ||
+      item.source !== `accounts/${account}/dataSources/${sourceId}` || item.language !== "vi" || item.feedLabel !== "VN" ||
+      !/^[A-Za-z0-9_.~-]{1,100}$/.test(item.id) || !Number.isSafeInteger(item.price) || item.price <= 0) {
+      throw new ForbiddenException("Nguồn hoặc sản phẩm không hợp lệ cho tự đồng bộ GMC.");
+    }
+    const attributes = { price: { amountMicros: (BigInt(item.price) * 1000000n).toString(), currencyCode: "VND" },
+      availability: item.inStock ? "IN_STOCK" : "OUT_OF_STOCK" };
+    const token = await this.accessToken();
+    const root = `https://merchantapi.googleapis.com/products/v1/accounts/${account}`;
+    const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+    if (item.action === "insert") {
+      if (!item.title || !item.description || !/^https:\/\//.test(item.imageLink || "") || !/^https:\/\//.test(item.link || "")) {
+        throw new BadRequestException("Thiếu thông tin sản phẩm GMC.");
+      }
+      return this.json(root + "/productInputs:insert?" + new URLSearchParams({ dataSource: item.source }), {
+        method: "POST", headers, body: JSON.stringify({ offerId: item.id, contentLanguage: "vi", feedLabel: "VN",
+          productAttributes: { ...attributes, title: item.title, description: item.description, imageLink: item.imageLink,
+            link: item.link, brand: "GEME", condition: "NEW" } }),
+      });
+    }
+    const segment = Buffer.from(["vi", "VN", item.id].join("~")).toString("base64url");
+    return this.json(root + "/productInputs/" + segment + "?" + new URLSearchParams({
+      dataSource: item.source, updateMask: "productAttributes.price,productAttributes.availability",
+    }), { method: "PATCH", headers, body: JSON.stringify({ productAttributes: attributes }) });
+  }
+
+  async updateCatalogPriceStock(input: { id: string; language: string; feedLabel: string; source: string; price: number; inStock: boolean }, actor: AdminIdentity) {
+    const segment = Buffer.from([input.language, input.feedLabel, input.id].join('~')).toString('base64url');
+    const methodId = 'products_v1.accounts.productInputs.patch';
+    return this.execute({ methodId, pathParams: { name: 'accounts/' + this.merchantId() + '/productInputs/' + segment },
+      queryParams: { dataSource: input.source, updateMask: 'productAttributes.price,productAttributes.availability' },
+      body: { productAttributes: { price: { amountMicros: (BigInt(input.price) * 1000000n).toString(), currencyCode: 'VND' },
+        availability: input.inStock ? 'IN_STOCK' : 'OUT_OF_STOCK' } }, confirmation: 'XÁC NHẬN ' + methodId }, actor);
+  }
+
+  async insertCatalogProduct(input: { id: string; language: string; feedLabel: string; source: string; price: number; inStock: boolean; title: string; description: string; imageLink: string; link: string }, actor: AdminIdentity) {
+    const methodId = 'products_v1.accounts.productInputs.insert';
+    return this.execute({ methodId, pathParams: { parent: 'accounts/' + this.merchantId() }, queryParams: { dataSource: input.source },
+      body: { offerId: input.id, contentLanguage: input.language, feedLabel: input.feedLabel, productAttributes: {
+        title: input.title, description: input.description, imageLink: input.imageLink, link: input.link, brand: 'GEME',
+        condition: 'NEW', availability: input.inStock ? 'IN_STOCK' : 'OUT_OF_STOCK',
+        price: { amountMicros: (BigInt(input.price) * 1000000n).toString(), currencyCode: 'VND' },
+      } }, confirmation: 'XÁC NHẬN ' + methodId }, actor);
   }
 
   async catalog() {
@@ -138,7 +483,74 @@ export class MerchantApiService {
     const { method, input } = await this.prepare(value);
     if (method.sensitive) return { kind: 'local_preview', message: 'API này liên quan dữ liệu khách hàng, quyền tài khoản hoặc thỏa thuận. Hãy kiểm tra nội dung và xác nhận riêng trước khi gửi.', request: this.safePreview(method, input) };
     if (method.mutating && !method.validateOnly) return { kind: 'local_preview', message: 'Merchant API này không hỗ trợ kiểm tra từ xa mà không ghi dữ liệu. Chưa gửi yêu cầu tới Google.', request: this.safePreview(method, input) };
-    return { kind: method.mutating ? 'validated_preview' : 'read', result: await this.call(method, input, method.mutating) };
+    if (method.id === 'products_v1.accounts.products.list') {
+      let filter: ReturnType<typeof normalizeMerchantProductFilter>;
+      try { filter = normalizeMerchantProductFilter(object(value).catalogFilter, input.queryParams || {}); }
+      catch { throw new BadRequestException('Trang sản phẩm không hợp lệ.'); }
+      const [products, statuses] = await Promise.all([
+        this.allProductList(method, input), this.productReportingStatuses().catch(() => null),
+      ]);
+      // Reports provides the same aggregated eligibility used in Merchant Center.
+      // A failed report must not turn an approved product into a pending one.
+      const enriched = products.map((p: any) => {
+        const id = typeof p.name === 'string' ? p.name.split('/products/')[1] : '';
+        const decoded = typeof p.base64EncodedName === 'string' ? p.base64EncodedName.split('/products/')[1] : '';
+        const reportId = decoded ? Buffer.from(decoded, 'base64url').toString('utf8') : '';
+        return { ...p, gemeReportingStatus: statuses?.get(id) || statuses?.get(reportId) || null };
+      });
+      return { kind: 'read', result: filterMerchantProducts(enriched, filter) };
+    }
+    const result = await this.call(method, input, method.mutating);
+    return { kind: method.mutating ? 'validated_preview' : 'read', result };
+  }
+
+  private async allProductList(method: MerchantMethod, input: Record<string, any>): Promise<Record<string, any>[]> {
+    if (this.productListCache && this.productListCache.expires > Date.now()) return this.productListCache.products;
+    if (this.productListLoad) return this.productListLoad;
+    const load = (async () => {
+      const products: Record<string, any>[] = [], seen = new Set<string>();
+      let cursor = '';
+      do {
+        const page = await this.call(method, { ...input, queryParams: { pageSize: '1000', ...(cursor ? { pageToken: cursor } : {}) } }, false);
+        if (page.products != null && !Array.isArray(page.products)) throw new BadGatewayException('Danh sách sản phẩm GMC không hợp lệ.');
+        products.push(...(page.products || []));
+        cursor = typeof page.nextPageToken === 'string' ? page.nextPageToken : '';
+        if (cursor && (seen.has(cursor) || seen.size >= 1000)) throw new BadGatewayException('Chưa tải đủ sản phẩm GMC.');
+        if (cursor) seen.add(cursor);
+      } while (cursor);
+      this.productListCache = { expires: Date.now() + 60_000, products };
+      return products;
+    })();
+    this.productListLoad = load;
+    try { return await load; } finally { this.productListLoad = null; }
+  }
+
+  private async productReportingStatuses(): Promise<Map<string, string>> {
+    if (this.productStatusCache && this.productStatusCache.expires > Date.now()) return this.productStatusCache.values;
+    if (this.productStatusLoad) return this.productStatusLoad;
+    const load = (async () => {
+      const token = await this.accessToken();
+      const values = new Map<string, string>(), seen = new Set<string>();
+      let cursor = '';
+      do {
+        const page = await this.json(`https://merchantapi.googleapis.com/reports/v1/accounts/${this.merchantId()}/reports:search`, {
+          method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify({ query: 'SELECT id, aggregated_reporting_context_status FROM product_view', pageSize: 1000, ...(cursor ? { pageToken: cursor } : {}) }),
+        });
+        if (page.results != null && !Array.isArray(page.results)) throw new BadGatewayException('Báo cáo trạng thái GMC không hợp lệ.');
+        for (const row of page.results || []) {
+          const p = row.productView;
+          if (typeof p?.id === 'string' && typeof p.aggregatedReportingContextStatus === 'string') values.set(p.id, p.aggregatedReportingContextStatus);
+        }
+        cursor = typeof page.nextPageToken === 'string' ? page.nextPageToken : '';
+        if (cursor && (seen.has(cursor) || seen.size >= 100)) throw new BadGatewayException('Chưa tải đủ trạng thái GMC.');
+        if (cursor) seen.add(cursor);
+      } while (cursor);
+      this.productStatusCache = { expires: Date.now() + 60_000, values };
+      return values;
+    })();
+    this.productStatusLoad = load;
+    try { return await load; } finally { this.productStatusLoad = null; }
   }
 
   async execute(value: unknown, actor: AdminIdentity) {
@@ -228,7 +640,10 @@ export class MerchantApiService {
     let response:Response;
     try{response=await fetch(url,{...init,signal:AbortSignal.timeout(25000),cache:'no-store',redirect:'error'});}catch{throw new BadGatewayException('Không kết nối được Merchant API.');}
     const data=await response.json().catch(()=>({}));
-    if(!response.ok)throw new BadGatewayException({code:'GMC_API_ERROR',providerStatus:response.status,message:typeof data?.error?.message==='string'?data.error.message.slice(0,900):`Merchant API lỗi ${response.status}`});
+    if(!response.ok){
+      const providerMessage=typeof data?.error?.message==='string'?data.error.message.slice(0,900):`Merchant API lỗi ${response.status}`;
+      throw new BadGatewayException({code:'GMC_API_ERROR',providerStatus:response.status,message:providerMessage,providerMessage});
+    }
     return data;
   }
 }

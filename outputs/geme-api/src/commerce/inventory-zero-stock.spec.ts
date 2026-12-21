@@ -15,6 +15,7 @@ const validLine = {
   newProduct: { zeroStockCatalog: true, variants: [] },
 };
 
+
 test("zero-stock catalog line is accepted only as one new SKU with quantity zero", () => {
   assert.equal(validateZeroStockReceiptLine(validLine), true);
   assert.equal(validateZeroStockReceiptLine({ quantity: 1, newProduct: {} }), false);
@@ -56,7 +57,7 @@ test("receipt completion requires an Admin and a configured matching password be
     { isSyncEnabled: () => { syncChecks += 1; return false; } } as never,
     {} as never,
   );
-  const admin = { id: "admin-1", role: "ADMIN", correlationId: "test" } as never;
+  const admin = { id: "admin-1", role: "ADMIN", correlationId: "test", email: "admin@example.test", displayName: "Test admin" } as const;
 
   await assert.rejects(service(null).createInventoryReceipt({ items: [] }, admin), /Chưa thiết lập mật khẩu chốt phiếu/);
   const wrongPasswordHash = await hash(createHash("sha256").update("another-password", "utf8").digest("hex"), 4);

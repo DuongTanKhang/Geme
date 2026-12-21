@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { zaloContactUrl } from "../lib/zalo-contact";
 
 type Purchase = { id: string; date: string; product: string; image?: string; price: number; status: string };
 export type CustomerRecord = {
@@ -8,7 +9,7 @@ export type CustomerRecord = {
   status: string; segment: string; joined: string; address: string; note: string; reviews: number;
   avatar?: string; history: Purchase[]; [key: string]: unknown;
 };
-type Props = { customers: Record<string, any>[]; onAdd: () => void; onNotify: (message: string) => void };
+type Props = { customers: Record<string, any>[]; initialSelectedId?: string; onAdd: () => void; onNotify: (message: string) => void; canCreateOrder: boolean; onCreateOrder: (customer: CustomerRecord) => void };
 const formatMoney = (value: number) => `${new Intl.NumberFormat("vi-VN").format(value || 0)} ₫`;
 
 function Avatar({ customer, large = false }: { customer: CustomerRecord; large?: boolean }) {
@@ -22,12 +23,13 @@ function Segment({ value }: { value: string }) {
   return <span className={`customer-segment ${variant}`}>{value === "Thành viên" ? "Khách quen" : value === "Mới" ? "Khách mới" : value}</span>;
 }
 
-export default function CustomersWorkspace({ customers, onAdd, onNotify }: Props) {
+export default function CustomersWorkspace({ customers, initialSelectedId, onAdd, onNotify, canCreateOrder, onCreateOrder }: Props) {
   const [selectedId, setSelectedId] = useState("");
   const [search, setSearch] = useState("");
   const [segment, setSegment] = useState("Tất cả nhóm khách hàng");
   const [status, setStatus] = useState("Tất cả trạng thái");
   const [page, setPage] = useState(1);
+  const appliedSearchTarget = useRef<string | undefined>(undefined);
   const allCustomers = useMemo(() => customers.map((customer, index) => ({
     ...customer,
     id: String(customer.id || `KH-${index + 1}`),
@@ -44,12 +46,23 @@ export default function CustomersWorkspace({ customers, onAdd, onNotify }: Props
     reviews: Number(customer.reviews) || 0,
     history: Array.isArray(customer.history) ? customer.history : [],
   } as CustomerRecord)), [customers]);
+  useEffect(() => {
+    if (!initialSelectedId) { appliedSearchTarget.current = undefined; return; }
+    if (appliedSearchTarget.current === initialSelectedId) return;
+    const index = allCustomers.findIndex((customer) => customer.id === initialSelectedId);
+    if (index < 0) return;
+    appliedSearchTarget.current = initialSelectedId;
+    setSelectedId(initialSelectedId); setSearch("");
+    setSegment("Tất cả nhóm khách hàng"); setStatus("Tất cả trạng thái");
+    setPage(Math.floor(index / 10) + 1);
+  }, [initialSelectedId, allCustomers]);
   const filtered = useMemo(() => allCustomers.filter((customer) => {
     const q = search.trim().toLocaleLowerCase("vi");
     const matchesSearch = !q || `${customer.id} ${customer.name} ${customer.phone} ${customer.email}`.toLocaleLowerCase("vi").includes(q);
     return matchesSearch && (segment === "Tất cả nhóm khách hàng" || customer.segment === segment) && (status === "Tất cả trạng thái" || customer.status === status);
   }), [allCustomers, search, segment, status]);
   const selected = filtered.find((customer) => customer.id === selectedId);
+  const zaloUrl = zaloContactUrl(selected?.phone);
   const pageCount = Math.max(1, Math.ceil(filtered.length / 10));
   const pageRows = filtered.slice((page - 1) * 10, page * 10);
   const stats = [
@@ -92,7 +105,10 @@ export default function CustomersWorkspace({ customers, onAdd, onNotify }: Props
         <section className="customer-detail-section customer-address-section"><div className="customer-section-heading"><h3><span>⌖</span> Địa chỉ giao hàng</h3></div><p>{selected.address || "Chưa có địa chỉ giao hàng."}</p></section>
         <section className="customer-detail-section customer-history-section"><div className="customer-section-heading"><h3><span>▣</span> Lịch sử mua hàng</h3></div>{selected.history.length ? selected.history.slice(0, 3).map((purchase) => <article className="customer-purchase" key={purchase.id}>{purchase.image ? <img src={purchase.image} alt=""/> : <span className="product-thumb">◇</span>}<div className="customer-purchase-name"><strong>{purchase.id} · {purchase.product}</strong><Segment value={purchase.status}/></div><time>{purchase.date}</time><b>{formatMoney(purchase.price)}</b></article>) : <p className="customer-no-history">Chưa có lịch sử mua hàng.</p>}</section>
         <section className="customer-detail-section customer-note-section"><div className="customer-section-heading"><h3><span>☑</span> Ghi chú</h3></div><p>{selected.note || "Chưa có ghi chú."}</p></section>
-        <div className="customer-detail-actions"><button className="button button-quiet" onClick={() => onNotify("Tính năng nhắn tin sẽ hoạt động khi kết nối backend.")}><span>☏</span>Gửi tin nhắn</button><button className="button button-primary" onClick={() => onNotify("Tạo đơn hàng sẽ hoạt động khi kết nối backend.")}><span>▣</span>Tạo đơn hàng</button></div>
+        <div className="customer-detail-actions">{zaloUrl
+          ? <a className="button button-quiet" href={zaloUrl} target="_blank" rel="noopener noreferrer" title="Mở hồ sơ Zalo theo số điện thoại khách"><span>☏</span>Chat Zalo</a>
+          : <button className="button button-quiet" disabled title="Khách chưa có số điện thoại hợp lệ"><span>☏</span>Chat Zalo</button>}
+          <button className="button button-primary" disabled={!canCreateOrder} title={canCreateOrder ? "Tạo đơn cho khách này" : "Bạn chưa có quyền tạo đơn"} onClick={() => onCreateOrder(selected)}><span>▣</span>Tạo đơn hàng</button></div>
       </> : <div className="customer-detail-empty"><strong>{allCustomers.length ? "Chọn khách hàng" : "Chưa có dữ liệu khách hàng"}</strong><span>{allCustomers.length ? "Chọn một dòng trong danh sách để xem thông tin chi tiết." : "Thông tin sẽ xuất hiện tại đây sau khi có khách hàng."}</span></div>}
     </aside>
   </div>;

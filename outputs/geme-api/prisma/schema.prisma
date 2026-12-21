@@ -361,6 +361,8 @@ model Customer {
   id             String           @id @default(uuid()) @db.Uuid
   code           String?          @unique @db.VarChar(32)
   authSubjectId  String?          @unique @map("auth_subject_id") @db.Uuid
+  googleAdsConsentAt DateTime?    @map("google_ads_consent_at") @db.Timestamptz(3)
+  googleAdsConsentRevokedAt DateTime? @map("google_ads_consent_revoked_at") @db.Timestamptz(3)
   name           String           @db.VarChar(160)
   email          String?          @unique @db.VarChar(320)
   phone          String?          @unique @db.VarChar(32)
@@ -385,6 +387,27 @@ model Customer {
   @@index([createdAt(sort: Desc), id(sort: Desc)])
   @@index([name])
   @@map("customers")
+}
+
+// Keep the hashed identifier until Google confirms removal, including when a
+// customer account is deleted. No raw contact information is stored here.
+model GoogleCustomerMatchMember {
+  id          String   @id @default(uuid()) @db.Uuid
+  customerId  String   @map("customer_id") @db.Uuid
+  accountId   String   @map("account_id") @db.VarChar(20)
+  audienceId  String   @map("audience_id") @db.VarChar(30)
+  emailHash   String   @map("email_hash") @db.Char(64)
+  state       String   @db.VarChar(24)
+  claimId     String?  @map("claim_id") @db.Uuid
+  requestId   String?  @map("request_id") @db.VarChar(200)
+  message     String?  @db.VarChar(300)
+  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@unique([accountId, audienceId, emailHash])
+  @@index([state, updatedAt])
+  @@index([accountId, audienceId])
+  @@map("google_customer_match_members")
 }
 
 model Category {
@@ -526,6 +549,14 @@ model Product {
   price                 Decimal?               @db.Decimal(14, 0)
   originalPrice         Decimal?               @map("original_price") @db.Decimal(14, 0)
   stock                 Int                    @default(0)
+  stockCarat            Decimal?               @map("stock_carat") @db.Decimal(14, 3)
+  gemstoneCutCode       String?                @map("gemstone_cut_code") @db.VarChar(8)
+  gemstoneSize          String?                @map("gemstone_size") @db.VarChar(24)
+  gemstoneQuality       String?                @map("gemstone_quality") @db.VarChar(40)
+  chainParentSku        String?                @map("chain_parent_sku") @db.VarChar(32)
+  chainSizeMm           String?                @map("chain_size_mm") @db.VarChar(24)
+  chainQuality          String?                @map("chain_quality") @db.VarChar(16)
+  chainBeadShape        String?                @map("chain_bead_shape") @db.VarChar(32)
   stockKg               Decimal                @default(0) @map("stock_kg") @db.Decimal(14, 3)
   minimumStock          Int                    @default(5) @map("minimum_stock")
     soldOutAt             DateTime?               @map("sold_out_at") @db.Timestamptz(3)
@@ -849,6 +880,23 @@ model MarketingSpend {
   @@index([spentOn(sort: Desc), source])
   @@index([campaign, spentOn(sort: Desc)])
   @@map("marketing_spend")
+}
+
+model AdsSpendDay {
+  platform String @db.VarChar(30)
+  day DateTime @db.Date
+  currency String? @db.VarChar(3)
+  amount Decimal? @db.Decimal(18, 2)
+  impressions BigInt?
+  clicks BigInt?
+  campaigns Json?
+  fetchedAt DateTime? @map("fetched_at") @db.Timestamptz(3)
+  attemptedAt DateTime @map("attempted_at") @db.Timestamptz(3)
+  error String? @db.VarChar(160)
+  leaseUntil DateTime? @map("lease_until") @db.Timestamptz(3)
+  leaseToken String? @map("lease_token") @db.VarChar(36)
+  @@id([platform, day])
+  @@map("ads_spend_days")
 }
 
 model LoyaltyPointTransaction {
@@ -1338,6 +1386,9 @@ model InventoryMovement {
   type         String               @db.VarChar(20)
   quantity     Int
   quantityKg  Decimal?             @map("quantity_kg") @db.Decimal(14, 3)
+  quantityCarat Decimal?           @map("quantity_carat") @db.Decimal(14, 3)
+  stockBeforeCarat Decimal?        @map("stock_before_carat") @db.Decimal(14, 3)
+  stockAfterCarat Decimal?         @map("stock_after_carat") @db.Decimal(14, 3)
   stockBefore  Int                  @map("stock_before")
   stockAfter   Int                  @map("stock_after")
   stockBeforeKg Decimal?            @map("stock_before_kg") @db.Decimal(14, 3)
@@ -1377,6 +1428,7 @@ model InventoryReceipt {
   documentUrls    String[]               @default([]) @map("document_urls")
   totalQuantity   Int                    @default(0) @map("total_quantity")
   totalQuantityKg Decimal                @default(0) @map("total_quantity_kg") @db.Decimal(14, 3)
+  totalQuantityCarat Decimal            @default(0) @map("total_quantity_carat") @db.Decimal(14, 3)
   subtotalAmount  Decimal                @default(0) @map("subtotal_amount") @db.Decimal(14, 0)
   discountPercent Decimal                @default(0) @map("discount_percent") @db.Decimal(5, 2)
   discountAmount  Decimal                @default(0) @map("discount_amount") @db.Decimal(14, 0)
@@ -1415,6 +1467,7 @@ model InventoryReceiptItem {
   kind         String               @db.VarChar(24)
   quantity     Int
   quantityKg  Decimal?             @map("quantity_kg") @db.Decimal(14, 3)
+  quantityCarat Decimal?           @map("quantity_carat") @db.Decimal(14, 3)
   unitCost     Decimal?             @map("unit_cost") @db.Decimal(14, 0)
   lineTotal    Decimal?             @map("line_total") @db.Decimal(14, 0)
   createdAt    DateTime             @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -1918,4 +1971,35 @@ model SocialPublishAttempt {
   @@unique([targetId, revision, attemptNumber])
   @@index([targetId, startedAt(sort: Desc)])
   @@map("social_publish_attempts")
+}
+
+model GoogleAdsSavedReport {
+  id String @id @default(uuid()) @db.Uuid
+  ownerId String @map("owner_id") @db.Uuid
+  customerId String @map("customer_id") @db.VarChar(10)
+  name String @db.VarChar(120)
+  reportType String @map("report_type") @db.VarChar(24)
+  metric String? @db.VarChar(20)
+  threshold Float?
+  intervalMinutes Int @map("interval_minutes")
+  enabled Boolean @default(true)
+  nextRunAt DateTime @default(now()) @map("next_run_at") @db.Timestamptz(3)
+  leaseUntil DateTime? @map("lease_until") @db.Timestamptz(3)
+  leaseToken String? @map("lease_token") @db.VarChar(36)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  runs GoogleAdsReportRun[]
+  @@index([enabled, nextRunAt])
+  @@map("google_ads_saved_reports")
+}
+
+model GoogleAdsReportRun {
+  id String @id @default(uuid()) @db.Uuid
+  reportId String @map("report_id") @db.Uuid
+  report GoogleAdsSavedReport @relation(fields:[reportId], references:[id], onDelete:Cascade)
+  status String @db.VarChar(20)
+  result Json?
+  error String? @db.VarChar(300)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  @@index([reportId, createdAt])
+  @@map("google_ads_report_runs")
 }

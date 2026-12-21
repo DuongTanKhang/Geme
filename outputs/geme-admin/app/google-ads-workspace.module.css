@@ -45,3 +45,9 @@
 .restrictionNotice{display:grid;gap:4px;padding:10px 11px;border:1px solid #f0dfbd;border-left:3px solid #c69136;border-radius:6px;color:#765d2d;background:#fffbf2;font-size:9px;line-height:1.5}
 .restrictionNotice strong{font-size:10px}
 @media(max-width:760px){.panelActions{align-items:flex-end;flex-direction:column}.campaignFormGrid{grid-template-columns:1fr}.campaignFormGrid .wideField{grid-column:auto}.campaignModal form{padding:13px}.campaignModal>header{padding:14px}}
+.goalPicker{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0;padding:0;border:0}
+.goalPicker legend{font-weight:650;color:#29483d;margin-bottom:10px}
+.goalPicker label{display:flex;align-items:flex-start;gap:8px;flex:1 1 160px;padding:12px;border:1px solid #d5e2da;border-radius:9px;cursor:pointer;background:#fff}
+.goalPicker label.goalSelected{border-color:#30664e;background:#edf5ef}
+.goalPicker label span{display:grid;gap:4px}.goalPicker small,.goalPicker p{color:#536c60;font-size:12px}
+.goalPicker p{flex-basis:100%;margin:0}

@@ -4,7 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import AdsReportingWorkspace from './ads-reporting-workspace';
 import MerchantSettingsPanel from './merchant-settings-panel';
 import MerchantProductEditor from './merchant-product-editor';
-import { merchantDestinationStatus, merchantIssueGuidance } from './merchant-issue-guidance';
+import CatalogAuditPanel from './catalog-audit-panel';
+import GmcCatalogSyncPanel from './gmc-catalog-sync-panel';
+import GmcReadinessPanel from './gmc-readiness-panel';
+import MerchantLocalInventory from './merchant-local-inventory';
+import { merchantChannelWarnings, merchantDestinationStatus, merchantIssueGuidance, merchantIssueSummary, merchantProductState } from './merchant-issue-guidance';
 import styles from './merchant-workspace.module.css';
 
 type Props={request:(path:string,method?:string,body?:unknown)=>Promise<any>;permissions:readonly string[]};
@@ -39,7 +43,9 @@ const obj=(value:unknown):Record<string,any>=>value&&typeof value==='object'&&!A
 const errorText=(value:unknown)=>value instanceof Error?value.message:'Không tải được dữ liệu GMC.';
 const explainError=(value:unknown,section?:Section):GmcErrorInfo=>{
   const error=obj(value);const httpStatus=Number(error.httpStatus)||undefined;const providerStatus=Number(error.providerStatus)||undefined;const status=providerStatus||httpStatus;const code=typeof error.code==='string'?error.code:undefined;const technicalMessage=typeof error.providerMessage==='string'?error.providerMessage:errorText(value);let title='Chưa tải được dữ liệu Google';let message='Google chưa gửi dữ liệu về GEME trong lần tải này.';let guidance='Bấm “Làm mới”. Nếu tình trạng tiếp tục, nhờ quản trị viên kiểm tra kết nối Merchant Center.';
-  if(status===401){title='Kết nối Google cần được làm mới';message='Phiên kết nối Google của GEME không còn hợp lệ.';guidance='Nhờ quản trị viên kết nối lại tài khoản Merchant Center.';}
+  if(/IS_ENABLED_FOR_PROMOTIONS/i.test(technicalMessage)){title='Chương trình Khuyến mãi chưa được bật';message='Google yêu cầu tài khoản tham gia chương trình Promotions.';guidance='Kiểm tra mục Cài đặt → Tiện ích bổ sung → Promotions trong Merchant Center.';}
+  else if(/allowlisted/i.test(technicalMessage)){title='Google chưa mở tính năng cho tài khoản';message='API này yêu cầu Google cấp quyền riêng.';guidance='Kiểm tra điều kiện chương trình tại Merchant Center hoặc liên hệ hỗ trợ Google.';}
+  else if(status===401){title='Kết nối Google cần được làm mới';message='Phiên kết nối Google của GEME không còn hợp lệ.';guidance='Nhờ quản trị viên kết nối lại tài khoản Merchant Center.';}
   else if(status===403&&section==='promotions'){title='Google chưa cho phép xem Khuyến mãi';message='Google trả về rằng tài khoản GEME chưa đủ quyền trên Merchant Center hoặc chưa đủ điều kiện dùng Promotions API.';guidance='Kiểm tra quyền của tài khoản Google trong Merchant Center và trạng thái chương trình Khuyến mãi. Nếu hai mục này đã đúng, quản trị viên cần gửi mã lỗi Google cho bộ phận hỗ trợ Merchant Center.';}
   else if(status===403){title='Tài khoản GEME chưa được cấp quyền';message='Google chưa cho phép GEME xem dữ liệu này.';guidance='Nhờ quản trị viên kiểm tra quyền của tài khoản Google đang kết nối với Merchant Center.';}
   else if(status===404){title='Không tìm thấy dữ liệu';message='Mục này chưa có dữ liệu trong Merchant Center đang kết nối.';guidance='Kiểm tra tài khoản cửa hàng hoặc thử tải lại sau.';}
@@ -136,7 +142,7 @@ const sectionMethod=(section:Section,catalog:Method[])=>{
     products:'products_v1.accounts.products.list',
     datasources:'datasources_v1.accounts.dataSources.list',
     quality:'accounts_v1.accounts.issues.list',
-    inventories:'products_v1.accounts.products.list',
+    quota:'quota_v1.accounts.quotas.list',
     promotions:'promotions_v1.accounts.promotions.list',
     shipping:'accounts_v1.accounts.shippingSettings.getShippingSettings',
     returns:'accounts_v1.accounts.onlineReturnPolicies.list',
@@ -144,7 +150,7 @@ const sectionMethod=(section:Section,catalog:Method[])=>{
   };
   const preferred=fixed[section];
   if(preferred)return catalog.find(method=>method.id===preferred&&method.httpMethod==='GET'&&!method.mutating&&!method.sensitive)||null;
-  if(['overview','reports','loyaltycustomers','ordertracking'].includes(section))return null;
+  if(['overview','reports','inventories','loyaltycustomers','ordertracking'].includes(section))return null;
   const nav=NAV.find(item=>item.id===section);
   if(!nav)return null;
   return catalog.filter(method=>method.httpMethod==='GET'&&!method.mutating&&!method.sensitive&&(
@@ -192,7 +198,7 @@ export default function MerchantWorkspace({request,permissions}:Props){
   const[busy,setBusy]=useState(false);
   const[detail,setDetail]=useState<Record<string,any>|null>(null);
   const[productSearch,setProductSearch]=useState('');
-  const[productVisibility,setProductVisibility]=useState<'all'|'active'|'archived'>('all');
+  const[productVisibility,setProductVisibility]=useState<'all'|'active'|'archived'|'pending'>('all');
   const[pageHistory,setPageHistory]=useState<string[]>([]);
   const[selectedPageToken,setSelectedPageToken]=useState('');
   const[updated,setUpdated]=useState('');
@@ -250,7 +256,7 @@ export default function MerchantWorkspace({request,permissions}:Props){
     if(!snapshot||!selectedId||snapshot.methodId!==selectedId)return;
     setResult(snapshot.result||null);setError(snapshot.error||null);setUpdated(snapshot.updated||'');
   },[section,selectedId,sectionSnapshots]);
-  const input=(token?:string)=>({methodId:selectedId,pathParams,queryParams:{...queryParams,...(token!==undefined?{pageToken:token}:{})},body:obj(JSON.parse(body||'{}'))});
+  const input=(token?:string)=>({methodId:selectedId,pathParams,queryParams:{...queryParams,...(token!==undefined?{pageToken:token}:{})},body:obj(JSON.parse(body||'{}')),...(selectedId==='products_v1.accounts.products.list'?{catalogFilter:{visibility:productVisibility,search:productSearch}}:{})});
   const run=async(token?:string)=>{
     if(!selected)return;setBusy(true);setError(null);
     setSectionSnapshots(old=>({...old,[section]:{state:'loading',methodId:selected.id}}));
@@ -268,10 +274,56 @@ export default function MerchantWorkspace({request,permissions}:Props){
   const singleResource=result?.kind==='read'&&!entries&&responseFields.length>0;
   const emptyRead=result?.kind==='read'&&(entries?items.length===0:responseFields.length===0);
   const products=(section==='products'||section==='inventories')&&selected?.id==='products_v1.accounts.products.list';
+  useEffect(()=>{
+    if(section!=='products'||!products||!status?.merchantId)return;
+    let active=true;
+    setPageHistory([]);setSelectedPageToken('');setError(null);
+    const timer=window.setTimeout(async()=>{
+      try{
+        const response=await request('admin/marketing/gmc/api-preview','POST',{
+          methodId:'products_v1.accounts.products.list',pathParams:{parent:'accounts/'+status.merchantId},
+          queryParams:{},body:{},catalogFilter:{visibility:productVisibility,search:productSearch}
+        });
+        if(!active)return;
+        const timestamp=new Date().toLocaleString('vi-VN');
+        setResult(response);setUpdated(timestamp);setError(null);
+        setSectionSnapshots(old=>({...old,products:{state:'ready',methodId:'products_v1.accounts.products.list',result:response,updated:timestamp}}));
+      }catch(reason){if(active)setError(explainError(reason,'products'));}
+    },300);
+    return()=>{active=false;window.clearTimeout(timer);};
+  },[section,products,status?.merchantId,request,productVisibility,productSearch]);
+  useEffect(()=>{
+    if(section!=='products'||!products||!status?.configured||busy)return;
+    let active=true;
+    let pending=false;
+    const refresh=async()=>{
+      if(!active||pending||document.visibilityState!=='visible')return;
+      pending=true;
+      const generation=loadGeneration.current;
+      try{
+        const response=await request('admin/marketing/gmc/api-preview','POST',{
+          methodId:'products_v1.accounts.products.list',pathParams,queryParams:{
+            ...queryParams,...(selectedPageToken?{pageToken:selectedPageToken}:{})
+          },body:{},catalogFilter:{visibility:productVisibility,search:productSearch}
+        });
+        if(!active||generation!==loadGeneration.current)return;
+        const timestamp=new Date().toLocaleString('vi-VN');
+        setResult(response);setUpdated(timestamp);setError(null);
+        setSectionSnapshots(old=>({...old,products:{state:'ready',methodId:'products_v1.accounts.products.list',result:response,updated:timestamp}}));
+      }catch{
+        // Keep the last successful result. Manual refresh surfaces connection errors.
+      }finally{pending=false;}
+    };
+    const onFocus=()=>{void refresh();};
+    const timer=window.setInterval(onFocus,60000);
+    window.addEventListener('focus',onFocus);
+    document.addEventListener('visibilitychange',onFocus);
+    return()=>{active=false;window.clearInterval(timer);window.removeEventListener('focus',onFocus);document.removeEventListener('visibilitychange',onFocus);};
+  },[section,products,status?.configured,busy,request,pathParams,queryParams,selectedPageToken,loadGeneration,productVisibility,productSearch]);
   const activeSnapshot=sectionSnapshots[section];
   const visibleItems=items.filter(item=>{
-    const matchesSearch=!productSearch||stringify(item).toLocaleLowerCase().includes(productSearch.toLocaleLowerCase());
-    const matchesVisibility=!products||productVisibility==='all'||(productVisibility==='archived'?item.archived===true:item.archived===false);
+    const matchesSearch=products||!productSearch||stringify(item).toLocaleLowerCase().includes(productSearch.toLocaleLowerCase());
+    const matchesVisibility=true;
     return matchesSearch&&matchesVisibility;
   });
   const archivedOnPage=section==='products'&&products?items.filter(item=>item.archived===true).length:0;
@@ -282,6 +334,9 @@ export default function MerchantWorkspace({request,permissions}:Props){
     <header className={styles.topbar}><div className={styles.brand}><span>G</span><div><strong>Google Merchant Center</strong><small>GEME · Quản lý sản phẩm trên Google</small></div></div><div className={styles.actions}><span className={status?.configured?styles.connected:styles.disconnected}>{status?.configured?'Google đã kết nối':'Chưa kết nối Google'}</span><a href="https://merchants.google.com/mc/overview?a=5924765387" target="_blank" rel="noreferrer">Mở Merchant Center ↗</a><button onClick={()=>void load()} disabled={catalogLoading}>{catalogLoading?'Đang tải…':refreshingSections?'Đang cập nhật các mục…':'Làm mới tất cả'}</button></div></header>
     <div className={styles.layout}><nav className={styles.sidebar} aria-label="Merchant Center">{groups.map(group=><div key={group}><h3>{group}</h3>{NAV.filter(item=>item.group===group).map(item=>{const snapshot=sectionSnapshots[item.id];const statusLabel=snapshot?.state==='loading'?'Đang tải':snapshot?.state==='ready'?'Đã tải':snapshot?.state==='error'?'Cần kiểm tra':snapshot?.state==='unavailable'?'Chưa hỗ trợ':'';return <button key={item.id} className={section===item.id?styles.active:''} onClick={()=>setSection(item.id)}><i>{item.icon}</i><span>{item.label}</span>{statusLabel&&<small className={`${styles.navState} ${snapshot?.state==='error'?styles.navError:''}`}>{statusLabel}</small>}</button>;})}</div>)}<p>Cửa hàng Google<strong>GEME · {status?.merchantId||'—'}</strong></p></nav>
     <main className={styles.main}><div className={styles.heading}><div><span>GOOGLE SHOPPING · GEME</span><h1>{config.label}</h1><p>{sectionDescription(section)}</p></div><span className={styles.tag}>Thông tin đồng bộ từ Google</span></div>
+      {(section==='overview'||section==='products')&&status?.configured&&<CatalogAuditPanel request={request} path="admin/marketing/catalog-audit/gmc" platform="GMC"/>}
+      {(section==='overview'||section==='products')&&status?.configured&&permissions.includes('gmc.manage')&&<GmcCatalogSyncPanel request={request}/>}
+      {(section==='overview'||section==='products')&&status?.configured&&<GmcReadinessPanel request={request} canManage={permissions.includes('gmc.manage')}/>}
       {catalogError&&<GmcErrorNotice info={catalogError}/>}
       {status&&!status.configured&&<div className={styles.notice}><strong>Chưa kết nối được cửa hàng GEME với Google</strong><p>Máy chủ còn thiếu thông tin liên kết. Nhờ quản trị viên kỹ thuật hoàn tất cấu hình Google; bạn chưa cần thao tác trên sản phẩm.</p><details><summary>Thông tin dành cho kỹ thuật viên</summary><div>{status.missing.map(key=><code key={key}>{key}</code>)}</div></details></div>}
       {section==='overview'?<>
@@ -289,25 +344,25 @@ export default function MerchantWorkspace({request,permissions}:Props){
         <div className={styles.quick}><button onClick={()=>setSection('products')}><b>◇ Sản phẩm trên Google</b><span>Xem mã hàng, giá, ảnh và tình trạng hiển thị →</span></button><button onClick={()=>setSection('quality')}><b>! Lỗi cần xử lý</b><span>Kiểm tra vấn đề Google phát hiện và hướng xử lý →</span></button><button onClick={()=>setSection('datasources')}><b>⇄ Nguồn sản phẩm</b><span>Kiểm tra Google đang nhận dữ liệu từ đâu →</span></button></div>
         {invalidModules.length>0&&<div className={styles.notice}>Một số báo cáo nâng cao của Google hiện chưa khả dụng. Các mục sản phẩm và vận hành cơ bản vẫn có thể xem.</div>}
         <AdsReportingWorkspace platform="gmc" request={request}/>
-      </>:section==='reports'?<AdsReportingWorkspace platform="gmc" request={request}/>:section==='shipping'||section==='returns'?<MerchantSettingsPanel key={section} section={section} request={request} merchantId={status?.merchantId||null} canManage={permissions.includes('gmc.manage')} writesEnabled={!!status?.mutationsEnabled}/>:<>
+      </>:section==='inventories'?<MerchantLocalInventory request={request} merchantId={status?.merchantId||null}/>:section==='reports'?<AdsReportingWorkspace platform="gmc" request={request}/>:section==='shipping'||section==='returns'?<MerchantSettingsPanel key={section} section={section} request={request} merchantId={status?.merchantId||null} canManage={permissions.includes('gmc.manage')} writesEnabled={!!status?.mutationsEnabled}/>:<>
         <section className={styles.workspace}>
         <div className={styles.content}>{!selected?<div className={styles.empty}><h2>{catalogLoading||activeSnapshot?.state==='loading'?'Đang tải dữ liệu…':'Chưa có dữ liệu cho mục này'}</h2><p>{activeSnapshot?.message||'Google chưa cung cấp API đọc phù hợp cho mục này trong tài khoản GEME. Có thể kiểm tra kết nối hoặc quyền Merchant Center.'}</p><button className={styles.secondaryAction} onClick={()=>void load()} disabled={catalogLoading}>{catalogLoading?'Đang kiểm tra…':'Tải lại các mục GMC'}</button></div>:<>
-          <div className={styles.methodHeader}><div><h2>{section==='inventories'?'Tình trạng hàng Google nhận được':methodLabel(selected)}</h2><p className={styles.friendlySubtitle}>{section==='inventories'?'Đây là tình trạng còn hàng/hết hàng của từng sản phẩm được gửi lên Google. Tồn kho thực tế cần đối chiếu trong GEME/POS.':'Thông tin được lấy từ Merchant Center của GEME.'}</p></div><span className={styles.tag}>Chỉ xem dữ liệu</span></div>
+          <div className={styles.methodHeader}><div><h2>{methodLabel(selected)}</h2><p className={styles.friendlySubtitle}>Thông tin được lấy từ Merchant Center của GEME.</p></div><span className={styles.tag}>Chỉ xem dữ liệu</span></div>
           <div className={styles.runActions}><button className={styles.primary} onClick={()=>{setPageHistory([]);setSelectedPageToken('');void run();}} disabled={busy||!status?.configured}>{busy?'Đang tải…':'Làm mới dữ liệu'}</button><span>{updated?'Cập nhật '+updated:activeSnapshot?.state==='loading'?'Đang tự tải dữ liệu Google…':'Dữ liệu được tự tải khi mở GMC'}</span></div>
           {error&&<GmcErrorNotice info={error}/>}
           {result&&<>
             {result.message&&<div className={styles.notice}>{result.message}</div>}
-            {items.length>0&&<>{section==='products'&&products&&archivedOnPage>0&&<div className={styles.archiveNotice}><strong>{archivedOnPage} sản phẩm trong trang này đang được lưu trữ.</strong><span>Google ẩn sản phẩm đã lưu trữ khỏi danh sách chính và không phân phối chúng. Xem trong mục <b>Sản phẩm → Lưu trữ</b> trên Merchant Center. Đây là một trang kết quả; dùng nút chuyển trang để xem thêm.</span></div>}<div className={styles.resultHeading}><strong>{visibleItems.length} {products?'sản phẩm':'mục dữ liệu'} · trang {pageHistory.length+1}{payload.nextPageToken?' · còn trang tiếp theo':''}</strong><div className={styles.resultFilters}>{section==='products'&&products&&<select aria-label="Lọc theo trạng thái lưu trữ" value={productVisibility} onChange={e=>setProductVisibility(e.target.value as typeof productVisibility)}><option value="all">Tất cả trạng thái</option><option value="active">Đang hoạt động</option><option value="archived">Đã lưu trữ</option></select>}<input placeholder={products?'Tìm trong trang hiện tại theo tên hoặc mã hàng…':'Lọc kết quả đã tải…'} value={productSearch} onChange={e=>setProductSearch(e.target.value)}/></div></div>{visibleItems.length===0?<div className={styles.empty}>Không có sản phẩm phù hợp với bộ lọc ở trang hiện tại.</div>:<div className={styles.tableWrap}><table><thead><tr>{products?<><th>Sản phẩm / mã hàng</th><th>Giá bán</th><th>Tồn kho</th><th>Trạng thái Google</th><th>Vấn đề</th><th/></>:<>{columns.map(key=><th key={key}>{label(key)}</th>)}<th/></>}</tr></thead><tbody>{visibleItems.map((item,index)=>{
-              const attributes=obj(item.productAttributes||item.attributes);const productStatus=obj(item.productStatus);const issues=Array.isArray(productStatus.itemLevelIssues)?productStatus.itemLevelIssues:[];const price=obj(attributes.price);return <tr key={String(item.name||index)}>{products?<><td><div className={styles.product}>{safeUrl(attributes.imageLink)&&<img src={safeUrl(attributes.imageLink)} alt="" loading="lazy"/>}<div><b>{attributes.title||item.offerId||item.name}</b><small>{item.offerId||item.name}</small></div></div></td><td>{price.amountMicros!=null?new Intl.NumberFormat("vi-VN").format(Number(price.amountMicros)/1_000_000)+' '+(price.currencyCode||''):'—'}</td><td>{({IN_STOCK:'Còn hàng',OUT_OF_STOCK:'Hết hàng',PREORDER:'Đặt trước',BACKORDER:'Chờ hàng'} as Record<string,string>)[attributes.availability]||attributes.availability||'Chưa cung cấp'}</td><td>{item.archived?'Đã lưu trữ':merchantDestinationStatus(productStatus).map(d=>d.name+': '+d.state).join(' · ')||'Chưa có trạng thái xét duyệt'}</td><td><span className={issues.length?styles.issue:styles.ok}>{issues.length?`${issues.length} vấn đề`:Array.isArray(productStatus.itemLevelIssues)?'Không có lỗi được Google trả về':'Google chưa gửi tình trạng xét duyệt'}</span></td><td><button onClick={()=>setDetail(item)}>Xem chi tiết</button></td></>:<>{columns.map(key=><td key={key}>{friendlyValue(key,item[key])}</td>)}<td><button onClick={()=>setDetail(item)}>Xem chi tiết</button></td></>}</tr>;
+            {(items.length>0||products)&&<>{section==='products'&&products&&archivedOnPage>0&&<div className={styles.archiveNotice}><strong>{archivedOnPage} sản phẩm trong trang này đang được lưu trữ.</strong><span>Google ẩn sản phẩm đã lưu trữ khỏi danh sách chính và không phân phối chúng. Xem trong mục <b>Sản phẩm → Lưu trữ</b> trên Merchant Center. Đây là một trang kết quả; dùng nút chuyển trang để xem thêm.</span></div>}<div className={styles.resultHeading}><strong>{products?`${visibleItems.length} / ${payload.totalSize ?? visibleItems.length}`:visibleItems.length} {products?'sản phẩm':'mục dữ liệu'} · trang {pageHistory.length+1}{payload.nextPageToken?' · còn trang tiếp theo':''}</strong><div className={styles.resultFilters}>{section==='products'&&products&&<select aria-label="Lọc theo trạng thái sản phẩm" value={productVisibility} onChange={e=>setProductVisibility(e.target.value as typeof productVisibility)}><option value="all">Tất cả trạng thái</option><option value="active">Đang hoạt động</option><option value="pending">Đang xét duyệt</option><option value="archived">Đã lưu trữ</option></select>}<input placeholder={products?'Tìm toàn bộ theo tên hoặc mã hàng…':'Lọc kết quả đã tải…'} value={productSearch} onChange={e=>setProductSearch(e.target.value)}/></div></div>{visibleItems.length===0?<div className={styles.empty}>Không có sản phẩm phù hợp với bộ lọc. Hãy đổi trạng thái hoặc từ khóa tìm kiếm.</div>:<div className={styles.tableWrap}><table><thead><tr>{products?<><th>Sản phẩm / mã hàng</th><th>Giá bán</th><th>Tồn kho</th><th>Trạng thái Google</th><th>Vấn đề</th><th/></>:<>{columns.map(key=><th key={key}>{label(key)}</th>)}<th/></>}</tr></thead><tbody>{visibleItems.map((item,index)=>{
+              const attributes=obj(item.productAttributes||item.attributes);const productStatus=obj(item.productStatus);const issues=Array.isArray(productStatus.itemLevelIssues)?productStatus.itemLevelIssues:[];const price=obj(attributes.price);return <tr key={String(item.name||index)}>{products?<><td><div className={styles.product}>{safeUrl(attributes.imageLink)&&<img src={safeUrl(attributes.imageLink)} alt="" loading="lazy"/>}<div><b>{attributes.title||item.offerId||item.name}</b><small>{item.offerId||item.name}</small></div></div></td><td>{price.amountMicros!=null?new Intl.NumberFormat("vi-VN").format(Number(price.amountMicros)/1_000_000)+' '+(price.currencyCode||''):'—'}</td><td>{({IN_STOCK:'Còn hàng',OUT_OF_STOCK:'Hết hàng',PREORDER:'Đặt trước',BACKORDER:'Chờ hàng'} as Record<string,string>)[attributes.availability]||attributes.availability||'Chưa cung cấp'}</td><td><div className={styles.productState}><strong data-tone={merchantProductState(item).tone}>{merchantProductState(item).label}</strong>{!item.archived&&merchantDestinationStatus(productStatus).filter(d=>['Quảng cáo Shopping','Trang miễn phí'].includes(d.name)).map(d=><small key={d.name}>{d.name}: {d.state}</small>)}</div></td><td><span className={issues.length||merchantChannelWarnings(productStatus).length?styles.issue:styles.ok}>{item.archived?"—":merchantChannelWarnings(productStatus).length?merchantChannelWarnings(productStatus).map(d=>d.name+": "+d.state).join(" · "):merchantIssueSummary(productStatus)}</span></td><td><button onClick={()=>setDetail(item)}>Xem chi tiết</button></td></>:<>{columns.map(key=><td key={key}>{friendlyValue(key,item[key])}</td>)}<td><button onClick={()=>setDetail(item)}>Xem chi tiết</button></td></>}</tr>;
             })}</tbody></table></div>}</>}
             {singleResource&&<section className={styles.singleResource} aria-label="Thông tin cửa hàng"><div className={styles.detailGrid}>{responseFields.map(([key,value])=><article key={key}><span>{label(key)}</span><strong>{friendlyDetailValue(key,value)}</strong></article>)}</div></section>}
-            {emptyRead&&<div className={styles.empty}><h2>{section==='quality'?'Chưa phát hiện vấn đề': 'Chưa có dữ liệu'}</h2><p>{emptyResultText(section)}</p></div>}
+            {emptyRead&&!products&&<div className={styles.empty}><h2>{section==='quality'?'Chưa phát hiện vấn đề': 'Chưa có dữ liệu'}</h2><p>{emptyResultText(section)}</p></div>}
             {payload.nextPageToken&&<div className={styles.runActions}><button onClick={()=>{setPageHistory(old=>[...old,selectedPageToken]);void run(payload.nextPageToken);}} disabled={busy}>{busy?'Đang tải trang…':'Xem trang tiếp theo →'}</button></div>}
             {pageHistory.length>0&&<button onClick={()=>{const token=pageHistory.at(-1)||'';setPageHistory(old=>old.slice(0,-1));void run(token);}} disabled={busy}>← Trang trước</button>}
           </>}
         </>}</div></section>
       </>}
     </main></div>
-    {detail&&<div className={styles.backdrop} onMouseDown={e=>{if(e.target===e.currentTarget)setDetail(null);}}><section className={styles.drawer} role="dialog" aria-modal="true" aria-label="Chi tiết dữ liệu GMC"><header><div><small>GOOGLE MERCHANT CENTER</small><h2>Chi tiết dữ liệu</h2></div><button onClick={()=>setDetail(null)} aria-label="Đóng chi tiết">×</button></header>{section==='products'&&Boolean(detail.productAttributes||detail.attributes)&&<MerchantProductEditor key={String(detail.name)} product={detail} request={request} enabled={permissions.includes('gmc.manage')&&!!status?.mutationsEnabled} onSaved={()=>{setDetail(null);void load();}}/>}{Boolean(detail.archived)&&<div className={styles.archiveNotice}><strong>Sản phẩm đang được lưu trữ trên Google.</strong><span>Sản phẩm đã lưu trữ sẽ không xuất hiện trong danh sách sản phẩm chính và không được Google phân phối. Có thể xem hoặc khôi phục trong mục Lưu trữ của Merchant Center.</span></div>}{(()=>{const productStatus=obj(detail.productStatus);const issues=Array.isArray(productStatus.itemLevelIssues)?productStatus.itemLevelIssues:[];return <>{issues.length>0?<section className={styles.issueDetails}><h3>Google báo {issues.length} vấn đề</h3>{issues.map((issue:Record<string,any>,index:number)=><article key={`${issue.code||'issue'}-${index}`}><strong>{issue.description||issue.code||'Vấn đề sản phẩm'}</strong>{issue.detail&&<p>{issue.detail}</p>}{issue.attribute&&<small>Thông tin liên quan: {label(issue.attribute)}</small>}<small>Mức ảnh hưởng: {merchantIssueGuidance(issue).severity}</small><p><b>Gợi ý kiểm tra:</b> {merchantIssueGuidance(issue).guidance}</p>{safeUrl(issue.documentation)&&<a href={safeUrl(issue.documentation)} target="_blank" rel="noreferrer">Xem hướng dẫn của Google ↗</a>}</article>)}</section>:Boolean(detail.productAttributes||detail.attributes)&&<div className={styles.notice}>Google chưa trả về chi tiết lỗi xét duyệt cho sản phẩm này qua dữ liệu API hiện có. Trạng thái lưu trữ vẫn được hiển thị riêng ở trên.</div>}<div className={styles.detailGrid}>{Object.entries(obj(detail.productAttributes||detail.attributes).title?detail.productAttributes||detail.attributes:detail).filter(([key])=>!['productStatus','customAttributes'].includes(key)).map(([key,value])=><article key={key}><span>{label(key)}</span><strong>{friendlyValue(key,value)}</strong></article>)}</div>{productStatus.googleExpirationDate&&<p className={styles.detailFootnote}>Google ghi ngày hết hạn: {new Date(productStatus.googleExpirationDate).toLocaleString('vi-VN')}</p>}</>;})()}</section></div>}
+    {detail&&<div className={styles.backdrop} onMouseDown={e=>{if(e.target===e.currentTarget)setDetail(null);}}><section className={styles.drawer} role="dialog" aria-modal="true" aria-label="Chi tiết dữ liệu GMC"><header><div><small>GOOGLE MERCHANT CENTER</small><h2>Chi tiết dữ liệu</h2></div><button onClick={()=>setDetail(null)} aria-label="Đóng chi tiết">×</button></header>{section==='products'&&Boolean(detail.productAttributes||detail.attributes)&&<MerchantProductEditor key={String(detail.name)} product={detail} request={request} enabled={permissions.includes('gmc.manage')&&!!status?.mutationsEnabled} onSaved={()=>{setDetail(null);void load();}}/>}{Boolean(detail.archived)&&<div className={styles.archiveNotice}><strong>Sản phẩm đang được lưu trữ trên Google.</strong><span>Sản phẩm đã lưu trữ sẽ không xuất hiện trong danh sách sản phẩm chính và không được Google phân phối. Có thể xem hoặc khôi phục trong mục Lưu trữ của Merchant Center.</span></div>}{(()=>{const productStatus=obj(detail.productStatus);const issues=Array.isArray(productStatus.itemLevelIssues)?productStatus.itemLevelIssues:[];return <>{!detail.archived&&<section className={styles.issueDetails}><h3>Trạng thái hiển thị</h3><strong>{merchantProductState(detail).label}</strong>{merchantDestinationStatus(productStatus).map(d=><p key={d.name}>{d.name}: {d.state}</p>)}</section>}{issues.length>0?<section className={styles.issueDetails}><h3>Google báo {issues.length} vấn đề</h3>{issues.map((issue:Record<string,any>,index:number)=><article key={`${issue.code||'issue'}-${index}`}><strong>{issue.description||issue.code||'Vấn đề sản phẩm'}</strong>{issue.detail&&<p>{issue.detail}</p>}{issue.attribute&&<small>Thông tin liên quan: {label(issue.attribute)}</small>}<small>Mức ảnh hưởng: {merchantIssueGuidance(issue).severity}</small><p><b>Gợi ý kiểm tra:</b> {merchantIssueGuidance(issue).guidance}</p>{safeUrl(issue.documentation)&&<a href={safeUrl(issue.documentation)} target="_blank" rel="noreferrer">Xem hướng dẫn của Google ↗</a>}</article>)}</section>:Boolean(detail.productAttributes||detail.attributes)&&<div className={styles.notice}>{merchantIssueSummary(productStatus)}. Xem trạng thái từng kênh ở trên.</div>}<div className={styles.detailGrid}>{Object.entries(obj(detail.productAttributes||detail.attributes).title?detail.productAttributes||detail.attributes:detail).filter(([key])=>!['productStatus','customAttributes'].includes(key)).map(([key,value])=><article key={key}><span>{label(key)}</span><strong>{friendlyValue(key,value)}</strong></article>)}</div>{productStatus.googleExpirationDate&&<p className={styles.detailFootnote}>Google ghi ngày hết hạn: {new Date(productStatus.googleExpirationDate).toLocaleString('vi-VN')}</p>}</>;})()}</section></div>}
   </section>;
 }

@@ -2,10 +2,28 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { GOOGLE_VIEWS, googleBidding, googleConversionStatus, googleCreate, googleCreateAsset, googleCreateConversion, googleCsvCell, googleDeclaration, googleEditSearchAd, googleLinkAsset, googleMutation, googlePmaxRetailCampaign, googleQuery, googleRange, googleRemoveAsset, googleRemoveTarget, googleShoppingCampaign, googleValue, validGoogleRange } from '../app/google-ads-manager-utils.ts';
 import { googleShoppingIssues, googleShoppingStatus } from '../app/google-ads-manager-utils.ts';
-import { googleCampaignNegative, googleConversionSettings } from '../app/google-ads-manager-utils.ts';
+import { googleCampaignNegative, googleConversionSettings, googleCampaignLocation } from '../app/google-ads-manager-utils.ts';
+import { GOOGLE_PRODUCT_DIMENSIONS, googleProductInsightQuery } from '../app/google-product-insights.ts';
 
 const range = { since: '2026-11-01', until: '2026-11-30' };
 const customer = '6122849388';
+
+test('product insights use supported dimensions and reject untrusted query fragments', () => {
+  for (const dimension of GOOGLE_PRODUCT_DIMENSIONS) {
+    const query = googleProductInsightQuery(dimension.field, range);
+    assert.match(query, /FROM shopping_performance_view/);
+    assert.ok(query.includes('segments.' + dimension.field));
+  }
+  assert.throws(() => googleProductInsightQuery("product_brand FROM customer", range));
+  assert.throws(() => googleProductInsightQuery("product_brand", { since: "2026-11-30", until: "2026-11-01" }));
+});
+
+test('new campaign location is explicit and restricted to the selected account', () => {
+  const campaign = `customers/${customer}/campaigns/-2`;
+  assert.equal(googleCampaignLocation(customer, campaign, 'geoTargetConstants/2704').campaignCriterionOperation.create.location.geoTargetConstant, 'geoTargetConstants/2704');
+  assert.throws(() => googleCampaignLocation(customer, 'customers/1234567890/campaigns/-2', 'geoTargetConstants/2704'));
+  assert.throws(() => googleCampaignLocation(customer, campaign, 'Vietnam'));
+});
 
 test('campaign negatives and conversion roles validate input', () => {
   const campaign = `customers/${customer}/campaigns/123`;
@@ -99,7 +117,8 @@ test('shopping campaigns require a merchant, budget, bid and declaration and sta
   const input = { name: 'Shopping', budget: '500000', group: 'Trang sức', merchant: '5924765387', feed: 'VN', priority: '0', cpc: '5000', declaration: 'DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING' };
   const operations = googleShoppingCampaign(customer, input).mutateOperations;
   assert.equal(operations[1].campaignOperation.create.status, 'PAUSED');
-  assert.equal(operations[3].adGroupCriterionOperation.create.listingGroup.type, 'UNIT');
+  assert.equal(operations[2].campaignCriterionOperation.create.location.geoTargetConstant, 'geoTargetConstants/2704');
+  assert.equal(operations[4].adGroupCriterionOperation.create.listingGroup.type, 'UNIT');
   assert.throws(() => googleShoppingCampaign(customer, { ...input, merchant: '' }));
   assert.throws(() => googleShoppingCampaign(customer, { ...input, cpc: '0' }));
   assert.equal(googleDeclaration(`customers/${customer}/campaigns/1`, input.declaration).campaignOperation.updateMask, 'containsEuPoliticalAdvertising');
@@ -109,6 +128,7 @@ test('retail Performance Max creates an all-products group in a paused campaign'
   const input = { name: 'GEME', budget: '500000', group: 'Trang sức', merchant: '5924765387', feed: 'VN', url: 'https://geme.vn', declaration: 'DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING' };
   const operations = googlePmaxRetailCampaign(customer, input).mutateOperations;
   assert.equal(operations[1].campaignOperation.create.status, 'PAUSED');
-  assert.equal(operations[3].assetGroupListingGroupFilterOperation.create.type, 'UNIT_INCLUDED');
+  assert.equal(operations[2].campaignCriterionOperation.create.location.geoTargetConstant, 'geoTargetConstants/2704');
+  assert.equal(operations[4].assetGroupListingGroupFilterOperation.create.type, 'UNIT_INCLUDED');
   assert.throws(() => googlePmaxRetailCampaign(customer, { ...input, url: 'http://geme.vn' }));
 });

@@ -4,6 +4,7 @@ import type { AdminIdentity } from "../admin-auth/admin-auth.service.js";
 import { AdminPermissionService } from "../admin-auth/admin-permissions.js";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { conversionAutomationConfig, type PaidConversion } from "./chatgpt-conversion-rules.js";
+import { agentInsightsError } from "./chatgpt-agent-insights-error.js";
 
 const ADS_API = "https://api.ads.openai.com/v1/";
 const CAPI_API = "https://bzr.openai.com/v1/events";
@@ -113,7 +114,18 @@ export class ChatgptAdsService {
     if (/^custom_audiences(?:\/|$)|^feeds\/[^/]+\/sftp_access$/.test(path)) {
       await this.permissions.assertPermissions(actor, ["chatgptAds.sensitive.manage"]);
     }
-    return this.sanitizeProviderData(await this.call(method, path, query, body));
+    const result = await this.call(method, path, query, body);
+    // The event stream can contain customer identifiers inside a JSON string.
+    // Expose diagnostic metadata only to marketing readers.
+    if (path === "conversions/events" && result && typeof result === "object") {
+      const page = result as Record<string, unknown>;
+      const allowed = ["action_source", "api_channel", "custom_event_name", "data_source_id", "event_timestamp_ms", "event_type", "received_at_ms", "test_session_id"];
+      return { data: Array.isArray(page.data) ? page.data.map((event) => {
+        if (!event || typeof event !== "object") return {};
+        return Object.fromEntries(allowed.filter((key) => key in event).map((key) => [key, (event as Record<string, unknown>)[key]]));
+      }) : [] };
+    }
+    return this.sanitizeProviderData(result);
   }
 
   async manage(command: AdsCommand, actor: AdminIdentity) {
@@ -122,6 +134,13 @@ export class ChatgptAdsService {
       throw new BadRequestException("Thao tác này không nằm trong danh sách thay đổi ChatGPT Ads được hỗ trợ.");
     }
     await this.permissions.assertPermissions(actor, [this.permissionFor(path, method)]);
+    if (/^conversions\/pixels\/[^/]+$/.test(path)) {
+      if (method !== "POST" || !body || typeof body !== "object" || Array.isArray(body)
+        || Object.keys(body).length !== 1
+        || typeof (body as Record<string, unknown>).automatic_advanced_matching_enabled !== "boolean") {
+        throw new BadRequestException("Cài đặt nguồn cần lựa chọn bật hoặc tắt đối sánh nâng cao.");
+      }
+    }
     if (path === "bulk_mutation_jobs") this.validateBulkMutationBody(body);
     return this.sanitizeProviderData(await this.call(method, path, query, body, this.stringField(command, "idempotencyKey")));
   }
@@ -204,6 +223,11 @@ export class ChatgptAdsService {
       accepted: count(upload.rows_accepted), rejected: count(upload.rows_rejected), eligible: count(upload.rows_ads_eligible),
       uploadedAt: date(upload.uploaded_at), completedAt: date(upload.completed_at), diagnostics,
     };
+  }
+
+  async queryCatalogPage(feedId: string, after?: string) {
+    if (!new RegExp(`^${safeId}$`).test(feedId)) throw new BadRequestException("Mã nguồn sản phẩm không hợp lệ.");
+    return await this.call("POST", `feeds/${feedId}/products/query`, {}, { limit: 500, ...(after ? { after } : {}) }) as Record<string, any>;
   }
 
   private async findCatalogFeed(feedId: string) {
@@ -390,6 +414,8 @@ export class ChatgptAdsService {
   }
 
   private permissionFor(path: string, method: string) {
+    if (method !== "GET" && path === "conversions/pixels") return "chatgptAds.sensitive.manage";
+    if (method !== "GET" && /^conversions\/pixels\/[^/]+$/.test(path)) return "chatgptAds.sensitive.manage";
     if (/^(?:custom_audiences|uploads)(?:\/|$)/.test(path) || path === "conversions/api_keys" || /^feeds\/.+\/sftp_access(?:\/|$)/.test(path)) return "chatgptAds.sensitive.manage";
     if (/^ad_account\/(?:activate|pause|daily_spend_limit|daily_spend_limit\/delete|spend_limit_windows)(?:\/|$)/.test(path)) return method === "GET" ? "marketing.read" : "chatgptAds.billing.manage";
     return method === "GET" ? "marketing.read" : "chatgptAds.manage";
@@ -407,7 +433,13 @@ export class ChatgptAdsService {
       throw new BadGatewayException({ code: "CHATGPT_ADS_UNAVAILABLE", message: "Không kết nối được ChatGPT Ads. Kiểm tra mạng máy chủ rồi thử lại." });
     }
     const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new BadGatewayException({ code: "CHATGPT_ADS_PROVIDER_ERROR", providerStatus: response.status, providerCode: this.providerCode(result), message: this.providerMessage(result, response.status) });
+    if (!response.ok) {
+      const providerMessage = this.providerMessage(result, response.status);
+      throw new BadGatewayException({
+        code: "CHATGPT_ADS_PROVIDER_ERROR", providerStatus: response.status, providerCode: this.providerCode(result),
+        message: path === "ad_account/agent_insights" ? agentInsightsError(response.status, providerMessage) : providerMessage,
+      });
+    }
     return result;
   }
 

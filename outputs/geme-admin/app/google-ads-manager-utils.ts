@@ -65,7 +65,7 @@ export function googleQuery(section: GoogleSection, range: { since: string; unti
   if (section === "history") return `SELECT ${view.fields.map(f => f.field).join(", ")} FROM change_event WHERE change_event.change_date_time >= '${range.since} 00:00:00' AND change_event.change_date_time <= '${range.until} 23:59:59' ORDER BY change_event.change_date_time DESC LIMIT 5000`;
   const filters = [view.filter, dated ? `segments.date BETWEEN '${range.since}' AND '${range.until}'` : ""].filter(Boolean);
   const resource = section === "keywords" && performance ? "keyword_view" : view.resource;
-  return `SELECT ${fields.join(", ")} FROM ${resource}${filters.length ? ` WHERE ${filters.join(" AND ")}` : ""} LIMIT 50000`;
+  return `SELECT ${fields.join(", ")} FROM ${resource}${filters.length ? ` WHERE ${filters.join(" AND ")}` : ""} LIMIT 50000${section === "campaigns" ? " PARAMETERS include_drafts = true" : ""}`;
 }
 export function googleMutation(section: GoogleSection, resourceName: string, value: string | number, mode?: "name") {
   const view = GOOGLE_VIEWS[section];
@@ -152,20 +152,28 @@ export function googleDeclaration(resourceName: string, declaration: string) {
   return { campaignOperation: { update: { resourceName, containsEuPoliticalAdvertising: declaration }, updateMask: "containsEuPoliticalAdvertising" } };
 }
 
-export function googleShoppingCampaign(customerId: string, input: { name: string; budget: string; group: string; merchant: string; feed: string; priority: string; cpc: string; declaration: string }) {
+export const GOOGLE_VIETNAM_LOCATION = "geoTargetConstants/2704";
+export function googleCampaignLocation(customerId: string, campaign: string, target: string) {
+  if (!/^\d{10}$/.test(customerId) || !new RegExp(`^customers/${customerId}/campaigns/-?\\d+$`).test(campaign) || !/^geoTargetConstants\/\d+$/.test(target))
+    throw new Error("Chọn khu vực quảng cáo hợp lệ.");
+  return { campaignCriterionOperation: { create: { campaign, location: { geoTargetConstant: target } } } };
+}
+
+export function googleShoppingCampaign(customerId: string, input: { name: string; budget: string; group: string; merchant: string; feed: string; priority: string; cpc: string; declaration: string; location?: string }) {
   const micros = (value: string) => { const n = Number(value); const m = Math.round(n * 1_000_000); if (!Number.isFinite(n) || n <= 0 || !Number.isSafeInteger(m)) throw new Error("Ngân sách hoặc CPC chưa hợp lệ."); return String(m); };
   if (!/^\d{10}$/.test(customerId) || !/^\d{1,20}$/.test(input.merchant) || !input.name.trim() || input.name.trim().length > 128 || !input.group.trim() || input.group.trim().length > 128 || !["0", "1", "2"].includes(input.priority) || (input.feed && !/^[A-Z0-9_-]{1,20}$/.test(input.feed)) || !["DOES_NOT_CONTAIN_EU_POLITICAL_ADVERTISING", "CONTAINS_EU_POLITICAL_ADVERTISING"].includes(input.declaration)) throw new Error("Thông tin chiến dịch Shopping chưa hợp lệ.");
   const budget = `customers/${customerId}/campaignBudgets/-1`, campaign = `customers/${customerId}/campaigns/-2`, group = `customers/${customerId}/adGroups/-3`;
   return { partialFailure: false, mutateOperations: [
     { campaignBudgetOperation: { create: { resourceName: budget, name: `${input.name.trim().slice(0, 115)} - ngân sách`, amountMicros: micros(input.budget), deliveryMethod: "STANDARD", explicitlyShared: false } } },
-    { campaignOperation: { create: { resourceName: campaign, name: input.name.trim(), status: "PAUSED", advertisingChannelType: "SHOPPING", containsEuPoliticalAdvertising: input.declaration, campaignBudget: budget, manualCpc: {}, shoppingSetting: { merchantId: input.merchant, campaignPriority: Number(input.priority), ...(input.feed ? { feedLabel: input.feed } : {}) } } } },
+    { campaignOperation: { create: { resourceName: campaign, name: input.name.trim(), status: "PAUSED", advertisingChannelType: "SHOPPING", containsEuPoliticalAdvertising: input.declaration, geoTargetTypeSetting: { positiveGeoTargetType: "PRESENCE" }, campaignBudget: budget, manualCpc: {}, shoppingSetting: { merchantId: input.merchant, campaignPriority: Number(input.priority), ...(input.feed ? { feedLabel: input.feed } : {}) } } } },
+    googleCampaignLocation(customerId, campaign, input.location || GOOGLE_VIETNAM_LOCATION),
     { adGroupOperation: { create: { resourceName: group, campaign, name: input.group.trim(), status: "PAUSED", type: "SHOPPING_PRODUCT_ADS", cpcBidMicros: micros(input.cpc) } } },
     { adGroupCriterionOperation: { create: { adGroup: group, status: "ENABLED", listingGroup: { type: "UNIT" }, cpcBidMicros: micros(input.cpc) } } },
     { adGroupAdOperation: { create: { adGroup: group, status: "PAUSED", ad: { shoppingProductAd: {} } } } },
   ] };
 }
 
-export function googlePmaxRetailCampaign(customerId: string, input: { name: string; budget: string; group: string; merchant: string; feed: string; url: string; declaration: string }) {
+export function googlePmaxRetailCampaign(customerId: string, input: { name: string; budget: string; group: string; merchant: string; feed: string; url: string; declaration: string; location?: string }) {
   const amount = Math.round(Number(input.budget) * 1_000_000);
   let url: URL;
   try { url = new URL(input.url); } catch { throw new Error("Trang đích chưa hợp lệ."); }
@@ -173,7 +181,8 @@ export function googlePmaxRetailCampaign(customerId: string, input: { name: stri
   const budget = `customers/${customerId}/campaignBudgets/-1`, campaign = `customers/${customerId}/campaigns/-2`, group = `customers/${customerId}/assetGroups/-3`;
   return { partialFailure: false, mutateOperations: [
     { campaignBudgetOperation: { create: { resourceName: budget, name: `${input.name.trim().slice(0, 115)} - ngân sách`, amountMicros: String(amount), deliveryMethod: "STANDARD", explicitlyShared: false } } },
-    { campaignOperation: { create: { resourceName: campaign, name: input.name.trim(), status: "PAUSED", advertisingChannelType: "PERFORMANCE_MAX", containsEuPoliticalAdvertising: input.declaration, campaignBudget: budget, maximizeConversionValue: {}, brandGuidelinesEnabled: false, shoppingSetting: { merchantId: input.merchant, ...(input.feed ? { feedLabel: input.feed } : {}) } } } },
+    { campaignOperation: { create: { resourceName: campaign, name: input.name.trim(), status: "PAUSED", advertisingChannelType: "PERFORMANCE_MAX", containsEuPoliticalAdvertising: input.declaration, geoTargetTypeSetting: { positiveGeoTargetType: "PRESENCE" }, campaignBudget: budget, maximizeConversionValue: {}, brandGuidelinesEnabled: false, shoppingSetting: { merchantId: input.merchant, ...(input.feed ? { feedLabel: input.feed } : {}) } } } },
+    googleCampaignLocation(customerId, campaign, input.location || GOOGLE_VIETNAM_LOCATION),
     { assetGroupOperation: { create: { resourceName: group, campaign, name: input.group.trim(), finalUrls: [url.toString()], status: "PAUSED" } } },
     { assetGroupListingGroupFilterOperation: { create: { assetGroup: group, type: "UNIT_INCLUDED", listingSource: "SHOPPING" } } },
   ] };

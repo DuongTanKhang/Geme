@@ -34,6 +34,7 @@ type Pos365ProductPriceSnapshot = {
   loadedAt: number;
   byCode: Map<string, Pos365Record[]>;
 };
+export type PosCatalogProgress = { read: number; total: number | null };
 
 class Pos365HttpError extends Error {
   constructor(message: string, readonly status: number, readonly retryAfterMs: number | null) {
@@ -98,6 +99,13 @@ export class Pos365Service implements OnModuleInit, OnModuleDestroy {
   private readonly maxConcurrentPosRequests = 1;
   private readonly posRequestIntervalMs = 1000;
   private productPriceCatalogSnapshot: Pos365ProductPriceSnapshot | null = null;
+  private productPriceCatalogLoad: Promise<Pos365ProductPriceSnapshot> | null = null;
+  private productPriceCatalogGeneration = 0;
+  private productPriceCatalogProgress: PosCatalogProgress | null = null;
+  // Receipt processing is serialized. Reuse the SKU catalog briefly across
+  // receipts so each receipt does not page through the entire POS catalog.
+  private receiptProductCatalog: { baseUrl: string; loadedAt: number; products: Pos365Record[] } | null = null;
+  private readonly productPriceCatalogListeners = new Set<(progress: PosCatalogProgress) => void>();
   // A complete POS catalog scan is 25+ rate-limited requests. Keep the bulk
   // snapshot for the duration of a normal sync batch; changed SKUs are still
   // fetched with ProductImages immediately before each write, and the batch
@@ -190,6 +198,25 @@ export class Pos365Service implements OnModuleInit, OnModuleDestroy {
         onHand: asNumber(product.OnHand ?? product.TotalOnHand),
         price: asNumber(product.PriceByBranch ?? product.Price),
       }));
+  }
+
+  // Read-only bulk lookup. One paginated scan is shared with other price
+  // consumers and cached, rather than scanning POS once per requested SKU.
+  async lookupProductSkusSnapshot(skus: string[], onProgress?: (progress: PosCatalogProgress) => void) {
+    const config = this.readConfiguration();
+    if (!this.isSyncEnabled() || !config.baseUrl) throw new BadRequestException("POS365 chưa bật đồng bộ trên máy chủ GEME.");
+    const sessionId = await this.authenticate(config);
+    if (onProgress) this.productPriceCatalogListeners.add(onProgress);
+    try {
+      if (onProgress && this.productPriceCatalogProgress) onProgress(this.productPriceCatalogProgress);
+      const snapshot = await this.loadProductPriceCatalogSnapshot(config, sessionId);
+      const result: Array<{ sku: string; name: string; onHand: number | null; price: number | null }> = [];
+      for (const sku of new Set(skus)) for (const product of snapshot.byCode.get(normalizedCode(sku)) || []) {
+        result.push({ sku: String(product.Code || "").trim(), name: String(product.Name || "").trim(),
+          onHand: asNumber(product.OnHand ?? product.TotalOnHand), price: asNumber(product.PriceByBranch ?? product.Price) });
+      }
+      return result;
+    } finally { if (onProgress) this.productPriceCatalogListeners.delete(onProgress); }
   }
 
   async testConnection(): Promise<Pos365Result> {
@@ -492,6 +519,7 @@ export class Pos365Service implements OnModuleInit, OnModuleDestroy {
     // A direct product edit must compare against the latest POS value instead
     // of a catalog snapshot retained for bulk synchronization.
     this.productPriceCatalogSnapshot = null;
+    this.productPriceCatalogGeneration++;
     await this.processPendingProductPrices(productId);
   }
 
@@ -719,7 +747,9 @@ export class Pos365Service implements OnModuleInit, OnModuleDestroy {
     });
     const targetLines = products.flatMap((product) => product.variants.length
       ? product.variants.map((variant) => ({ sku: String(variant.sku || "").trim(), name: product.name, price: posVariantSellPrice(product, variant), stock: variant.stock, unit: "Cái" as const }))
-      : [{ sku: String(product.sku || "").trim(), name: product.name, price: Number(product.price) || 0, stock: isWeightBasedProduct(product) ? Number(product.stockKg) || 0 : product.stock, unit: isWeightBasedProduct(product) ? "kg" as const : "Cái" as const }]);
+      : [{ sku: String(product.sku || "").trim(), name: product.name, price: Number(product.price) || 0,
+        stock: product.stockCarat != null ? Number(product.stockCarat) : isWeightBasedProduct(product) ? Number(product.stockKg) || 0 : product.stock,
+        unit: product.stockCarat != null ? "ct" as const : isWeightBasedProduct(product) ? "kg" as const : "Cái" as const }]);
     if (!targetLines.length) return;
     const seen = new Set<string>();
     for (const line of targetLines) {
@@ -818,6 +848,7 @@ export class Pos365Service implements OnModuleInit, OnModuleDestroy {
   async queueAllProductPriceSync() {
     if (!this.isSyncEnabled()) throw new Error("POS365 chưa bật đồng bộ giá hoặc chưa chọn chi nhánh.");
     this.productPriceCatalogSnapshot = null;
+    this.productPriceCatalogGeneration++;
     const products = await this.prisma.product.findMany({ include: { category: { select: { pricingMode: true } }, variants: true } });
     const now = new Date();
     let skippedWithoutPrice = 0;
@@ -1174,7 +1205,7 @@ export class Pos365Service implements OnModuleInit, OnModuleDestroy {
         if (!claim.count) continue;
         const receipt = await this.prisma.inventoryReceipt.findUnique({
           where: { id: row.id },
-          include: { items: { include: { product: { select: { name: true, price: true, kind: true } }, variant: { select: { sku: true, quality: true, shape: true, beadSize: true, price: true } } } } },
+          include: { items: { include: { product: { select: { name: true, price: true, kind: true, stockCarat: true } }, variant: { select: { sku: true, quality: true, shape: true, beadSize: true, price: true } } } } },
         });
         if (!receipt) continue;
         try {
@@ -1622,7 +1653,7 @@ export class Pos365Service implements OnModuleInit, OnModuleDestroy {
     const config = this.readConfiguration();
     if (!config.baseUrl || !config.branchId) throw new Error("Chưa cấu hình host hoặc chi nhánh POS365.");
     const sessionId = await this.authenticate(config);
-    const catalog = await this.readProducts(config, sessionId);
+    const catalog = await this.getReceiptProductCatalog(config, sessionId);
     const details: Pos365Record[] = [];
     for (const item of receipt.items || []) {
       const sku = String(item.productSku || item.variant?.sku || "").trim();
@@ -1631,9 +1662,9 @@ export class Pos365Service implements OnModuleInit, OnModuleDestroy {
       const salePrice = Number(item.variant?.price ?? item.product?.price) || 0;
       let remote = this.findProductByCode(catalog, sku);
       if (!remote) remote = await this.findRemoteProductByCode(config, sessionId, sku);
-      if (!remote) remote = await this.createProduct(config, sessionId, sku, productName, salePrice, isWeightBasedProduct(item.product || {}) ? "kg" : "Cái");
+      if (!remote) remote = await this.createProduct(config, sessionId, sku, productName, salePrice, item.quantityCarat != null ? "ct" : isWeightBasedProduct(item.product || {}) ? "kg" : "Cái");
       if (!this.findProductByCode(catalog, sku)) catalog.push(remote);
-      const quantity = isWeightBasedProduct(item.product || {}) ? Number(item.quantityKg) : Number(item.quantity);
+      const quantity = item.quantityCarat != null ? Number(item.quantityCarat) : isWeightBasedProduct(item.product || {}) ? Number(item.quantityKg) : Number(item.quantity);
       if (!Number.isFinite(quantity) || quantity < 0) throw new Error(`Dòng nhập ${sku} có số lượng hoặc khối lượng kg không hợp lệ.`);
       // A zero-stock catalog receipt must create/recognize the POS product but
       // must not post a zero-quantity purchase detail (POS365 rejects it).
@@ -1677,6 +1708,16 @@ export class Pos365Service implements OnModuleInit, OnModuleDestroy {
     return code;
   }
 
+  private async getReceiptProductCatalog(config: Pos365Config, sessionId: string) {
+    const cached = this.receiptProductCatalog;
+    if (cached && cached.baseUrl === config.baseUrl && Date.now() - cached.loadedAt < 120_000) {
+      return cached.products;
+    }
+    const products = await this.readProducts(config, sessionId);
+    this.receiptProductCatalog = { baseUrl: config.baseUrl!, loadedAt: Date.now(), products };
+    return products;
+  }
+
   private async findPurchaseOrder(config: Pos365Config, sessionId: string, code: string) {
     const filter = encodeURIComponent(`Code eq '${code.replace(/'/g, "''")}'`);
     const page = await this.requestJson(new URL(`/api/orderstock?format=json&$top=10&$skip=0&$filter=${filter}`, config.baseUrl!), sessionId);
@@ -1685,7 +1726,7 @@ export class Pos365Service implements OnModuleInit, OnModuleDestroy {
     return matches[0] || null;
   }
 
-  private async createProduct(config: Pos365Config, sessionId: string, sku: string, name: string, price: number, unit: "Cái" | "kg" = "Cái") {
+  private async createProduct(config: Pos365Config, sessionId: string, sku: string, name: string, price: number, unit: "Cái" | "kg" | "ct" = "Cái") {
     const saved = await this.requestJson(new URL("/api/products", config.baseUrl!), sessionId, {
       method: "POST",
       body: JSON.stringify({ Product: { Id: 0, Code: sku, Name: String(name || sku).slice(0, 180), ProductType: 1, Price: Math.max(0, Math.round(price)), Unit: unit, CategoryId: null }, PriceByBranch: Math.max(0, Math.round(price)) }),
@@ -1713,25 +1754,42 @@ export class Pos365Service implements OnModuleInit, OnModuleDestroy {
     return matches[0] || null;
   }
 
-  private async readProducts(config: Pos365Config, sessionId: string) {
+  private async readProducts(config: Pos365Config, sessionId: string, onProgress?: (progress: PosCatalogProgress) => void) {
     const all: Pos365Record[] = [];
+    const pages = new Set<string>();
+    const productIds = new Set<string>();
     const pageSize = 500;
     let skip = 0;
     let expected = Number.POSITIVE_INFINITY;
     while (skip < expected) {
-      const page = await this.requestJson(new URL(`/api/products?format=json&$top=${pageSize}&$skip=${skip}`, config.baseUrl!), sessionId);
+      const page = await this.requestJson(new URL(`/api/products?format=json&$top=${pageSize}&$skip=${skip}&$orderby=Id%20asc`, config.baseUrl!), sessionId);
       const rows = this.rows(page) as Pos365Record[];
+      for (const row of rows) {
+        if (row.Id == null) continue;
+        const id = String(row.Id);
+        if (productIds.has(id)) throw new Error("POS365 trả lặp mặt hàng khi phân trang; vui lòng thử lại.");
+        productIds.add(id);
+      }
       all.push(...rows);
-      const count = asNumber((page as Pos365Record)?.__count);
+      const rawCount = (page as Pos365Record)?.__count;
+      const count = rawCount == null ? null : asNumber(rawCount);
       if (count !== null) expected = count;
-      if (rows.length === 0) break;
+      onProgress?.({ read: all.length, total: Number.isFinite(expected) ? expected : null });
+      if (rows.length === 0) {
+        if (Number.isFinite(expected) && all.length < expected) throw new Error("POS365 trả thiếu trang danh mục. Vui lòng thử lại.");
+        break;
+      }
+      const signature = JSON.stringify([rows.length, rows[0]?.Id, rows[0]?.Code, rows[rows.length - 1]?.Id, rows[rows.length - 1]?.Code]);
+      if (pages.has(signature)) throw new Error("POS365 trả lặp trang danh mục; chưa thể xác nhận đã tra đủ.");
+      pages.add(signature);
       skip += rows.length;
       // POS365 may cap a requested $top=500 page to 100 rows while still
       // returning the full __count. Keep paging until that count is reached;
       // otherwise only the first page is cached and every later SKU triggers
       // a slow one-by-one lookup (or is missed by callers that rely on this
       // catalog snapshot).
-      if (count === null && rows.length < pageSize) break;
+      // Without __count, a short page may still be the provider's capped
+      // page size. Continue until an empty page to avoid silently missing SKUs.
       if (skip > 100000) throw new Error("Danh mục POS365 vượt giới hạn phân trang an toàn.");
     }
     return all;
@@ -1739,18 +1797,38 @@ export class Pos365Service implements OnModuleInit, OnModuleDestroy {
 
   private async loadProductPriceCatalogSnapshot(config: Pos365Config, sessionId: string) {
     if (!config.baseUrl) throw new Error("Chưa cấu hình host POS365.");
-    const products = await this.readProducts(config, sessionId);
-    const byCode = new Map<string, Pos365Record[]>();
-    for (const product of products) {
-      const key = normalizedCode(product.Code);
-      if (!key) continue;
-      const matches = byCode.get(key) || [];
-      matches.push(product);
-      byCode.set(key, matches);
+    const cached = this.productPriceCatalogSnapshot;
+    if (cached?.baseUrl === config.baseUrl && Date.now() - cached.loadedAt < this.productPriceCatalogSnapshotTtlMs) return cached;
+    if (this.productPriceCatalogLoad) {
+      await this.productPriceCatalogLoad;
+      return this.loadProductPriceCatalogSnapshot(config, sessionId);
     }
-    const snapshot: Pos365ProductPriceSnapshot = { baseUrl: config.baseUrl, loadedAt: Date.now(), byCode };
-    this.productPriceCatalogSnapshot = snapshot;
-    return snapshot;
+    const generation = this.productPriceCatalogGeneration;
+    const load = (async () => {
+      const products = await this.readProducts(config, sessionId, progress => {
+        this.productPriceCatalogProgress = progress;
+        for (const listener of this.productPriceCatalogListeners) listener(progress);
+      });
+      const byCode = new Map<string, Pos365Record[]>();
+      for (const product of products) {
+        const key = normalizedCode(product.Code);
+        if (!key) continue;
+        const matches = byCode.get(key) || [];
+        matches.push(product);
+        byCode.set(key, matches);
+      }
+      const snapshot = { baseUrl: config.baseUrl!, loadedAt: Date.now(), byCode };
+      if (generation === this.productPriceCatalogGeneration) this.productPriceCatalogSnapshot = snapshot;
+      return snapshot;
+    })();
+    this.productPriceCatalogLoad = load;
+    let snapshot: Pos365ProductPriceSnapshot;
+    try { snapshot = await load; }
+    finally {
+      if (this.productPriceCatalogLoad === load) this.productPriceCatalogLoad = null;
+      this.productPriceCatalogProgress = null;
+    }
+    return generation === this.productPriceCatalogGeneration ? snapshot : this.loadProductPriceCatalogSnapshot(config, sessionId);
   }
 
   private rows(value: unknown): Pos365Record[] {

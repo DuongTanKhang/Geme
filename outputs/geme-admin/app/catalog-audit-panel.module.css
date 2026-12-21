@@ -1,0 +1,13 @@
+.panel{border:1px solid #d6e2dc;border-radius:12px;background:#f8faf8;padding:18px;margin:16px 0;color:#28483d}
+.heading{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.heading p,.panel p{margin:5px 0;color:#526a60;font-size:14px;line-height:1.5}
+.heading button{background:#30664e;color:white;border:0;border-radius:8px;padding:10px 16px;cursor:pointer;font-weight:600}
+.heading button:disabled{opacity:.6;cursor:wait}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(115px,1fr));gap:8px;margin:14px 0}
+.stats div{display:grid;gap:4px;padding:10px;border:1px solid #d6e2dc;border-radius:8px;background:white}
+.stats b{font-size:20px}.panel small{color:#526a60}.panel details{margin:10px 0;overflow-wrap:anywhere}.panel summary{cursor:pointer}.panel .error{color:#a33424}
+.search{width:min(100%,360px);margin:12px 0;padding:10px;border:1px solid #d6e2dc;border-radius:8px}
+.diagnostics{max-height:480px;overflow:auto;background:white;border:1px solid #d6e2dc;border-radius:8px}
+.diagnostics table{width:100%;border-collapse:collapse;font-size:14px}
+.diagnostics th,.diagnostics td{padding:10px;text-align:left;vertical-align:top;border-bottom:1px solid #e4ebe7}
+.diagnostics th{position:sticky;top:0;background:#edf4ef}

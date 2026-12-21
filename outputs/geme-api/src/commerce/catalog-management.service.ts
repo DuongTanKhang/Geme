@@ -8,6 +8,7 @@ const enumValue = (value: unknown, allowed: string[], fallback: string) => allow
 const requiredJewelryCategories = [
   { name: "Nhẫn", slug: "nhan", sortOrder: 10 },
   { name: "Vòng Tay", slug: "vong-tay", sortOrder: 20 },
+  { name: "Dây chuyền kèm mặt", slug: "day-chuyen", sortOrder: 25 },
   { name: "Mặt dây chuyền", slug: "mat-day-chuyen", sortOrder: 30 },
   { name: "Lắc tay", slug: "lac-tay", sortOrder: 40 },
 ] as const;
@@ -35,7 +36,7 @@ export class CatalogManagementService {
     await this.prisma.category.upsert({
       where: { slug: "vat-pham" },
       create: { id: "00000000-0000-4000-8000-000000000003", name: "Vật Phẩm", slug: "vat-pham", kind: "OTHER", usage: "PRODUCT_CATEGORY", level: 1, pricingMode: "FIXED", parentId: null, sortOrder: 2, status: "ACTIVE", description: "Các vật phẩm GEME ngoài danh mục trang sức và đá quý." },
-      update: { name: "Vật Phẩm", kind: "OTHER", usage: "PRODUCT_CATEGORY", level: 1, pricingMode: "FIXED", parentId: null, sortOrder: 2, status: "ACTIVE", description: "Các vật phẩm GEME ngoài danh mục trang sức và đá quý." },
+      update: { name: "Vật Phẩm", kind: "OTHER", usage: "PRODUCT_CATEGORY", level: 1, pricingMode: "FIXED", parentId: null, sortOrder: 2, description: "Các vật phẩm GEME ngoài danh mục trang sức và đá quý." },
     });
     await this.prisma.category.updateMany({ where: { slug: "da-quy", kind: "GEMSTONE", level: 1, parentId: null }, data: { sortOrder: 3 } });
     await this.prisma.category.updateMany({ where: { slug: "khac", kind: "OTHER", level: 1, parentId: null }, data: { sortOrder: 4 } });

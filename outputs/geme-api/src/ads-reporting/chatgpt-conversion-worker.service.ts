@@ -16,6 +16,20 @@ export class ChatgptConversionWorker implements OnModuleInit, OnModuleDestroy {
   }
   onModuleDestroy() { if (this.timer) clearInterval(this.timer); }
 
+  async health() {
+    const since = new Date(Date.now() - 30 * 86400000);
+    const [consented, attributed, sent, stopped, pending, failures] = await Promise.all([
+      this.prisma.marketingSession.count({ where: { startedAt: { gte: since }, openaiAdsConsentAt: { not: null } } }),
+      this.prisma.marketingSession.count({ where: { startedAt: { gte: since }, openaiAdsConsentAt: { not: null }, openaiOppref: { not: null } } }),
+      this.prisma.chatgptConversionDelivery.count({ where: { sentAt: { gte: since } } }),
+      this.prisma.chatgptConversionDelivery.count({ where: { stoppedAt: { gte: since } } }),
+      this.prisma.chatgptConversionDelivery.count({ where: { sentAt: null, stoppedAt: null } }),
+      this.prisma.chatgptConversionDelivery.groupBy({ by: ["lastError"], where: { stoppedAt: { gte: since }, lastError: { not: null } }, _count: true }),
+    ]);
+    return { configured: Boolean(conversionAutomationConfig()), periodDays: 30, consented, attributed, sent, stopped, pending,
+      failures: failures.map(f => ({ reason: f.lastError, count: f._count })), checkedAt: new Date().toISOString() };
+  }
+
   async tick() {
     const config = conversionAutomationConfig();
     if (!config || this.running) return;

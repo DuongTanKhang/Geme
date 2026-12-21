@@ -23,7 +23,7 @@ export const ADMIN_PERMISSION_CATALOG = [
   "social.read", "social.draft", "social.approve", "social.publish", "social.connect", "social.manage",
   "contacts.read", "contacts.manage",
   "calendar.read", "calendar.manage",
-  "marketing.read", "marketing.manage", "googleAds.manage", "googleAds.sensitive.manage", "googleAds.billing.manage", "gmc.manage", "gmc.sensitive.manage",
+  "marketing.read", "marketing.manage", "googleAds.manage", "googleAds.account.manage", "googleAds.sensitive.manage", "googleAds.billing.manage", "gmc.manage", "gmc.sensitive.manage",
   "chatgptAds.manage", "chatgptAds.sensitive.manage", "chatgptAds.billing.manage",
 ] as const;
 export type AdminPermission = typeof ADMIN_PERMISSION_CATALOG[number];
@@ -63,6 +63,7 @@ export const ADMIN_PAGE_ACCESS_CATALOG = [
   { id: "calendar", label: "Lịch sự kiện", permissions: ["calendar.read", "calendar.manage"] },
   { id: "marketing", label: "Marketing & phân tích chiến dịch", permissions: ["marketing.read", "marketing.manage"] },
   { id: "googleAds", label: "Google Ads", permissions: ["marketing.read", "googleAds.manage"] },
+  { id: "googleAdsAccount", label: "Google Ads — Quản trị tài khoản", permissions: ["googleAds.account.manage"] },
   { id: "gmc", label: "Google Merchant Center", permissions: ["marketing.read", "gmc.manage"] },
   { id: "metaAds", label: "Meta Ads", permissions: ["marketing.read"] },
   { id: "chatgptAds", label: "ChatGPT Ads", permissions: ["marketing.read"] },

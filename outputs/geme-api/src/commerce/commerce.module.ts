@@ -1,6 +1,7 @@
 import { Module } from "@nestjs/common";
 import { CommerceController } from "./commerce.controller.js";
 import { CommerceService } from "./commerce.service.js";
+import { AdminGlobalSearchService } from "./admin-global-search.service.js";
 import { Pos365Module } from "../pos365/pos365.module.js";
 import { MediaModule } from "../media/media.module.js";
 import { OperationsController } from "../operations/operations.controller.js";
@@ -16,6 +17,6 @@ import { CatalogReadService } from "./catalog-read.service.js";
 import { CatalogManagementService } from "./catalog-management.service.js";
 import { ProductReviewsService } from "./product-reviews.service.js";
 
-@Module({ imports: [Pos365Module, MediaModule], controllers: [CommerceController, NewArrivalsController, OperationsController], providers: [CommerceService, CustomerPoliciesService, InventoryReadService, CatalogReadService, CatalogManagementService, NewArrivalsService, OperationsService, SePayBankAccountService, LoyaltyService, ProductReviewsService, OptionalAegisCustomerGuard], exports: [CommerceService, NewArrivalsService, InventoryReadService, CatalogReadService, SePayBankAccountService, LoyaltyService] })
+@Module({ imports: [Pos365Module, MediaModule], controllers: [CommerceController, NewArrivalsController, OperationsController], providers: [AdminGlobalSearchService, CommerceService, CustomerPoliciesService, InventoryReadService, CatalogReadService, CatalogManagementService, NewArrivalsService, OperationsService, SePayBankAccountService, LoyaltyService, ProductReviewsService, OptionalAegisCustomerGuard], exports: [CommerceService, NewArrivalsService, InventoryReadService, CatalogReadService, SePayBankAccountService, LoyaltyService] })
 export class CommerceModule {}
 

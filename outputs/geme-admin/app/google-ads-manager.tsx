@@ -25,7 +25,7 @@ function metrics(row: GoogleRow) {
   const impressions = Number(m.impressions || 0), clicks = Number(m.clicks || 0);
   return [formatNumber(impressions, 0), formatNumber(clicks, 0), impressions ? formatNumber(clicks / impressions * 100) + "%" : "—", formatNumber(Number(m.costMicros || 0) / 1_000_000), formatNumber(Number(m.conversions || 0)), formatNumber(Number(m.conversionsValue || 0))];
 }
-async function queryRows(request: Request, customerId: string, query: string) {
+export async function queryRows(request: Request, customerId: string, query: string) {
   const rows: GoogleRow[] = []; let pageToken = ""; const seen = new Set<string>();
   do {
     const result = await request("admin/marketing/google-ads/query", "POST", { customerId, query, pageToken });

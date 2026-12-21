@@ -1,18 +1,20 @@
 "use client";
 
-import { useDeferredValue, useEffect, useMemo, useState } from "react";
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import type { AdminCategory } from "./categories-workspace";
 import type { MaterialOption } from "./materials-workspace";
 import { uploadProductImage, uploadProductVideo, MAX_PRODUCT_IMAGES, MAX_VARIANT_MEDIA_ITEMS, parsePriceInput } from "./product-images";
 import { TechnicalImagePicker } from "./technical-image-picker";
 import NewArrivalsAdminWorkspace, { type AdminJewelryStoneGroup } from "./new-arrivals-admin-workspace";
 import { exportProductsExcel } from "./order-excel-export";
+import { categoryAncestors, normalizeProductSearch, productMatchesCategory } from "./product-category-filter";
 
 export type AdminProduct = {
   id: string;
   apiId?: string;
   detailsLoaded?: boolean;
   detailsMissing?: string[];
+  contentQuality?: { missingImage: boolean; missingPrice: boolean; missingDescription: boolean };
   name: string;
   price: number;
   sold: number;
@@ -33,6 +35,7 @@ export type AdminProduct = {
   productType?: "Trang sức" | "Đá quý" | "Vật phẩm";
   category?: string;
   categoryId?: string;
+  categoryParentId?: string;
   materialOptionId?: string;
   gemstoneTypeId?: string;
   categoryPricingMode?: "FIXED" | "QUALITY" | "QUALITY_AND_BEAD_SIZE" | "GEMSTONE_SIZE" | "GEMSTONE_CARAT" | "GEMSTONE_CARAT_AND_QUALITY";
@@ -78,6 +81,7 @@ export type ProductPriceVariant = {
 };
 
 type Props = {
+  initialSelectedId?: string;
   products: AdminProduct[];
   onSave: (product: AdminProduct) => Promise<AdminProduct>;
   onDelete: (product: AdminProduct) => Promise<void>;
@@ -154,7 +158,7 @@ const tabs = [
   { key: "history", label: "Lịch sử", icon: "clock" },
 ];
 
-export default function ProductsWorkspace({ products, categories: categoryRecords, materials, request, onSave, onDelete, onAdd, onNotify, onLoadDetails, permissions, isAdmin = false, onSetNewLabel, onAssignProductGroup, onSetPublication, initialCatalogKind }: Props) {
+export default function ProductsWorkspace({ products, categories: categoryRecords, materials, request, onSave, onDelete, onAdd, onNotify, onLoadDetails, permissions, isAdmin = false, onSetNewLabel, onAssignProductGroup, onSetPublication, initialCatalogKind, initialSelectedId }: Props) {
   const canFullCatalog = isAdmin || permissions.includes("catalog.write");
   const canEditContent = canFullCatalog || permissions.includes("catalog.content.write");
   const canEditPrice = canFullCatalog || permissions.includes("catalog.price.write");
@@ -176,6 +180,7 @@ export default function ProductsWorkspace({ products, categories: categoryRecord
   const [categoryFilter, setCategoryFilter] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [contentFilter, setContentFilter] = useState<"" | "image" | "price" | "description">("");
   const [checkedIds, setCheckedIds] = useState<string[]>([]);
   const checkedIdSet = useMemo(() => new Set(checkedIds), [checkedIds]);
   const [uploadingImages, setUploadingImages] = useState(false);
@@ -199,9 +204,23 @@ export default function ProductsWorkspace({ products, categories: categoryRecord
     setPage(0);
     setCategoryFilter("");
     setTypeFilter("");
+    setContentFilter("");
     setSelectedId(products.find((item) => item.productType === nextKind)?.id ?? "");
     setDraft({});
   }, [initialCatalogKind]);
+  const appliedSearchTarget = useRef<string | undefined>(undefined);
+
+  useEffect(() => {
+    if (!initialSelectedId) { appliedSearchTarget.current = undefined; return; }
+    if (appliedSearchTarget.current === initialSelectedId) return;
+    const target = products.find((item) => item.apiId === initialSelectedId);
+    if (!target) return;
+    appliedSearchTarget.current = initialSelectedId;
+    setCatalogKind(target.productType || "Trang sức");
+    setSelectedId(target.id);
+    setSearch(target.id); setCategoryFilter(""); setTypeFilter(""); setStatusFilter(""); setPage(0); setDraft({});
+  }, [initialSelectedId, products]);
+
 
   useEffect(() => {
     if (!canFullCatalog) return;
@@ -272,23 +291,37 @@ export default function ProductsWorkspace({ products, categories: categoryRecord
   const isApplicableMaterial = (item: MaterialOption) => item.id === product?.materialOptionId || !Array.isArray(item.appliedCategoryIds) || !materialCategoryId || item.appliedCategoryIds.includes(materialCategoryId);
   const materialOptions = materials.filter((item) => item.scope === "Trang sức" && item.active && isApplicableMaterial(item));
   const isBangleProduct = selectedCategory?.slug === "vong-kieng";
-  const categories = useMemo(() => [...new Set(products.filter((item) => item.productType === catalogKind).map((item) => item.category).filter(Boolean))] as string[], [products, catalogKind]);
+  const categoryById = useMemo(() => new Map(categoryRecords.map((item) => [item.id, item])), [categoryRecords]);
+  const categories = useMemo(() => {
+    const options = categoryRecords
+      .filter((item) => item.kind === catalogKind && item.parentId && item.usage !== "stone")
+      .map((item) => ({
+        key: `id:${item.id}`,
+        label: categoryAncestors(item.id, categoryById).filter((ancestor) => ancestor.parentId).map((ancestor) => ancestor.name).join(" › "),
+      }));
+    const legacyNames = new Set(products.filter((item) => item.productType === catalogKind && !categoryById.has(item.categoryId || "") && item.category).map((item) => item.category!));
+    return [...options, ...[...legacyNames].map((name) => ({ key: `name:${name}`, label: name }))]
+      .sort((a, b) => a.label.localeCompare(b.label, "vi"));
+  }, [categoryRecords, categoryById, products, catalogKind]);
   const types = useMemo(() => {
-    const scopedProducts = products.filter((item) => item.productType === catalogKind && (!categoryFilter || item.category === categoryFilter) && item.subcategory);
+    const scopedProducts = products.filter((item) => item.productType === catalogKind && productMatchesCategory(item, categoryFilter, categoryById) && item.subcategory);
     const byKey = new Map<string, { key: string; label: string }>();
     for (const item of scopedProducts) {
       const key = item.stoneFilterKey || `name:${item.subcategory!.trim().toLocaleLowerCase("vi")}`;
       if (!byKey.has(key)) byKey.set(key, { key, label: item.subcategory!.trim() });
     }
     return [...byKey.values()].sort((left, right) => left.label.localeCompare(right.label, "vi", { sensitivity: "base" }));
-  }, [products, catalogKind, categoryFilter]);
+  }, [products, catalogKind, categoryFilter, categoryById]);
   const rows = useMemo(() => {
-    const query = deferredSearch.trim().toLocaleLowerCase("vi");
+    const query = normalizeProductSearch(deferredSearch);
     const filtered = products.filter((item) => {
-      const matchesText = !query || `${item.id} ${item.name} ${item.category ?? ""} ${item.subcategory ?? ""}`.toLocaleLowerCase("vi").includes(query);
+      const path = categoryAncestors(item.categoryId, categoryById).map((category) => category.name).join(" ");
+      const matchesText = !query || normalizeProductSearch(`${item.id} ${item.name} ${item.category ?? ""} ${item.subcategory ?? ""} ${path}`).includes(query);
       const matchesStatus = !statusFilter || (statusFilter === "Hết hàng" ? item.stock === 0 : item.status === statusFilter);
+      const matchesContent = !contentFilter || (contentFilter === "image" ? item.contentQuality?.missingImage
+        : contentFilter === "price" ? item.contentQuality?.missingPrice : item.contentQuality?.missingDescription);
       const typeKey = item.stoneFilterKey || (item.subcategory ? `name:${item.subcategory.trim().toLocaleLowerCase("vi")}` : "");
-      return matchesText && item.productType === catalogKind && (!categoryFilter || item.category === categoryFilter) && (!typeFilter || typeKey === typeFilter) && matchesStatus;
+      return matchesText && item.productType === catalogKind && productMatchesCategory(item, categoryFilter, categoryById) && (!typeFilter || typeKey === typeFilter) && matchesStatus && matchesContent;
     });
     const stoneGroup = (item: AdminProduct) => (item.productType === "Đá quý" ? item.category : item.subcategory)?.trim() || "Chưa phân loại đá";
     return filtered
@@ -312,7 +345,7 @@ export default function ProductsWorkspace({ products, categories: categoryRecord
         return left.index - right.index;
       })
       .map(({ item }) => item);
-  }, [products, deferredSearch, catalogKind, categoryFilter, typeFilter, statusFilter]);
+  }, [products, deferredSearch, catalogKind, categoryFilter, typeFilter, statusFilter, contentFilter, categoryById]);
   const productCounts = useMemo(() => products.reduce((counts, item) => {
     if (item.status === "Đang hoạt động") counts.active += 1;
     if (item.status === "Tạm ẩn") counts.hidden += 1;
@@ -654,17 +687,18 @@ export default function ProductsWorkspace({ products, categories: categoryRecord
   };
   const exportExcel = () => exportProductsExcel(rows, {
     catalogKind,
-    category: categoryFilter,
+    category: categories.find((item) => item.key === categoryFilter)?.label || "",
     stoneType: types.find((item) => item.key === typeFilter)?.label || "",
     status: statusFilter,
     search,
   });
-  const clearFilters = () => { setSearch(""); setCategoryFilter(""); setTypeFilter(""); setStatusFilter(""); setPage(0); };
+  const clearFilters = () => { setSearch(""); setCategoryFilter(""); setTypeFilter(""); setStatusFilter(""); setContentFilter(""); setPage(0); };
   const changeCatalogKind = (kind: "Trang sức" | "Đá quý" | "Vật phẩm") => {
     setCatalogKind(kind);
     setPage(0);
     setCategoryFilter("");
     setTypeFilter("");
+    setContentFilter("");
     setDraft({});
     setActiveTab("basic");
     setImageIndex(0);
@@ -696,9 +730,10 @@ export default function ProductsWorkspace({ products, categories: categoryRecord
         </div>
         <div className="product-filterbar">
           <label className="product-search"><Icon name="search"/><input value={search} onChange={(event) => { setSearch(event.target.value); setPage(0); }} placeholder="Tìm kiếm sản phẩm, mã SKU, tên sản phẩm..." aria-label="Tìm sản phẩm"/></label>
-          <select value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setTypeFilter(""); setPage(0); }} aria-label="Lọc danh mục"><option value="">Tất cả danh mục</option>{categories.map((item) => <option key={item} value={item}>{item}</option>)}</select>
+          <select value={categoryFilter} onChange={(event) => { setCategoryFilter(event.target.value); setTypeFilter(""); setPage(0); }} aria-label="Lọc danh mục"><option value="">Tất cả danh mục</option>{categories.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}</select>
           <select value={typeFilter} onChange={(event) => { setTypeFilter(event.target.value); setPage(0); }} aria-label="Lọc loại đá"><option value="">Tất cả loại đá</option>{types.map((item) => <option key={item.key} value={item.key}>{item.label}</option>)}</select>
           <select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(0); }} aria-label="Lọc trạng thái"><option value="">Tất cả trạng thái</option><option>Đang hoạt động</option><option>Tạm ẩn</option><option>Bản nháp</option><option>Hết hàng</option></select>
+          <select value={contentFilter} onChange={(event) => { setContentFilter(event.target.value as typeof contentFilter); setPage(0); }} aria-label="Lọc thông tin còn thiếu"><option value="">Thông tin sản phẩm</option><option value="image">Thiếu ảnh</option><option value="price">Thiếu giá</option><option value="description">Thiếu mô tả</option></select>
           <button className="filter-reset" onClick={clearFilters}><Icon name="reset"/>Đặt lại</button>
         </div>
         <div className="page-table-wrap product-table-scroll">

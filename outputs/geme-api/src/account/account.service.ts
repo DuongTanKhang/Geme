@@ -106,11 +106,30 @@ export class AccountService {
       defaultAddressLongitude: customer.defaultAddressLongitude,
       avatarUrl: customer.avatarUrl,
       createdAt: customer.createdAt,
+      googleAdsConsent: Boolean(customer.googleAdsConsentAt && !customer.googleAdsConsentRevokedAt),
       orderCount,
       reviewCount,
       favoriteCount,
       loyaltyPoints: await this.loyalty.balance(customer.id),
     };
+  }
+
+  async setGoogleAdsConsent(identity: AegisCustomerIdentity, value: unknown) {
+    if (typeof value !== "boolean") throw new BadRequestException("Vui lòng chọn đồng ý hoặc từ chối.");
+    const customer = await this.ensureCustomer(identity);
+    if (value && customer.email?.trim().toLowerCase() !== identity.email.trim().toLowerCase())
+      throw new ConflictException("Email hồ sơ chưa khớp với email đã xác minh. Vui lòng liên hệ GEME.");
+    if (value) {
+      await this.prisma.customer.update({ where: { id: customer.id }, data: { googleAdsConsentAt: new Date(), googleAdsConsentRevokedAt: null } });
+    } else {
+      await this.prisma.$transaction(async tx => {
+        await tx.customer.update({ where: { id: customer.id }, data: { googleAdsConsentRevokedAt: new Date() } });
+        await tx.googleCustomerMatchMember.updateMany({ where: { customerId: customer.id, state: { in: ["ACTIVE", "ADD_PARTIAL", "ADD_UNKNOWN"] } },
+          data: { state: "REMOVE_QUEUED", requestId: null, claimId: null, message: null } });
+        await tx.googleCustomerMatchMember.deleteMany({ where: { customerId: customer.id, state: { in: ["ADD_QUEUED", "ADD_FAILED"] } } });
+      });
+    }
+    return { googleAdsConsent: value };
   }
 
   async updateProfile(identity: AegisCustomerIdentity, input: Input) {

@@ -20,6 +20,53 @@ const isObject = (value: unknown): value is Record<string, any> => Boolean(value
 
 @Injectable()
 export class GoogleAdsApiService {
+  async uploadVideo(input: unknown, actor: AdminIdentity) {
+    if (process.env.GOOGLE_ADS_MUTATIONS_ENABLED?.trim().toLowerCase() !== "true")
+      throw new ServiceUnavailableException("Thao tác gửi lên Google Ads đang tắt.");
+    const data = isObject(input) ? input : {};
+    const customerId = this.customerId(data.customerId);
+    const title = typeof data.title === "string" ? data.title.trim() : "";
+    const description = typeof data.description === "string" ? data.description.trim() : "";
+    if (data.confirm !== "TẢI VIDEO LÊN GOOGLE" || !title || title.length > 100 || description.length > 5000 || /[<>]/.test(title + description))
+      throw new BadRequestException("Kiểm tra tiêu đề, mô tả và xác nhận tải video lên Google.");
+    const encoded = typeof data.videoBase64 === "string" ? data.videoBase64 : "";
+    if (!encoded || encoded.length > 10 * 1024 * 1024 || !/^[A-Za-z0-9+/]+={0,2}$/.test(encoded))
+      throw new BadRequestException("Chọn video MP4 hoặc WebM tối đa 7,5 MB.");
+    const bytes = Buffer.from(encoded, "base64");
+    const mp4 = bytes.toString("ascii", 4, 8) === "ftyp";
+    const webm = bytes.subarray(0, 4).toString("hex") === "1a45dfa3";
+    if (bytes.length > 7.5 * 1024 * 1024 || bytes.length < 16 || (!mp4 && !webm) || bytes.toString("base64") !== encoded)
+      throw new BadRequestException("Tệp phải là video MP4 hoặc WebM hợp lệ, tối đa 7,5 MB.");
+    const token = await this.accessToken();
+    const headers = this.headers(token);
+    await this.audit(actor, "GOOGLE_ADS_VIDEO_UPLOAD_REQUESTED", customerId, { title, bytes: bytes.length }, true);
+    let start: Response;
+    try {
+      start = await fetch(`${GOOGLE_API}/resumable/upload/${this.version()}/customers/${customerId}/youTubeVideoUploads:create`, {
+        method: "POST", redirect: "error", signal: AbortSignal.timeout(30000),
+        headers: { ...headers, "x-goog-upload-protocol": "resumable", "x-goog-upload-command": "start",
+          "x-goog-upload-header-content-length": String(bytes.length), "x-goog-upload-header-content-type": "application/octet-stream" },
+        body: JSON.stringify({ customerId, youTubeVideoUpload: { videoTitle: title, videoDescription: description, videoPrivacy: "UNLISTED" } }),
+      });
+    } catch { throw new BadGatewayException("Không khởi tạo được phiên tải video lên Google."); }
+    if (!start.ok) throw new BadGatewayException(`Google từ chối khởi tạo tải video (HTTP ${start.status}). Kiểm tra quyền Google Ads.`);
+    const uploadUrl = start.headers.get("x-goog-upload-url");
+    let parsed: URL;
+    try { parsed = new URL(uploadUrl || ""); } catch { throw new BadGatewayException("Google chưa trả địa chỉ tải video hợp lệ."); }
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || !/(^|\.)googleapis\.com$|(^|\.)googleusercontent\.com$/.test(parsed.hostname))
+      throw new BadGatewayException("Địa chỉ tải video của Google không nằm trong miền được phép.");
+    let result: Response;
+    try {
+      result = await fetch(parsed, { method: "PUT", redirect: "error", signal: AbortSignal.timeout(90000),
+        headers: { ...headers, "content-type": "application/octet-stream", "x-goog-upload-offset": "0", "x-goog-upload-command": "upload, finalize" }, body: bytes });
+    } catch { throw new BadGatewayException("Chưa xác định Google đã nhận video hay chưa. Kiểm tra danh sách tải lên trước khi thử lại."); }
+    if (!result.ok) throw new BadGatewayException(`Tải video thất bại (HTTP ${result.status}). Kiểm tra danh sách trước khi thử lại.`);
+    const payload = await result.json() as { resourceName?: string };
+    if (!payload.resourceName || !new RegExp(`^customers/${customerId}/youTubeVideoUploads/\\d+$`).test(payload.resourceName))
+      throw new BadGatewayException("Google chưa trả mã tải video. Kiểm tra danh sách trước khi thử lại.");
+    await this.audit(actor, "GOOGLE_ADS_VIDEO_UPLOAD_SENT", customerId, { resourceName: payload.resourceName });
+    return { resourceName: payload.resourceName };
+  }
   private discoveryCache: { expiresAt: number; document: DiscoveryDocument; methods: CatalogMethod[] } | null = null;
   private accessTokenCache: { token: string; expiresAt: number } | null = null;
 
@@ -37,7 +84,7 @@ export class GoogleAdsApiService {
     const version = this.version();
     return {
       configured: missing.length === 0,
-      connected: missing.every((key) => !["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "GOOGLE_ADS_REFRESH_TOKEN"].includes(key)),
+      connected: missing.length === 0,
       missing,
       customerId: hasValue("GOOGLE_ADS_CUSTOMER_ID") ? digits(process.env.GOOGLE_ADS_CUSTOMER_ID!) : null,
       loginCustomerId: hasValue("GOOGLE_ADS_LOGIN_CUSTOMER_ID") ? digits(process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID!) : null,
@@ -63,10 +110,18 @@ export class GoogleAdsApiService {
     return { apiVersion: this.version(), count: methods.length, methods: filtered, services: [...new Set(methods.map((method) => method.service))].sort() };
   }
 
-  async query(input: unknown) {
+  async query(input: unknown, actor?: AdminIdentity) {
     const data = isObject(input) ? input : {};
     const query = typeof data.query === "string" ? data.query.trim() : "";
     if (!query || query.length > 12_000 || !/^SELECT\b/i.test(query) || /;|\b(?:MUTATE|INSERT|UPDATE|DELETE|REMOVE|CREATE)\b/i.test(query)) throw new BadRequestException("Chỉ chấp nhận một truy vấn GAQL dạng SELECT, tối đa 12.000 ký tự.");
+    if (/\b(?:customer_user_access|customer_user_access_invitation)\b/i.test(query)) {
+      if (!actor) throw new ForbiddenException("Cần quyền quản trị tài khoản Google Ads.");
+      await this.permissions.assertPermissions(actor, ["googleAds.account.manage"]);
+    }
+    if (/\b(?:billing_setup|account_budget|invoice|billing_setup_status)\b/i.test(query)) {
+      if (!actor) throw new ForbiddenException("Cần quyền thanh toán Google Ads.");
+      await this.permissions.assertPermissions(actor, ["googleAds.billing.manage"]);
+    }
     const customerId = this.customerId(data.customerId);
     const token = await this.accessToken();
     const pageToken = typeof data.pageToken === "string" && data.pageToken.length <= 4096 ? data.pageToken : "";
@@ -75,6 +130,7 @@ export class GoogleAdsApiService {
 
   async preview(input: unknown, actor: AdminIdentity) {
     const request = this.normalizeMethodRequest(input);
+    if (/customeruseraccess/i.test(request.methodId)) await this.permissions.assertPermissions(actor, ["googleAds.account.manage"]);
     const method = (await this.discovery()).methods.find((item) => item.id === request.methodId);
     if (!method) throw new BadRequestException("Phương thức Google Ads API không có trong danh mục phiên bản hiện tại.");
     const restrictions = this.requestRestrictions(method, request.body);
@@ -91,6 +147,7 @@ export class GoogleAdsApiService {
 
   async execute(input: unknown, actor: AdminIdentity) {
     const request = this.normalizeMethodRequest(input);
+    if (/customeruseraccess/i.test(request.methodId)) await this.permissions.assertPermissions(actor, ["googleAds.account.manage"]);
     const method = (await this.discovery()).methods.find((item) => item.id === request.methodId);
     if (!method) throw new BadRequestException("Phương thức Google Ads API không có trong danh mục phiên bản hiện tại.");
     if (!method.mutating) throw new BadRequestException("Phương thức này chỉ đọc dữ liệu; hãy dùng chức năng xem trước.");
@@ -272,9 +329,19 @@ export class GoogleAdsApiService {
       const problems = Array.isArray(data?.error?.details) ? data.error.details.flatMap((detail: any) => Array.isArray(detail?.errors) ? detail.errors : []).slice(0, 5) : [];
       const details = problems.map((problem: any) => {
         const fields = Array.isArray(problem?.location?.fieldPathElements) ? problem.location.fieldPathElements.map((part: any) => fieldLabels[part.fieldName] || "").filter(Boolean) : [];
+        const minimum = problem?.details?.budgetPerDayMinimumErrorDetails;
+        if (minimum?.minimumBudgetAmountMicros) {
+          const amount = Number(minimum.minimumBudgetAmountMicros) / 1_000_000;
+          return `Ngân sách tối thiểu Google yêu cầu: ${new Intl.NumberFormat("vi-VN").format(amount)} ${minimum.currencyCode || ""}/ngày.`;
+        }
+        if (problem?.errorCode?.campaignError === "CONVERSION_TRACKING_NOT_ENABLED") return "Tài khoản chưa bật theo dõi chuyển đổi. Hãy thiết lập chuyển đổi hoặc chọn mục tiêu lưu lượng truy cập nếu loại chiến dịch hỗ trợ.";
+        if (problem?.errorCode?.mediaUploadError === "ASPECT_RATIO_NOT_ALLOWED") return "Tỷ lệ ảnh không phù hợp với vị trí đã chọn. Kiểm tra ảnh ngang, ảnh vuông và logo.";
         return typeof problem?.message === "string" ? `${fields.at(-1) ? fields.at(-1) + " · " : ""}${problem.message}` : "";
       }).filter(Boolean).join("; ");
-      const reason = (details || (typeof data?.error?.message === "string" ? data.error.message : `HTTP ${response.status}`)).slice(0, 900);
+      const rawReason = details || (typeof data?.error?.message === "string" ? data.error.message : `HTTP ${response.status}`);
+      const reason = /not allowed for use with explorer access|DEVELOPER_TOKEN_NOT_APPROVED/i.test(rawReason)
+        ? "Developer token Google Ads đang ở mức Explorer. Hãy đăng ký Basic hoặc Standard access trong Google Ads API Center để dùng chức năng này."
+        : rawReason.slice(0, 900);
       throw new BadGatewayException({ code: "GOOGLE_ADS_API_ERROR", status: response.status, message: reason });
     }
     return data;
@@ -328,6 +395,7 @@ export class GoogleAdsApiService {
   private isMutating(operation: string, httpMethod: string) {
     if (httpMethod === "GET") return false;
     const name = operation.toLowerCase();
+    if (name === "generateinsightsfinderreport") return true;
     if (/^(search|searchstream|list|describe|get|suggest|generate|check|forecast|estimate|recommend|inspect|validate|preview|calculate|fetch)/.test(name)) return false;
     return true;
   }

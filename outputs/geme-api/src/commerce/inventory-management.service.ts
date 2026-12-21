@@ -5,10 +5,15 @@ import { PrismaService } from "../prisma/prisma.service.js";
 import { Pos365Service } from "../pos365/pos365.service.js";
 import type { AdminIdentity } from "../admin-auth/admin-auth.service.js";
 import { physicalSphereInventoryMatches, sumSphereWeights, weightedProductPublicationIssue } from "./stock-reconciliation.js";
-import { validateZeroStockProduct, validateZeroStockReceiptLine } from "./inventory-zero-stock.js";
+import { isUnpricedLegacyChainCatalog, validateZeroStockProduct, validateZeroStockReceiptLine } from "./inventory-zero-stock.js";
+import { normalizeCaratStock, caratLineTotal } from "./carat-inventory.js";
+import { chainReceiptMetadata } from "./chain-inventory-display.js";
+import { isStandaloneJadeBangle } from "./jade-bangle-single.js";
+import { canShareJewelryStoneCode, isLegacyMoissaniteSizeSku, jewelryCategoryForSku, legacyJewelryStonePrefix, skuUrlSuffix } from "./jewelry-category-sku.js";
+import { defaultGemstoneCutRules, validateGemstoneCutRules, gemstoneSizeValue, codedGemstoneSkuSuffix, type GemstoneCutRule } from "./gemstone-cut-rules.js";
 import {
   bangleShapeLabel,
-  bangleVariantSku,
+  bangleQualityCodeSku,
   enumValue,
   gemstoneCutSkuToken,
   gemstoneSkuSuffix,
@@ -44,6 +49,41 @@ export class InventoryManagementService {
     private readonly pos365: Pos365Service,
     private readonly hooks: InventoryManagementHooks,
   ) {}
+
+  async gemstoneCutRules() {
+    const setting = await this.prisma.siteSetting.findUnique({ where: { key: "inventory.gemstoneCutRules" } });
+    return { rules: setting ? validateGemstoneCutRules(setting.value) : defaultGemstoneCutRules, revision: setting?.updatedAt.toISOString() || "" };
+  }
+
+  async saveGemstoneCutRules(input: Input, identity: AdminIdentity) {
+    this.assertInventoryAdmin(identity);
+    const rules = validateGemstoneCutRules(input.rules);
+    return this.prisma.$transaction(async tx => {
+      // Serialize edits to the same setting, including the first save.
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(73120419)`;
+      const current = await tx.siteSetting.findUnique({ where: { key: "inventory.gemstoneCutRules" } });
+      if (String(input.revision || "") !== (current?.updatedAt.toISOString() || "")) throw new ConflictException("Quy tắc vừa được người khác cập nhật. Hãy tải lại.");
+      const saved = await tx.siteSetting.upsert({ where: { key: "inventory.gemstoneCutRules" },
+        create: { key: "inventory.gemstoneCutRules", value: rules }, update: { value: rules } });
+      await tx.auditLog.create({ data: { adminId: identity.id, correlationId: identity.correlationId,
+        action: "GEMSTONE_CUT_RULES_UPDATED", entityType: "SITE_SETTING", entityId: "inventory.gemstoneCutRules", after: { rules } } });
+      return { rules: rules as GemstoneCutRule[], revision: saved.updatedAt.toISOString() };
+    });
+  }
+
+  private async validateGemstoneVariant(client: any, variant: Input, pricingMode: string, parentSku: string) {
+    const setting = await client.siteSetting.findUnique({ where: { key: "inventory.gemstoneCutRules" } });
+    const rules = setting ? validateGemstoneCutRules(setting.value) : defaultGemstoneCutRules;
+    const rule = rules.find(row => row.id === variant.cutRuleId);
+    if (!rule) throw new BadRequestException("Chọn kiểu cắt đá quý đang có trong quy tắc.");
+    const size = gemstoneSizeValue(variant.sizeMode, variant.sizeMode === "DIAMETER" ? variant.diameterMm : variant.widthMm, variant.heightMm);
+    const carat = String(variant.carat || "").trim(), quality = String(variant.gemstoneQuality || "").trim();
+    if (String(variant.quality || "").trim() !== rule.name || String(variant.beadSize || "").trim() !== size
+      || (isCaratPricing(pricingMode) && (!Number.isFinite(Number(carat)) || Number(carat) <= 0 || Number(carat) > 1000))
+      || (pricingMode === "GEMSTONE_CARAT_AND_QUALITY" && !quality)
+      || String(variant.sku || "").toUpperCase() !== (parentSku + codedGemstoneSkuSuffix(rule.code, size, pricingMode, carat, quality)).toUpperCase())
+      throw new BadRequestException("SKU đá quý phải khớp kiểu cắt, size và thông số định giá đã chọn.");
+  }
 
   async inventoryReceiptPasswordStatus(identity: AdminIdentity) {
     this.assertInventoryAdmin(identity);
@@ -112,7 +152,7 @@ export class InventoryManagementService {
     const materialById = new Map(materials.map((material) => [material.id, material]));
     const expectedCategorySlugs: Record<string, string[]> = {
       NSSR: ["nhan"], NSSE: ["bong-tai"], NSSB: ["lac-tay"],
-      NSSP: ["day-chuyen", "mat-day-chuyen"], NSSN: ["day-chuyen", "mat-day-chuyen"],
+      NSSP: ["mat-day-chuyen"], NSSN: ["day-chuyen"],
     };
     for (const item of items) {
       const category = categoryById.get(item.categoryId);
@@ -430,7 +470,9 @@ export class InventoryManagementService {
     const prefixOwners = new Map<string, Set<string>>();
     for (const rule of normalized) {
       const expandedPrefixes = [rule.prefix, ...rule.materialPrefixes.map((entry: Input) => `${rule.prefix}${entry.prefix}`)];
-      if (new Set(expandedPrefixes).size !== expandedPrefixes.length) {
+      const category = categories.find((item) => item.id === rule.categoryId);
+      const sharedJewelryStoneCode = canShareJewelryStoneCode(category?.kind, rule.skuFormat);
+      if (!sharedJewelryStoneCode && new Set(expandedPrefixes).size !== expandedPrefixes.length) {
         throw new BadRequestException("Các tiền tố trong cùng danh mục bị trùng nhau. Hãy chọn mã khác để tránh trùng SKU.");
       }
       for (const prefix of expandedPrefixes) {
@@ -474,7 +516,7 @@ export class InventoryManagementService {
   inventoryReceipts(limitInput?: string) {
     const limit = Math.min(Math.max(Number(limitInput) || 100, 1), 500);
     return this.prisma.inventoryReceipt.findMany({
-      select: { id: true, receiptNo: true, receivedAt: true, supplierName: true, receiver: true, warehouseName: true, totalQuantity: true, totalQuantityKg: true, totalAmount: true, status: true, pos365SyncStatus: true, pos365SyncCode: true, pos365SyncError: true, pos365SyncedAt: true },
+      select: { id: true, receiptNo: true, receivedAt: true, supplierName: true, receiver: true, warehouseName: true, totalQuantity: true, totalQuantityKg: true, totalQuantityCarat: true, totalAmount: true, status: true, pos365SyncStatus: true, pos365SyncCode: true, pos365SyncError: true, pos365SyncedAt: true },
       orderBy: { receivedAt: "desc" }, take: limit,
     });
   }
@@ -514,8 +556,23 @@ export class InventoryManagementService {
           for (const item of current.items) {
             const requested = Math.max(0, Number(item.quantity) || 0);
             const requestedKg = Math.max(0, Number(item.quantityKg) || 0);
-            if ((!requested && !requestedKg) || !item.productId) {
-              if (!item.productId && (requested || requestedKg)) issues.push(`${item.productSku}: không còn liên kết sản phẩm trong GEME`);
+            const requestedCarat = Math.max(0, Number(item.quantityCarat) || 0);
+            if ((!requested && !requestedKg && !requestedCarat) || !item.productId) {
+              if (!item.productId && (requested || requestedKg || requestedCarat)) issues.push(`${item.productSku}: không còn liên kết sản phẩm trong GEME`);
+              continue;
+            }
+            if (item.quantityCarat != null) {
+              const product = await tx.product.findUnique({ where: { id: item.productId }, select: { id: true, stock: true, stockCarat: true } });
+              if (!product || product.stockCarat == null) { issues.push(`${item.productSku}: không tìm thấy tồn carat để đối trừ`); continue; }
+              const before = Number(product.stockCarat);
+              if (before + 0.000001 < requestedCarat) { issues.push(`${item.productSku}: tồn carat không đủ để đối trừ`); continue; }
+              const after = Math.round((before - requestedCarat) * 1000) / 1000;
+              await tx.product.update({ where: { id: product.id }, data: { stockCarat: after } });
+              await tx.inventoryMovement.create({ data: { productId: product.id, productName: item.productName, productSku: item.productSku,
+                type: "OUT", quantity: 0, quantityCarat: requestedCarat, stockBefore: product.stock, stockAfter: product.stock,
+                stockBeforeCarat: before, stockAfterCarat: after, reference: `POS365-${current.receiptNo}`,
+                note: `Đối trừ phiếu ${current.receiptNo} đã bị xóa trên POS365.` } });
+              affected.add(product.id);
               continue;
             }
             if (item.variantId) {
@@ -1013,19 +1070,50 @@ export class InventoryManagementService {
 
   private productSkuForLegacy(prefix: string, rawSku: unknown) {
     const sku = String(rawSku ?? "").trim();
-    if (!sku || sku.length > 64 || !/^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(sku)
+    if (!sku || sku.length > 64 || !(/^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(sku) || isLegacyMoissaniteSizeSku(sku))
       || sku.length <= prefix.length || !sku.toLocaleUpperCase("en").startsWith(prefix.toLocaleUpperCase("en"))) {
-      throw new BadRequestException("SKU cũ chỉ được có chữ, số, dấu gạch nối giữa các cụm và phải bắt đầu bằng tiền tố danh mục, loại đá hiện tại.");
+      throw new BadRequestException("SKU cũ phải đúng định dạng và bắt đầu bằng tiền tố danh mục, loại đá hiện tại.");
     }
     return sku;
   }
 
-  async nextInventorySku(categoryId: string, materialOptionId?: string, sequence?: string, bangle: { bangleShape?: string; bangleQuality?: string; bangleSizeMm?: string } = {}) {
+  async nextInventorySku(categoryId: string, materialOptionId?: string, sequence?: string, bangle: { bangleShape?: string; bangleQuality?: string; bangleSizeMm?: string; autoSequence?: string; standaloneJadeSku?: string } = {}) {
     if (!categoryId) throw new BadRequestException("Chọn danh mục để tạo mã hàng.");
+    if (bangle.standaloneJadeSku !== undefined) {
+      const [category, material] = await Promise.all([
+        this.prisma.category.findUnique({ where: { id: categoryId }, select: { kind: true, slug: true } }),
+        materialOptionId ? this.prisma.materialOption.findUnique({ where: { id: materialOptionId }, select: { name: true, scope: true, kind: true, active: true } }) : null,
+      ]);
+      const sku = bangle.standaloneJadeSku.trim().toUpperCase();
+      if (!material?.active || material.scope !== "JEWELRY" || material.kind !== "STONE" || !isStandaloneJadeBangle(category, material.name, sku, []))
+        throw new BadRequestException("SKU kiềng Cẩm thạch không hợp lệ.");
+      const [product, variant] = await Promise.all([
+        this.prisma.product.findUnique({ where: { sku }, select: { id: true, name: true, stock: true, variants: { select: { id: true, stock: true } } } }),
+        this.prisma.productPriceVariant.findUnique({ where: { sku }, select: { product: { select: { sku: true, name: true } } } }),
+      ]);
+      return { sku, format: "SINGLE", existingProduct: product ? { id: product.id, name: product.name, stock: product.variants.length ? product.variants.reduce((sum, row) => sum + row.stock, 0) : product.stock, variantCount: product.variants.length } : null,
+        existingVariant: variant ? { productSku: variant.product.sku, productName: variant.product.name } : null };
+    }
     const prefix = await this.skuPrefixFor(this.prisma, categoryId, materialOptionId);
     const setting = await this.prisma.siteSetting.findUnique({ where: { key: "inventory.skuRules" }, select: { value: true } });
     const rules = Array.isArray(setting?.value) ? setting.value as Input[] : [];
     const rule = rules.find((candidate) => candidate.categoryId === categoryId);
+    if (bangle.autoSequence === "true") {
+      const category = await this.prisma.category.findUnique({ where: { id: categoryId }, select: { kind: true, level: true } });
+      if (category?.kind !== "GEMSTONE" || category.level !== 2) throw new BadRequestException("Chỉ đá quý được tự cấp số thứ tự.");
+      const [products, variants] = await Promise.all([
+        this.prisma.product.findMany({ where: { sku: { startsWith: prefix } }, select: { sku: true } }),
+        this.prisma.productPriceVariant.findMany({ where: { sku: { startsWith: prefix } }, select: { sku: true } }),
+      ]);
+      let maximum = 0n;
+      for (const row of [...products, ...variants]) {
+        const match = String(row.sku || "").slice(prefix.length).match(/^(\d+)(?:$|C)/);
+        if (match && BigInt(match[1]) > maximum) maximum = BigInt(match[1]);
+      }
+      const sequence = String(maximum + 1n).padStart(4, "0");
+      const sku = this.productSkuForSequence(prefix, sequence);
+      return { prefix, sku, sequence, format: "SEQUENTIAL", existingProduct: null, existingVariant: null };
+    }
     const isBangleFormat = rule?.skuFormat === "BANGLE_SHAPE_QUALITY_SIZE";
     if (isBangleFormat) {
       const [product, variant] = await Promise.all([
@@ -1074,6 +1162,16 @@ export class InventoryManagementService {
       if (!item.productId && !item.newProduct) throw new BadRequestException("Mỗi dòng nhập cần chọn sản phẩm hoặc tạo mã hàng mới.");
       const zeroStockCatalog = validateZeroStockReceiptLine(item);
       const variantDrafts = Array.isArray(item.newProduct?.variants) ? item.newProduct.variants as Input[] : [];
+      if (item.quantityCarat != null) {
+        if (zeroStockCatalog || variantDrafts.length || item.quantityKg != null || item.sphereItems?.length || Number(item.quantity || 0) !== 0)
+          throw new BadRequestException("Phiếu theo carat không được kèm số viên, kg hoặc biến thể.");
+        const quantityCarat = normalizeCaratStock(item.quantityCarat, true);
+        if (quantityCarat === 0 && !item.newProduct) throw new BadRequestException("Chỉ mã mới được lưu tồn carat bằng 0.");
+        const unitCost = item.unitCost == null ? null : Number(item.unitCost);
+        if (unitCost !== null && (!Number.isSafeInteger(unitCost) || unitCost < 0 || unitCost > 1000000000000))
+          throw new BadRequestException("Đơn giá nhập mỗi carat không hợp lệ.");
+        return { ...item, quantity: 0, quantityCarat, quantityKg: null, unitCost, lineTotal: caratLineTotal(quantityCarat, unitCost) };
+      }
       if (variantDrafts.length) {
         if (variantDrafts.length > 100) throw new BadRequestException("Mỗi mặt hàng được nhập tối đa 100 biến thể cùng lúc.");
         const seen = new Set<string>();
@@ -1090,15 +1188,19 @@ export class InventoryManagementService {
           const unitCost = Number(variant.unitCost);
             if (!quality) throw new BadRequestException("Mỗi biến thể cần có chất lượng hoặc phân loại.");
             if (!sku || sku.length > 64 || !/^[A-Za-z0-9]+$/.test(sku)) throw new BadRequestException("Mỗi biến thể cần có SKU con chỉ gồm chữ và số.");
-          if (!Number.isInteger(quantity) || quantity < 1 || quantity > 100000) throw new BadRequestException("Số lượng mỗi biến thể phải từ 1 đến 100.000.");
+          if (!Number.isInteger(quantity) || (zeroStockCatalog ? quantity !== 0 : quantity < 1) || quantity > 100000) throw new BadRequestException("Số lượng biến thể phải hợp lệ theo chế độ nhập.");
           if (!Number.isInteger(unitCost) || unitCost < 0 || unitCost > 1000000000000) throw new BadRequestException("Đơn giá nhập của biến thể phải là số nguyên không âm hợp lệ.");
           if (caratValue != null && (!Number.isFinite(caratValue) || caratValue <= 0 || caratValue > 1000 || Math.round(caratValue * 1000) !== caratValue * 1000)) throw new BadRequestException("Carat phải lớn hơn 0, tối đa 3 chữ số thập phân.");
-          const optionKey = variantOptionKey(shape, quality, beadSize, carat, gemstoneQuality);
+          const bangleQualityCode = String(variant.bangleQualityCode || "").trim();
+          if (bangleQualityCode === "A" && quality !== "A") throw new BadRequestException("Kiềng không có mã chất lượng chỉ áp dụng cho loại một chất lượng A.");
+          const optionKey = bangleQualityCode ? `BANGLE::${bangleQualityCode}::${beadSize}` : variantOptionKey(shape, quality, beadSize, carat, gemstoneQuality);
           if (seen.has(optionKey)) throw new BadRequestException("Không thể nhập trùng một tổ hợp biến thể.");
           if (seenSkus.has(sku.toLocaleUpperCase("en"))) throw new BadRequestException("Không thể nhập trùng một SKU con trong cùng mặt hàng.");
           seen.add(optionKey);
           seenSkus.add(sku.toLocaleUpperCase("en"));
-          return { quality, shape: shape || null, beadSize: beadSize || null, carat: carat || null, gemstoneQuality: gemstoneQuality || null, cutCategoryId: String(variant.cutCategoryId || "") || null, sku, quantity, unitCost, optionKey };
+          return { quality, shape: shape || null, bangleQualityCode, beadSize: beadSize || null, carat: carat || null, gemstoneQuality: gemstoneQuality || null,
+            cutRuleId: String(variant.cutRuleId || ""), sizeMode: variant.sizeMode, widthMm: variant.widthMm, heightMm: variant.heightMm, diameterMm: variant.diameterMm,
+            cutCategoryId: String(variant.cutCategoryId || "") || null, sku, quantity, unitCost, optionKey };
         });
         const quantity = variants.reduce((sum, variant) => sum + variant.quantity, 0);
         const lineTotal = variants.reduce((sum, variant) => sum + variant.quantity * variant.unitCost, 0);
@@ -1126,6 +1228,8 @@ export class InventoryManagementService {
     const receivedAt = parseDate(input.receivedAt || input.date);
     const totalQuantity = items.reduce((sum: number, item: Input) => sum + (Array.isArray(item.sphereItems) && item.sphereItems.length ? item.sphereItems.length : item.quantity), 0);
     const totalQuantityKg = items.reduce((sum: number, item: Input) => sum + (Number(item.quantityKg) || 0), 0);
+    const totalQuantityCarat = normalizeCaratStock(
+      Math.round(items.reduce((sum: number, item: Input) => sum + (Number(item.quantityCarat) || 0), 0) * 1000) / 1000, true);
     const subtotalAmount = items.reduce((sum: number, item: Input) => sum + (item.lineTotal ?? 0), 0);
     const discountPercent = Number(input.discountPercent ?? 0);
     const vatPercent = Number(input.vatPercent ?? 0);
@@ -1154,6 +1258,7 @@ export class InventoryManagementService {
         variantId: item.variantId ? String(item.variantId) : null,
         quantity: Number(item.quantity),
         quantityKg: item.quantityKg == null ? null : Number(item.quantityKg),
+        quantityCarat: item.quantityCarat == null ? null : Number(item.quantityCarat),
         sphereHierarchy: item.sphereHierarchy || null,
         sphereItems: Array.isArray(item.sphereItems)
           ? item.sphereItems.map((sphere: Input) => ({ label: String(sphere.label || ""), weightKg: Number(sphere.weightKg) })).sort((left: Input, right: Input) => left.weightKg - right.weightKg || left.label.localeCompare(right.label))
@@ -1204,7 +1309,7 @@ export class InventoryManagementService {
           pos365SyncStatus: syncPos365 ? "PENDING" : null,
           pos365SyncNextAttemptAt: syncPos365 ? new Date() : null,
           additionalNote: String(input.additionalNote || "").trim() || null,
-          documentUrls: documents, totalQuantity, totalQuantityKg, subtotalAmount, discountPercent, discountAmount, vatPercent, vatAmount, totalAmount,
+          documentUrls: documents, totalQuantity, totalQuantityKg, totalQuantityCarat, subtotalAmount, discountPercent, discountAmount, vatPercent, vatAmount, totalAmount,
         } });
 
         for (const item of items) {
@@ -1218,6 +1323,21 @@ export class InventoryManagementService {
             const gemstonePricingMode = category?.kind === "GEMSTONE" && ["GEMSTONE_CARAT", "GEMSTONE_CARAT_AND_QUALITY"].includes(category.pricingMode) ? category.pricingMode : "GEMSTONE_SIZE";
             const isGemstoneTypeCategory = category?.kind === "GEMSTONE" && category.level === 2;
             const standalonePremiumGemstone = newProduct.standalonePremiumGemstone === true;
+            const caratInventory = newProduct.caratInventory === true;
+            let caratCutCode: string | null = null, caratSize: string | null = null;
+            if (caratInventory) {
+              if (category?.kind !== "GEMSTONE" || !["GEMSTONE_CARAT", "GEMSTONE_CARAT_AND_QUALITY"].includes(category.pricingMode)
+                || !newProduct.allowLegacySku || newProductVariantDrafts.length || item.quantityCarat == null || standalonePremiumGemstone)
+                throw new BadRequestException("Tồn theo carat cần danh mục NCT, SKU gốc và khối lượng carat.");
+              const setting = await tx.siteSetting.findUnique({ where: { key: "inventory.gemstoneCutRules" } });
+              const rules = setting ? validateGemstoneCutRules(setting.value) : defaultGemstoneCutRules;
+              const rule = rules.find(r => r.id === newProduct.cutRuleId);
+              if (!rule) throw new BadRequestException("Chọn kiểu cắt đá quý hợp lệ.");
+              caratCutCode = rule.code;
+              caratSize = gemstoneSizeValue(newProduct.sizeMode, newProduct.sizeMode === "DIAMETER" ? newProduct.diameterMm : newProduct.widthMm, newProduct.heightMm);
+            }
+            if (item.quantityCarat != null && !caratInventory)
+              throw new BadRequestException("Chỉ sản phẩm đá quý quản lý theo carat mới nhận khối lượng carat.");
             if (!category || category.status !== "ACTIVE" || !(category.usage === "PRODUCT_CATEGORY" && category.level >= 2 || isGemstoneTypeCategory)) throw new BadRequestException("Chọn danh mục sản phẩm hoặc loại đá cấp 2 đang hoạt động.");
             const gemstoneTypeId = String(newProduct.gemstoneTypeId || "") || null;
             const materialOptionId = String(newProduct.materialOptionId || "") || null;
@@ -1230,20 +1350,30 @@ export class InventoryManagementService {
               }
               if (materialOptionId) throw new BadRequestException("Đá quý dùng danh mục loại đá, không dùng chất liệu dạng MaterialOption.");
               gemstoneTypeName = gemstoneType.name;
-              if (!newProductVariantDrafts.length && !standalonePremiumGemstone) throw new BadRequestException("Đá quý cần ít nhất một biến thể theo dạng cắt và size.");
+              if (!newProductVariantDrafts.length && !standalonePremiumGemstone && !caratInventory) throw new BadRequestException("Đá quý cần ít nhất một biến thể theo dạng cắt và size.");
+              if (caratInventory && gemstonePricingMode === "GEMSTONE_CARAT_AND_QUALITY" && !String(newProduct.gemstoneQuality || "").trim())
+                throw new BadRequestException("Chọn chất lượng đá quý trước khi nhập.");
             } else if (gemstoneTypeId) {
               throw new BadRequestException("Chỉ sản phẩm đá quý mới được gắn loại đá cấp 2.");
             }
             if (standalonePremiumGemstone && (category.kind !== "GEMSTONE" || newProduct.isPremiumGemstone !== true || newProduct.allowLegacySku !== true || newProductVariantDrafts.length || !String(newProduct.legacySku || "").trim())) {
               throw new BadRequestException("Mặt đá cao cấp dạng SKU độc lập cần có hồ sơ đá quý, SKU cũ hợp lệ và không tạo biến thể carat giả.");
             }
-            if (newProduct.zeroStockCatalog === true) validateZeroStockProduct({ kind: category.kind, name, price: newProduct.price });
+            const unpricedBangle = category.kind === "JEWELRY" && category.slug === "vong-kieng" && newProductVariantDrafts.length > 0
+              && newProductVariantDrafts.every((v: Input) => (/^[ORS]?\d{1,6}$/.test(String(v.bangleQualityCode || "")) || (v.bangleQualityCode === "A" && v.quality === "A")) && !v.shape);
+            const unpricedChainCatalog = isUnpricedLegacyChainCatalog(category, newProduct, newProductVariantDrafts);
             if (materialOptionId) {
               const material = await tx.materialOption.findUnique({ where: { id: materialOptionId } });
               const expectedScope = category.kind === "GEMSTONE" ? "GEMSTONE" : "JEWELRY";
               if (!material || !material.active || material.kind !== "STONE" || material.scope !== expectedScope) throw new BadRequestException("Loại đá không thuộc đúng nhóm sản phẩm.");
               materialName = material.name;
             }
+            const standaloneJadeBangle = newProduct.standaloneJadeBangle === true;
+            if (standaloneJadeBangle && (newProduct.allowLegacySku !== true || !isStandaloneJadeBangle(category, materialName, newProduct.legacySku, newProductVariantDrafts))) {
+              throw new BadRequestException("SKU kiềng Cẩm thạch phải là một mã độc lập, không có biến thể.");
+            }
+            const canSaveUnpriced = unpricedBangle || unpricedChainCatalog || standaloneJadeBangle;
+            if (newProduct.zeroStockCatalog === true) validateZeroStockProduct({ kind: category.kind, name, price: newProduct.price, allowUnpricedBangle: canSaveUnpriced });
             const productName = name || (category.kind === "GEMSTONE" ? gemstoneTypeName : [category.name, materialName].filter(Boolean).join(" ")).slice(0, 180) || `Mặt hàng ${String(newProduct.sku || "").trim()}`;
             const prefix = await this.skuPrefixFor(tx, category.id, materialOptionId || undefined);
             const skuSetting = await tx.siteSetting.findUnique({ where: { key: "inventory.skuRules" }, select: { value: true } });
@@ -1253,7 +1383,7 @@ export class InventoryManagementService {
             if (rawProfilePrice !== null && (!Number.isSafeInteger(rawProfilePrice) || rawProfilePrice < 0 || rawProfilePrice > 1000000000000)) {
               throw new BadRequestException("Giá bán trong hồ sơ sản phẩm phải là số nguyên không âm hợp lệ.");
             }
-            if (newProduct.zeroStockCatalog === true && (typeof newProduct.name !== "string" || !name || rawProfilePrice === null || rawProfilePrice <= 0)) {
+            if (newProduct.zeroStockCatalog === true && (typeof newProduct.name !== "string" || !name || (!canSaveUnpriced && (rawProfilePrice === null || rawProfilePrice <= 0)))) {
               throw new BadRequestException("Mã hàng lưu tồn 0 cần tên sản phẩm và giá bán tham khảo lớn hơn 0.");
             }
             const profilePrice = rawProfilePrice && rawProfilePrice > 0 ? rawProfilePrice : null;
@@ -1267,22 +1397,33 @@ export class InventoryManagementService {
             } : {};
             // Gemstone products use a sequenced parent SKU; variants append their cut + size tokens.
             const bangleFormat = skuRule?.skuFormat === "BANGLE_SHAPE_QUALITY_SIZE";
+            const legacyPrefix = category.kind === "JEWELRY" && skuRule && skuRule.skuFormat === "SEQUENTIAL"
+              ? legacyJewelryStonePrefix(skuRule.prefix, materialName, String(newProduct.legacySku || "")) : undefined;
             const sku = newProduct.allowLegacySku === true
-              ? this.productSkuForLegacy(prefix, newProduct.legacySku)
+              ? this.productSkuForLegacy(standaloneJadeBangle ? "NSB" : legacyPrefix || prefix, newProduct.legacySku)
               : bangleFormat
                 ? prefix
               : category.kind === "GEMSTONE" || !newProductVariantDrafts.length
                 ? this.productSkuForSequence(prefix, newProduct.skuSequence, newProduct.allowLegacyAlphaSuffix === true)
                 : prefix;
+            const expectedJewelryCategory = category.kind === "JEWELRY" ? jewelryCategoryForSku(sku) : undefined;
+            if (expectedJewelryCategory && category.slug !== expectedJewelryCategory) {
+              throw new BadRequestException(`SKU ${sku}: danh mục không khớp quy ước NSSN/NSSP.`);
+            }
             if (newProduct.sku && String(newProduct.sku) !== sku) throw new ConflictException("Quy tắc mã hàng vừa thay đổi. Hãy kiểm tra lại mã xem trước rồi thêm sản phẩm.");
             const [existingProduct, existingVariant] = await Promise.all([
               tx.product.findUnique({ where: { sku }, include: { category: true, materialOption: true, gemstoneType: true, variants: true } }),
               tx.productPriceVariant.findUnique({ where: { sku }, select: { id: true, product: { select: { sku: true, name: true } } } }),
             ]);
+            if (standaloneJadeBangle && (existingVariant || existingProduct && (existingProduct.categoryId !== category.id || existingProduct.materialOptionId !== materialOptionId || existingProduct.variants.length))) {
+              throw new ConflictException("SKU này đã thuộc sản phẩm hoặc biến thể khác.");
+            }
+            if (caratInventory && (existingProduct || existingVariant))
+              throw new ConflictException(`SKU ${sku} đã tồn tại; không cộng tồn lần nữa.`);
             if (standalonePremiumGemstone && existingProduct) {
               throw new ConflictException(`SKU ${sku} đã có hồ sơ sản phẩm; không cộng tồn lần nữa từ lô Emerald này.`);
             }
-            if (newProduct.zeroStockCatalog === true && existingProduct) {
+            if (newProduct.zeroStockCatalog === true && existingProduct && !(bangleFormat && newProductVariantDrafts.length && existingProduct.categoryId === category.id && existingProduct.materialOptionId === materialOptionId)) {
               throw new ConflictException(`SKU ${sku} đã có trong GEME. Mã tồn 0 chỉ được thêm mới một lần qua phiếu nhập.`);
             }
             const productDimension = (value: unknown, label: string) => {
@@ -1298,29 +1439,15 @@ export class InventoryManagementService {
             const widthCm = standalonePremiumGemstone ? productDimension(newProduct.widthCm, "Chiều rộng") : null;
             const createVariantForProduct = async (variant: Input, index: number, productId?: string) => {
               const variantSku = String(variant.sku || "").trim();
-              if (!variantSku.startsWith(sku) || variantSku.length <= sku.length || variantSku.length > 64 || !/^[A-Za-z0-9]+$/.test(variantSku)) {
+              const sourceFormSku = bangleFormat && sku === "NSBLN" && /^[ORS]\d{1,6}$/.test(String(variant.bangleQualityCode || ""))
+                && bangleQualityCodeSku(sku, variant.bangleQualityCode, variant.beadSize) === variantSku;
+              if ((!variantSku.startsWith(sku) && !sourceFormSku) || variantSku.length <= sku.length || variantSku.length > 64 || !/^[A-Za-z0-9]+$/.test(variantSku)) {
                 throw new BadRequestException(`SKU con phải bắt đầu bằng SKU mẹ ${sku} và có thêm mã phân biệt chữ/số.`);
               }
-              if (category.kind === "GEMSTONE") {
-                const cutCategoryId = String(variant.cutCategoryId || "");
-                const cut = cutCategoryId ? await tx.category.findUnique({ where: { id: cutCategoryId }, select: { id: true, name: true, slug: true, kind: true, usage: true, level: true, parentId: true, status: true } }) : null;
-                const beadSize = String(variant.beadSize || "").trim();
-                const carat = String(variant.carat || "").trim();
-                const gemstoneQuality = String(variant.gemstoneQuality || "").trim();
-                const cutToken = cut ? gemstoneCutSkuToken(cut.name) : "";
-                const expectedVariantSku = `${sku}${gemstoneSkuSuffix(cut?.name || "", gemstonePricingMode, beadSize, carat, gemstoneQuality)}`;
-                const hasValidCarat = Number.isFinite(Number(carat)) && Number(carat) > 0 && Number(carat) <= 1000 && Math.round(Number(carat) * 1000) === Number(carat) * 1000;
-                if (!cut || cut.status !== "ACTIVE" || cut.kind !== "GEMSTONE" || cut.usage !== "PRODUCT_CATEGORY" || cut.level !== 3 || cut.parentId !== gemstoneTypeId || String(variant.quality || "").trim() !== cut.name || !cutToken
-                  || (gemstonePricingMode === "GEMSTONE_SIZE" && !beadSize)
-                  || (isCaratPricing(gemstonePricingMode) && !hasValidCarat)
-                  || (gemstonePricingMode === "GEMSTONE_CARAT_AND_QUALITY" && !gemstoneQuality)
-                  || variantSku.toLocaleUpperCase("en") !== expectedVariantSku.toLocaleUpperCase("en")) {
-                  throw new BadRequestException("Biến thể đá quý cần có dạng cắt và đúng size hoặc carat/chất lượng theo cách định giá của danh mục.");
-                }
-              }
+              if (category.kind === "GEMSTONE") await this.validateGemstoneVariant(tx, variant, gemstonePricingMode, sku);
               if (bangleFormat) {
-                if (category.slug !== "vong-kieng" || !variant.shape || bangleVariantSku(sku, variant.shape, variant.quality, variant.beadSize).toLocaleUpperCase("en") !== variantSku.toLocaleUpperCase("en")) {
-                  throw new BadRequestException("SKU kiềng phải khớp mã mẹ, dáng, chất lượng và size đã chọn.");
+                if (category.slug !== "vong-kieng" || variant.shape || bangleQualityCodeSku(sku, variant.bangleQualityCode, variant.beadSize).toLocaleUpperCase("en") !== variantSku.toLocaleUpperCase("en")) {
+                  throw new BadRequestException("SKU kiềng phải khớp mã mẹ, mã chất lượng và size đã chọn.");
                 }
               } else if (variant.shape) {
                 throw new BadRequestException("Chỉ danh mục Vòng Kiềng mới được có biến thể dáng.");
@@ -1346,7 +1473,7 @@ export class InventoryManagementService {
                 carat: variant.carat,
                 gemstoneQuality: variant.gemstoneQuality,
                 sku: variantSku,
-                price: sharedPrice?.price ?? 0,
+                price: sharedPrice?.price ?? (newProduct.zeroStockCatalog === true ? profilePrice ?? 0 : 0),
                 originalPrice: sharedPrice?.originalPrice ?? null,
                 stock: 0,
                 sortOrder: index,
@@ -1370,28 +1497,17 @@ export class InventoryManagementService {
                 const existingBySku = new Map(existingProduct.variants.filter((variant: Input) => variant.sku).map((variant: Input) => [String(variant.sku).toLocaleUpperCase("en"), variant]));
                 for (const [index, draft] of newProductVariantDrafts.entries()) {
                   const variantSku = String(draft.sku || "").trim();
-                  if (!variantSku.startsWith(sku) || variantSku.length <= sku.length || variantSku.length > 64 || !/^[A-Za-z0-9]+$/.test(variantSku)) {
+                  const sourceFormSku = bangleFormat && sku === "NSBLN" && /^[ORS]\d{1,6}$/.test(String(draft.bangleQualityCode || ""))
+                    && bangleQualityCodeSku(sku, draft.bangleQualityCode, draft.beadSize) === variantSku;
+                  if ((!variantSku.startsWith(sku) && !sourceFormSku) || variantSku.length <= sku.length || variantSku.length > 64 || !/^[A-Za-z0-9]+$/.test(variantSku)) {
                     throw new BadRequestException(`SKU con phải bắt đầu bằng SKU mẹ ${sku} và có thêm mã phân biệt chữ/số.`);
                   }
-                  if (category.kind === "GEMSTONE") {
-                    const cutCategoryId = String(draft.cutCategoryId || "");
-                    const cut = cutCategoryId ? await tx.category.findUnique({ where: { id: cutCategoryId }, select: { id: true, name: true, slug: true, kind: true, usage: true, level: true, parentId: true, status: true } }) : null;
-                    const beadSize = String(draft.beadSize || "").trim();
-                    const carat = String(draft.carat || "").trim();
-                    const gemstoneQuality = String(draft.gemstoneQuality || "").trim();
-                    const cutToken = cut ? gemstoneCutSkuToken(cut.name) : "";
-                    const expectedVariantSku = `${sku}${gemstoneSkuSuffix(cut?.name || "", gemstonePricingMode, beadSize, carat, gemstoneQuality)}`;
-                    const hasValidCarat = Number.isFinite(Number(carat)) && Number(carat) > 0 && Number(carat) <= 1000 && Math.round(Number(carat) * 1000) === Number(carat) * 1000;
-                    if (!cut || cut.status !== "ACTIVE" || cut.kind !== "GEMSTONE" || cut.usage !== "PRODUCT_CATEGORY" || cut.level !== 3 || cut.parentId !== gemstoneTypeId || String(draft.quality || "").trim() !== cut.name || !cutToken
-                      || (gemstonePricingMode === "GEMSTONE_SIZE" && !beadSize)
-                      || (isCaratPricing(gemstonePricingMode) && !hasValidCarat)
-                      || (gemstonePricingMode === "GEMSTONE_CARAT_AND_QUALITY" && !gemstoneQuality)
-                      || variantSku.toLocaleUpperCase("en") !== expectedVariantSku.toLocaleUpperCase("en")) {
-                      throw new BadRequestException("Biến thể đá quý cần có dạng cắt và đúng size hoặc carat/chất lượng theo cách định giá của danh mục.");
-                    }
-                  }
+                  if (category.kind === "GEMSTONE") await this.validateGemstoneVariant(tx, draft, gemstonePricingMode, sku);
                   const sameOption = existingByOption.get(draft.optionKey) as Input | undefined;
                   const sameSku = existingBySku.get(variantSku.toLocaleUpperCase("en")) as Input | undefined;
+                  if (newProduct.zeroStockCatalog === true && (sameSku || sameOption)) {
+                    throw new ConflictException(`SKU ${variantSku} đã có trong GEME. Không lưu trùng mã tồn 0.`);
+                  }
                   if (sameSku && !sameOption) {
                     throw new ConflictException(`SKU ${variantSku} đã được gán cho biến thể ${bangleShapeLabel(sameSku.shape)} ${sameSku.quality}${sameSku.beadSize ? ` · ${sameSku.beadSize}` : ""}; không thể dùng lại cho lựa chọn khác.`);
                   }
@@ -1432,7 +1548,7 @@ export class InventoryManagementService {
                   return createVariantForProduct(variant, index);
                 }));
                 product = await tx.product.create({ data: {
-                  sku, name: productName, slug: `${slugify(productName).slice(0, 180)}-${sku.toLocaleLowerCase("en")}`,
+                  sku, name: productName, slug: `${slugify(productName).slice(0, 180)}-${skuUrlSuffix(sku)}`,
                   kind: category.kind, categoryId: category.id, gemstoneTypeId, materialOptionId,
                   status: "DRAFT", publicationHistoryKnown: true, stock: 0, price: profilePrice, ...profilePriceSync,
                   variants: { create: variantCreate },
@@ -1450,9 +1566,12 @@ export class InventoryManagementService {
                 product = existingProduct;
               } else {
                 product = await tx.product.create({ data: {
-                  sku, name: productName, slug: `${slugify(productName).slice(0, 180)}-${sku.toLocaleLowerCase("en")}`,
+                  sku, name: productName, slug: `${slugify(productName).slice(0, 180)}-${skuUrlSuffix(sku)}`,
                   kind: category.kind, categoryId: category.id, gemstoneTypeId, materialOptionId,
                   status: "DRAFT", publicationHistoryKnown: true, stock: 0, price: profilePrice,
+                  ...chainReceiptMetadata(category, sku, newProduct.chainMetadata),
+                  ...(caratInventory ? { stockCarat: 0, gemstoneCutCode: caratCutCode, gemstoneSize: caratSize,
+                    gemstoneQuality: String(newProduct.gemstoneQuality || "").trim().slice(0, 40) || null } : {}),
                   ...(standalonePremiumGemstone ? { isPremiumGemstone: true, lengthCm, widthCm } : {}),
                   ...profilePriceSync,
                 }, include: { category: true, materialOption: true, gemstoneType: true, variants: true } });
@@ -1462,6 +1581,8 @@ export class InventoryManagementService {
             product = await tx.product.findUnique({ where: { id: String(item.productId) }, include: { category: true, materialOption: true, gemstoneType: true, variants: true } });
             if (!product) throw new NotFoundException("Không tìm thấy mặt hàng trong kho.");
           }
+          if ((item.quantityCarat != null) !== (product.stockCarat != null))
+            throw new BadRequestException("Đơn vị nhập phải khớp đơn vị quản lý tồn của sản phẩm.");
 
           const receiptRows: Array<{ variant: Input | null; quantity: number; quantityKg: number | null; unitCost: number | null }> = newProductVariantDrafts.length
             ? newProductVariantDrafts.map((draft) => ({
@@ -1563,6 +1684,10 @@ export class InventoryManagementService {
               const productStock = currentVariants.reduce((sum, current) => sum + current.stock, 0);
               await tx.product.update({ where: { id: product.id }, data: { stock: productStock, soldOutAt: productStock > 0 ? null : product.soldOutAt } });
               variantLabel = variantDisplayLabel(variant);
+            } else if (item.quantityCarat != null) {
+              stockBefore = product.stock;
+              stockAfter = product.stock;
+              await tx.product.update({ where: { id: product.id }, data: { stockCarat: { increment: item.quantityCarat } } });
             } else if (isWeightBased) {
               const quantityKg = row.quantityKg as number;
               const itemCount = isSphereInventory ? sphereItems.length : row.quantity;
@@ -1586,13 +1711,13 @@ export class InventoryManagementService {
             const productSku = variant?.sku || product.sku;
             const inventoryQuantity = isWeightBased && isSphereInventory ? sphereItems.length : row.quantity;
             const stoneName = product.kind === "GEMSTONE" ? product.gemstoneType?.name || product.materialOption?.name || null : product.materialOption?.name || null;
-            const lineQuantityForCost = isWeightBased ? Number(row.quantityKg) : row.quantity;
-            const lineTotal = row.unitCost == null ? null : Math.round(lineQuantityForCost * row.unitCost);
+            const lineQuantityForCost = item.quantityCarat != null ? Number(item.quantityCarat) : isWeightBased ? Number(row.quantityKg) : row.quantity;
+            const lineTotal = item.quantityCarat != null ? caratLineTotal(lineQuantityForCost, row.unitCost) : row.unitCost == null ? null : Math.round(lineQuantityForCost * row.unitCost);
             await tx.inventoryReceiptItem.create({ data: {
               receiptId: savedReceipt.id, productId: product.id, variantId: variant?.id || null,
-              productName: product.name, productSku, quality: variant?.quality || null, shape: variant?.shape || null, beadSize: variant?.beadSize || null,
-              carat: variant?.carat || null, gemstoneQuality: variant?.gemstoneQuality || null, categoryName: product.category?.name || null,
-              stoneName, kind: product.kind, quantity: inventoryQuantity, quantityKg: row.quantityKg, unitCost: row.unitCost, lineTotal,
+              productName: product.name, productSku, quality: variant?.quality || null, shape: variant?.shape || null, beadSize: variant?.beadSize || (item.quantityCarat != null ? product.gemstoneSize : null),
+              carat: variant?.carat || null, gemstoneQuality: variant?.gemstoneQuality || (item.quantityCarat != null ? product.gemstoneQuality : null), categoryName: product.category?.name || null,
+              stoneName, kind: product.kind, quantity: inventoryQuantity, quantityKg: row.quantityKg, quantityCarat: item.quantityCarat ?? null, unitCost: row.unitCost, lineTotal,
               sphereStoneGroupName: savedSphereHierarchy?.groupName || null,
               sphereStoneTypeName: savedSphereHierarchy?.typeName || null,
               sphereQuality: savedSphereHierarchy?.quality || null,
@@ -1613,7 +1738,8 @@ export class InventoryManagementService {
             await tx.inventoryMovement.create({ data: {
               productId: product.id, variantId: variant?.id || null, productName: product.name,
               productSku: variant?.sku || product.sku, variantLabel, type: "IN", quantity: inventoryQuantity,
-              quantityKg: row.quantityKg, stockBefore, stockAfter, stockBeforeKg, stockAfterKg,
+              quantityKg: row.quantityKg, quantityCarat: item.quantityCarat ?? null, stockBefore, stockAfter, stockBeforeKg, stockAfterKg,
+              ...(item.quantityCarat != null ? { stockBeforeCarat: Number(product.stockCarat), stockAfterCarat: Math.round((Number(product.stockCarat) + Number(item.quantityCarat)) * 1000) / 1000 } : {}),
               reference: receiptNo, note: String(input.note || input.additionalNote || "").trim().slice(0, 2000) || null,
             } });
             changedProductIds.push(product.id);

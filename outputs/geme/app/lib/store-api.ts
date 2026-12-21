@@ -519,7 +519,8 @@ export async function getStoreProducts(options: {
   if (options.gemstoneTypeId) params.set("gemstoneTypeId", options.gemstoneTypeId);
   if (options.materialOptionId) params.set("materialOptionId", options.materialOptionId);
   if (options.search?.trim()) params.set("search", options.search.trim());
-  const result = await readApi<any[]>(`/products?${params.toString()}`, { cacheTag: STOREFRONT_CACHE_TAG });
+  const result = await readApi<any[]>(`/products?${params.toString()}`, options.search?.trim()
+    ? { revalidateSeconds: 0 } : { cacheTag: STOREFRONT_CACHE_TAG });
   return { products: (result.data ?? []).map(asStoreProduct), connected: result.connected };
 }
 
@@ -586,7 +587,7 @@ export async function getStoreJewelryStoneGroups() {
 
 export async function getStoreSitemapProducts(limit = 500, offset = 0) {
   const params = new URLSearchParams({ view: "sitemap", limit: String(Math.max(1, Math.min(500, Math.floor(limit)))), offset: String(Math.max(0, Math.floor(offset))) });
-  return await readApi<StoreSitemapEntry[]>(`/products?${params.toString()}`, { cacheTag: STOREFRONT_CACHE_TAG });
+  return await readApi<StoreSitemapEntry[]>(`/products?${params.toString()}`, { revalidateSeconds: 0 });
 }
 
 export async function getStoreSalesOverview() {
@@ -658,7 +659,7 @@ export async function getStoreCatalogPage(options: {
   if (options.priceRange) params.set("priceRange", options.priceRange);
   if (options.search?.trim()) params.set("search", options.search.trim().slice(0, 100));
   if (options.facetsOnly) params.set("facetsOnly", "true");
-  const result = await readApi<Omit<StoreCatalogPage, "connected" | "products"> & { products?: any[] }>(`/catalog/products/page?${params.toString()}`, { cacheTag: STOREFRONT_CACHE_TAG });
+  const result = await readApi<Omit<StoreCatalogPage, "connected" | "products"> & { products?: any[] }>(`/catalog/products/page?${params.toString()}`, { revalidateSeconds: 0 });
   const data = result.data;
   return {
     products: Array.isArray(data?.products) ? data.products.map(asStoreProduct) : [],
@@ -675,7 +676,7 @@ export async function getStoreCatalogPage(options: {
 }
 
 export async function getStoreProduct(slug: string) {
-  const result = await readApi<any>(`/products/detail/${encodeURIComponent(slug)}`, { cacheTag: STOREFRONT_CACHE_TAG });
+  const result = await readApi<any>(`/products/detail/${encodeURIComponent(slug)}`, { revalidateSeconds: 0 });
   if (!result.connected && result.status !== 404) throw new Error("Không thể tải sản phẩm từ GEME API.");
   return { product: result.data ? asStoreProduct(result.data) : null, connected: result.connected };
 }

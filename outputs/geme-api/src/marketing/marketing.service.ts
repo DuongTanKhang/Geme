@@ -2,6 +2,9 @@ import { BadRequestException, Injectable } from "@nestjs/common";
 import { createHash, randomUUID } from "node:crypto";
 import { PrismaService } from "../prisma/prisma.service.js";
 import type { AdminIdentity } from "../admin-auth/admin-auth.service.js";
+import { vietnamDay, spendPlatforms, spendSources } from "../ads-reporting/ads-spend-sync.service.js";
+import { mergeAdsSpend } from "./ads-spend-merge.js";
+import { clickThroughRate, marketingRatios } from "./marketing-metrics.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const PAID_PAYMENT_STATES = ["PAID", "PARTIALLY_REFUNDED"] as const;
@@ -25,7 +28,10 @@ function sourceLabel(value: unknown) {
   if (/^(www\.)?(instagram|ig)\.(com|vn)$/i.test(key)) return "Instagram";
   if (/^(facebook|fb|meta)(\s+ads?)?$/.test(key)) return "Facebook";
   if (/^(instagram|ig)(\s+ads?)?$/.test(key)) return "Instagram";
-  if (/^(google|googleads|adwords)(\s+(ads?|search))?$/.test(key) || /^(www\.)?google\.[a-z]{2,3}(\.[a-z]{2})?$/.test(key)) return "Google";
+  if (/^(google ads|googleads|adwords)$/.test(key)) return "Google Ads";
+  if (/^google(\s+search)?$/.test(key) || /^(www\.)?google\.[a-z]{2,3}(\.[a-z]{2})?$/.test(key)) return "Google";
+  if (/^(chatgpt|openai) ads$/.test(key)) return "ChatGPT Ads";
+  if (/^(chatgpt|openai)(\s+ads?)?$/.test(key)) return "ChatGPT";
   if (/^(tiktok|tt)(\s+ads?)?$/.test(key)) return "TikTok";
   if (/^youtube(\s+(ads?|search))?$/.test(key)) return "YouTube";
   if (/^zalo(\s+ads?)?$/.test(key)) return "Zalo";
@@ -45,6 +51,10 @@ function isKnownSource(value: string | null) {
 function resolveAttribution(source: string | null, medium: string | null, referrerHost: string | null) {
   const inferred = classifyReferrer(referrerHost);
   const normalizedSource = reportSource(source);
+  if (/^(cpc|ppc|paid|paid_search|paid-search|paid-social|paid_social|display|cpm|ads)$/i.test(medium || "")) {
+    if (normalizedSource === "Google") return { source: "Google Ads", medium };
+    if (normalizedSource === "ChatGPT") return { source: "ChatGPT Ads", medium };
+  }
   // Older releases classified Google utilities (for example Tag Assistant) as Google organic.
   // Correct those rows from the referrer host already stored with the session.
   if (normalizedSource === "Google" && medium === "organic" && inferred.source === "Google tools") {
@@ -67,6 +77,7 @@ function classifyReferrer(host: string | null) {
   if (/(^|\.)bing\.com$/i.test(normalized)) return { source: "Bing", medium: "organic" };
   if (/(^|\.)yahoo\./i.test(normalized)) return { source: "Yahoo", medium: "organic" };
   if (/(^|\.)duckduckgo\.com$/i.test(normalized)) return { source: "DuckDuckGo", medium: "organic" };
+  if (/(^|\.)(chatgpt\.com|chat\.openai\.com)$/i.test(normalized)) return { source: "ChatGPT", medium: "referral" };
   const socialSources: Array<[RegExp, string]> = [
     [/(^|\.)facebook\.com$/i, "Facebook"], [/(^|\.)instagram\.com$/i, "Instagram"],
     [/(^|\.)tiktok\.com$/i, "TikTok"], [/(^|\.)youtube\.com$/i, "YouTube"],
@@ -157,7 +168,10 @@ export class MarketingService {
     const signupWhere = { signedUpAt: { gte: from, lt: to } };
     const spendWhere = { spentOn: { gte: from, lt: to } };
     const settledBefore = new Date(Date.now() - 30 * 60 * 1000);
-    const [sessionCount, sessionAggregate, distinctVisitors, visitorSegments, settledSessions, bouncedSessions, cartSessions, sessionGroups, signupGroups, spendAggregate, spendGroups, spends, paidOrders, cohorts] = await Promise.all([
+    const firstCostDay = new Date(vietnamDay(from) + "T00:00:00Z");
+    const lastCostDay = new Date(vietnamDay(new Date(to.getTime() - 1)) + "T00:00:00Z");
+    const costWhere = { gte: firstCostDay, lte: lastCostDay };
+    const [sessionCount, sessionAggregate, distinctVisitors, visitorSegments, settledSessions, bouncedSessions, cartSessions, sessionGroups, signupGroups, manualSpends, adDays, spends, paidOrders, cohorts] = await Promise.all([
       this.prisma.marketingSession.count({ where: sessionWhere }),
       this.prisma.marketingSession.aggregate({ where: sessionWhere, _sum: { pageViews: true } }),
       this.prisma.$queryRaw<Array<{ count: bigint }>>`SELECT COUNT(DISTINCT visitor_hash) AS count FROM marketing_sessions WHERE started_at >= ${from} AND started_at < ${to}`,
@@ -178,15 +192,37 @@ export class MarketingService {
       this.prisma.marketingSession.count({ where: { cartAddedAt: { gte: from, lt: to } } }),
       this.prisma.marketingSession.groupBy({ by: ["source", "medium", "campaign", "referrerHost"], where: sessionWhere, _count: { _all: true }, _sum: { pageViews: true } }),
       this.prisma.marketingSession.groupBy({ by: ["source", "medium", "campaign", "referrerHost"], where: signupWhere, _count: { _all: true } }),
-      this.prisma.marketingSpend.aggregate({ where: spendWhere, _sum: { amount: true } }),
-      this.prisma.marketingSpend.groupBy({ by: ["source", "campaign"], where: spendWhere, _sum: { amount: true } }),
-      this.prisma.marketingSpend.findMany({ where: spendWhere, orderBy: [{ spentOn: "desc" }, { createdAt: "desc" }], take: 100 }),
+      this.prisma.marketingSpend.findMany({ where: { spentOn: costWhere }, select: { spentOn: true, source: true, campaign: true, amount: true } }),
+      this.prisma.adsSpendDay.findMany({ where: { day: costWhere } }),
+      this.prisma.marketingSpend.findMany({ where: { spentOn: costWhere }, orderBy: [{ spentOn: "desc" }, { createdAt: "desc" }], take: 100 }),
       this.prisma.order.findMany({
         where: { marketingSessionId: { not: null }, status: { not: "CANCELLED" }, payments: { some: { status: { in: [...PAID_PAYMENT_STATES] }, paidAt: { gte: from, lt: to } } } },
         select: { id: true, marketingSessionId: true, totalAmount: true, marketingSession: { select: { source: true, medium: true, campaign: true, referrerHost: true, visitorHash: true, cartAddedAt: true } }, payments: { where: { status: { in: [...PAID_PAYMENT_STATES] }, paidAt: { not: null } }, orderBy: { paidAt: "asc" }, select: { amount: true, paidAt: true, refunds: { select: { amount: true } } } } },
       }),
       includeCohorts ? this.cohortRetention() : Promise.resolve([]),
     ]);
+    const spendGroups = mergeAdsSpend(adDays, manualSpends);
+    const totalSpend = spendGroups.reduce((sum, row) => sum + row.amount, 0);
+    const knownSources = new Set(spendGroups.map(row => row.source));
+    for (const day of adDays) if (day.fetchedAt && !day.error && day.currency === "VND" && day.amount != null) knownSources.add(spendSources[day.platform as keyof typeof spendSources]);
+    const expectedCostDays = Math.round((lastCostDay.getTime() - firstCostDay.getTime()) / 86400000) + 1;
+    const spendCoverage = spendPlatforms.map(platform => {
+      const records = adDays.filter(day => day.platform === platform);
+      const valid = records.filter(day => day.fetchedAt && !day.error && day.currency === "VND" && day.amount != null);
+      return { platform, source: spendSources[platform], days: valid.length, expectedDays: expectedCostDays,
+        errors: records.filter(day => day.error).length,
+        currencyOrSpendErrors: records.filter(day => day.error === "currency_or_spend_unavailable").length,
+        lastFetchedAt: valid.map(day => day.fetchedAt!.toISOString()).sort().at(-1) || null };
+    });
+    const incompleteSources = new Set(spendCoverage
+      .filter(p => (p.days > 0 || p.errors > 0) && p.days < p.expectedDays)
+      .map(p => p.source));
+    const spendComplete = (source: string) => knownSources.has(source) && !incompleteSources.has(source);
+    const metricDays = adDays.filter(day => day.fetchedAt && !day.error && day.impressions != null && day.clicks != null);
+    const adMetricsComplete = spendPlatforms.every(platform =>
+      metricDays.filter(day => day.platform === platform).length === expectedCostDays);
+    const adImpressions = metricDays.reduce((sum, day) => sum + Number(day.impressions), 0);
+    const adClicks = metricDays.reduce((sum, day) => sum + Number(day.clicks), 0);
     const fullyPaidOrders = paidOrders.filter((order) => {
       let captured = 0;
       let settledAt: Date | null = null;
@@ -253,17 +289,22 @@ export class MarketingService {
     }
     for (const group of spendGroups) {
       const source = reportSource(group.source);
-      const amount = Number(group._sum.amount || 0);
+      const amount = group.amount;
       const channel = channelsMap.get(source) || { source, mediums: new Set<string>(), campaign: "—", sessions: 0, pageViews: 0, signups: 0, paidOrders: 0, paidRevenue: 0, spend: 0 };
       channel.spend += amount;
       channelsMap.set(source, channel);
-      const key = `${source}\u0000${group.campaign}`;
-      const campaign = campaignsMap.get(key) || { source, medium: "—", campaign: group.campaign, sessions: 0, pageViews: 0, signups: 0, paidOrders: 0, paidRevenue: 0, spend: 0 };
+      const matched = [...campaignsMap.values()].find(row => row.source === source && (row.campaign === group.campaign || row.campaign === group.campaignId));
+      const campaignName = matched?.campaign || group.campaign;
+      const key = `${source}\u0000${campaignName}`;
+      const campaign = campaignsMap.get(key) || { source, medium: "—", campaign: campaignName, sessions: 0, pageViews: 0, signups: 0, paidOrders: 0, paidRevenue: 0, spend: 0 };
       campaign.spend += amount;
       campaignsMap.set(key, campaign);
     }
-    const channels = [...channelsMap.values()].sort((a, b) => b.sessions - a.sessions).map(({ mediums, ...row }) => ({ ...row, medium: mediums.size ? [...mediums].sort().join(", ") : row.source === DIRECT_SOURCE ? "direct" : "—", cpa: row.paidOrders ? Math.round(row.spend / row.paidOrders) : null, conversionRate: row.sessions ? row.paidOrders / row.sessions : 0 }));
-    const campaigns = [...campaignsMap.values()].sort((a, b) => b.spend - a.spend || b.paidOrders - a.paidOrders || b.sessions - a.sessions).slice(0, 20).map((row) => ({ ...row, cpa: row.paidOrders ? Math.round(row.spend / row.paidOrders) : null, conversionRate: row.sessions ? row.paidOrders / row.sessions : 0 }));
+    const channels = [...channelsMap.values()].sort((a, b) => b.sessions - a.sessions).map(({ mediums, ...row }) => ({ ...row, spendKnown: knownSources.has(row.source), spendComplete: spendComplete(row.source), ...marketingRatios({ ...row, spendComplete: spendComplete(row.source) }), medium: mediums.size ? [...mediums].sort().join(", ") : row.source === DIRECT_SOURCE ? "direct" : "—", conversionRate: row.sessions ? row.paidOrders / row.sessions : 0 }));
+    const campaigns = [...campaignsMap.values()].sort((a, b) => b.spend - a.spend || b.paidOrders - a.paidOrders || b.sessions - a.sessions).slice(0, 20).map((row) => {
+      const spendKnown = spendGroups.some(cost => cost.source === row.source && (cost.campaign === row.campaign || cost.campaignId === row.campaign));
+      return { ...row, spendKnown, spendComplete: spendKnown && spendComplete(row.source), ...marketingRatios({ ...row, spendComplete: spendKnown && spendComplete(row.source) }), conversionRate: row.sessions ? row.paidOrders / row.sessions : 0 };
+    });
     const signups = [...byKey.values()].reduce((sum, row) => sum + row.signups, 0);
     const paidOrderCount = fullyPaidOrders.length;
     const paidVisitorCount = new Set(fullyPaidOrders.map((order) => order.marketingSession?.visitorHash).filter((value): value is string => Boolean(value))).size;
@@ -286,8 +327,13 @@ export class MarketingService {
         pageViews: sessionAggregate._sum.pageViews || 0,
         signups,
         paidOrders: paidOrderCount,
-        spend: Number(spendAggregate._sum.amount || 0),
-        cpa: paidOrderCount ? Math.round(Number(spendAggregate._sum.amount || 0) / paidOrderCount) : null,
+        spend: totalSpend,
+        spendKnown: knownSources.size > 0,
+        adImpressions, adClicks, adCtr: clickThroughRate(adMetricsComplete ? adClicks : null, adMetricsComplete ? adImpressions : null),
+        cpa: (() => {
+          const attributedOrders = [...channelsMap.values()].filter(row => knownSources.has(row.source)).reduce((sum, row) => sum + row.paidOrders, 0);
+          return attributedOrders && !incompleteSources.size ? Math.round(totalSpend / attributedOrders) : null;
+        })(),
         paidVisitors: paidVisitorCount,
         visitorToPaid: Number(distinctVisitors[0]?.count || 0) ? paidVisitorCount / Number(distinctVisitors[0]?.count || 0) : 0,
         paidRevenue: fullyPaidOrders.reduce((sum, order) => sum + order.payments.reduce((paymentSum, payment) => paymentSum + Math.max(0, Number(payment.amount) - payment.refunds.reduce((refundSum, refund) => refundSum + Number(refund.amount), 0)), 0), 0),
@@ -299,6 +345,12 @@ export class MarketingService {
       ],
       channels,
       campaigns,
+      spendCoverage,
+      dataWarnings: [
+        ...(spendCoverage.some(p => p.days < p.expectedDays) ? ["Chi phí tự động chưa đủ mọi ngày trong kỳ. CPA và ROAS có thể chưa đầy đủ."] : []),
+        ...(spendCoverage.some(p => p.currencyOrSpendErrors) ? ["Có ngày chưa nhận được chi phí VND hợp lệ. Kiểm tra tiền tệ tài khoản quảng cáo."] : []),
+        ...(channelsMap.has(DIRECT_SOURCE) ? ["Một số phiên chưa nhận diện được nguồn. Doanh thu theo kênh có thể thiếu."] : []),
+      ],
       cohorts,
       spends: spends.map((row) => ({ ...row, amount: Number(row.amount), spentOn: row.spentOn.toISOString().slice(0, 10) })),
     };

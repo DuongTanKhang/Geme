@@ -52,6 +52,9 @@ export function fromApiProduct(value: Row): AdminProduct {
     apiId: String(value.id),
     detailsLoaded,
     detailsMissing,
+    contentQuality: value.contentQuality && typeof value.contentQuality.missingImage === "boolean"
+      ? { missingImage: value.contentQuality.missingImage, missingPrice: value.contentQuality.missingPrice, missingDescription: value.contentQuality.missingDescription }
+      : undefined,
     name: String(value.name || ""),
     price: Number(value.price) || variants.reduce((min, row) => min ? Math.min(min, row.price) : row.price, 0),
     originalPrice: Number(value.originalPrice) || 0,
@@ -68,6 +71,7 @@ export function fromApiProduct(value: Row): AdminProduct {
     productType: value.kind === "GEMSTONE" ? "Đá quý" : value.kind === "OTHER" ? "Vật phẩm" : "Trang sức",
     category: categoryName,
     categoryId: String(value.categoryId || ""),
+    categoryParentId: category?.parentId || undefined,
     materialOptionId: value.materialOptionId || undefined,
     gemstoneTypeId: gemstoneTypeId || undefined,
     categoryPricingMode: value.kind === "GEMSTONE" && category?.pricingMode === "QUALITY" ? "GEMSTONE_SIZE" : category?.pricingMode || "FIXED",

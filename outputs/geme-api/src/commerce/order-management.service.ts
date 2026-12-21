@@ -153,6 +153,7 @@ export class OrderManagementService {
   }
 
   orders(query: Record<string, string> = {}) {
+    const where = query.code ? { code: String(query.code).slice(0, 40) } : undefined;
     const take = Math.min(Math.max(Number(query.limit) || 500, 1), 500);
     if (query.view === "admin-summary") return this.prisma.order.findMany({
       select: {
@@ -170,9 +171,9 @@ export class OrderManagementService {
         },
         payments: { select: { method: true, status: true, amount: true, paidAt: true, refunds: { select: { amount: true } } }, orderBy: { createdAt: "asc" } },
       },
-      orderBy: { placedAt: "desc" }, take,
+      where, orderBy: { placedAt: "desc" }, take,
     });
-    return this.prisma.order.findMany({ select: selectAdminOrder, orderBy: { placedAt: "desc" }, take });
+    return this.prisma.order.findMany({ where, select: selectAdminOrder, orderBy: { placedAt: "desc" }, take });
   }
 
   async shippingDeliveryMap() {

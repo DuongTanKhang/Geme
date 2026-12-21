@@ -1167,6 +1167,11 @@
 
 .inventory-expand-variants{display:block;margin-top:3px;padding:0;border:0;color:#527a65;background:transparent;font-size:11px;cursor:pointer}.inventory-variant-dropdown{position:relative;z-index:5;margin-top:3px;color:#66746c;font-size:11px}.inventory-variant-dropdown summary{width:max-content;max-width:140px;cursor:pointer;color:#527a65}.inventory-variant-dropdown>div{position:absolute;top:calc(100% + 4px);left:0;width:max-content;min-width:150px;display:grid;gap:6px;padding:8px;border:1px solid #e3eae5;border-radius:6px;background:#fff;box-shadow:0 8px 24px #20352918}.inventory-variant-dropdown>div>span{display:grid;grid-template-columns:minmax(60px,1fr) auto;gap:3px 9px;align-items:center;white-space:normal}.inventory-variant-dropdown b{color:#405047;font-weight:600}.inventory-variant-dropdown code{color:#738178;font-size:11px}.inventory-variant-dropdown em{grid-column:1/-1;color:#315f49;font-style:normal;font-weight:600}.inventory-variant-expanded-row td{height:auto!important;padding-top:7px!important;padding-bottom:7px!important;background:#f8faf8;color:#75847b!important}.inventory-variant-expanded-label{padding-left:12px;color:#5e7467}.inventory-variant-expanded-row code{color:#4d6b59;font-size:12px}
 .inventory-variant-dropdown>div{position:static;top:auto;left:auto;margin-top:4px;box-shadow:none}
+.inventory-chain-variant{display:grid;grid-template-columns:minmax(65px,1fr) auto;gap:3px 9px;text-align:left;padding:5px 4px;border:0;border-bottom:1px solid #e3eae5;background:transparent;cursor:pointer;color:#405047;font:inherit}
+.inventory-chain-variant:hover,.inventory-chain-variant:focus-visible{background:#e8f1eb;border-radius:4px}
+.inventory-chain-variant em{grid-column:1/-1}
+.inventory-chain-detail{width:100%;text-align:left;border:0;border-bottom:1px solid #e3eae5;background:transparent;color:inherit;cursor:pointer;font:inherit}
+.inventory-chain-detail:hover,.inventory-chain-detail.selected{background:#e8f1eb}
 .inventory-sphere-dropdown{display:block;margin-top:5px;color:#507061;font-size:11px}
 .inventory-sphere-dropdown summary{width:max-content;max-width:100%;cursor:pointer;color:#315f49;font-weight:650}
 .inventory-sphere-dropdown>div{display:grid;gap:5px;margin-top:7px;padding:8px 9px;border:1px solid #d7e5dc;border-radius:7px;background:#f7fbf8}
