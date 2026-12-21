@@ -52,6 +52,9 @@ export class CommerceController {
   @Header("Cache-Control", "no-store")
   storefrontCatalogPage(@Query() query: Record<string, string | string[]>) { return this.commerce.storefrontCatalogPage(query); }
 
+  @Get("catalog/home-featured")
+  homeBestSellers() { return this.commerce.homeBestSellers(); }
+
   @Get("products")
   products(@Query() query: Record<string, string>) {
     const publicQuery: Record<string, string> = {};

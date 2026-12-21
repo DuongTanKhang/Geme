@@ -84,6 +84,7 @@ async function createOrder(options: {
   status?: "PENDING_PAYMENT" | "PENDING_CONFIRMATION" | "PROCESSING" | "SHIPPING" | "DELIVERED" | "CANCELLED";
   total?: number;
   placedAt?: Date;
+  deliveredAt?: Date | null;
   salesChannel?: string;
   salesChannelBuyerRef?: string;
   buyerTypeAtCheckout?: "MEMBER" | "GUEST" | "UNKNOWN";
@@ -111,6 +112,7 @@ async function createOrder(options: {
     carrierShipmentStatus: options.carrierShipmentStatus,
     carrierCodAmount: options.payment?.some((entry) => entry.method === "COD") ? options.total ?? 10_000 : null,
     placedAt: options.placedAt || now,
+    deliveredAt: options.deliveredAt !== undefined ? options.deliveredAt : (!options.status || options.status === "DELIVERED" ? now : null),
     payments: { create: (options.payment || []).map((payment) => ({
       method: payment.method, amount: payment.amount, status: payment.status,
       ...(payment.paidAt ? { paidAt: payment.paidAt } : {}),
@@ -128,6 +130,26 @@ test("PostgreSQL services protect COD, refunds, inventory races, permissions, re
   if (!prisma) throw new Error("PostgreSQL test service did not initialize.");
   const operations = new OperationsService(prisma, new LoyaltyService(prisma));
   const financeActor = await createAdmin();
+
+  await t.test("online checkout rejects draft and subsequently hidden products", { skip: !shouldRunIntegrationCase("publication") }, async () => {
+    const id = randomUUID();
+    const product = await prisma!.product.create({ data: {
+      id, sku: `CI-PUB-${id.slice(0, 8)}`, name: "Publication fixture", slug: `ci-publication-${id}`,
+      kind: "JEWELRY", status: "DRAFT", price: 10_000, stock: 2,
+    } });
+    productIds.push(id);
+    const commerce = new CommerceService(prisma!, { isSyncEnabled: () => false } as any, {} as any, new LoyaltyService(prisma!));
+    const checkout = () => commerce.createOrder({
+      customerName: "CI buyer", phone: "0900000000", shippingAddress: "CI isolated address",
+      paymentMethod: "BANK_TRANSFER", expectedTotalAmount: 10_000, items: [{ productId: product.id, quantity: 1 }],
+    }, undefined, false, `checkout-${randomUUID()}`);
+    await assert.rejects(checkout);
+    await prisma!.product.update({ where: { id }, data: { status: "ACTIVE" } });
+    const order = await checkout();
+    orderIds.push(order.id);
+    await prisma!.product.update({ where: { id }, data: { status: "HIDDEN" } });
+    await assert.rejects(checkout);
+  });
 
   await t.test("unpaid QR orders wait for payment and POS confirmation moves them to admin review", { skip: !shouldRunIntegrationCase("qr-payment") }, async () => {
     const productId = randomUUID();
@@ -414,7 +436,7 @@ test("PostgreSQL services protect COD, refunds, inventory races, permissions, re
       updateProductFieldsBySku: async () => { calls.push("sku"); return { ok: true }; },
       deleteProduct: async () => { calls.push("delete"); return { ok: true }; },
     };
-    const controller = new CommerceController(commerceStub as any, {} as any, new AdminPermissionService(prisma!), {} as any, {} as any, {} as any, {} as any, {} as any, {} as any);
+    const controller = new CommerceController(commerceStub as any, {} as any, new AdminPermissionService(prisma!), {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as never);
     const request = { adminIdentity: editor };
     assert.deepEqual(await controller.updateProduct(request, randomUUID(), { description: "Updated content" }), { ok: true });
     await assert.rejects(() => controller.updateProduct(request, randomUUID(), { price: 99 }), (error: unknown) => error instanceof ForbiddenException);

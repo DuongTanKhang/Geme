@@ -9,9 +9,8 @@ import {
   getStoreFacets,
   getStoreProducts,
   getStorePromotions,
-  getStoreSalesOverview,
+  getStoreHomeBestSellers,
   getStoreSiteSettings,
-  selectHomeBestSellers,
   type StoreCategory,
   type StoreMaterial,
 } from "./lib/store-api";
@@ -151,17 +150,14 @@ function Gemstones({ items, connected }: { items: GemstoneLink[]; connected: boo
 function Footer() { return <SiteFooter />; }
 
 export default async function Home() {
-  const [newestProducts, featuredResult, catalogProducts, salesOverview, promotionsResult, site, facets] = await Promise.all([
+  const [newestProducts, featuredResult, promotionsResult, site, facets] = await Promise.all([
     getStoreProducts({ newOnly: true, limit: 8 }),
-    getStoreProducts({ featuredOnly: true, limit: 8 }),
-    getStoreProducts({ limit: 500 }),
-    getStoreSalesOverview(),
+    getStoreHomeBestSellers(),
     getStorePromotions(),
     getStoreSiteSettings(),
     getStoreFacets(),
   ]);
-  if (!catalogProducts.connected || !facets.catalogConnected) throw new Error("Không thể tải danh mục GEME từ API.");
-  const bestSellerProducts = selectHomeBestSellers(catalogProducts.products, featuredResult.products, salesOverview.products);
+  const bestSellerProducts = featuredResult.products;
   const storyBanner = getStoreBanner(site.settings, "Trang chủ - Câu chuyện", "/images/home/geme/06-brand-craft.webp");
   const heroBanner = getStoreBanner(site.settings, "Trang chủ - Hero", "/images/home/geme/01-hero-opal.webp");
   const categoryTileImages: [string, string] = [
@@ -204,7 +200,7 @@ export default async function Home() {
 
     <section className="home-products home-best-sellers content-width" aria-labelledby="home-featured-title">
       <div className="section-heading home-section-heading"><h2 id="home-featured-title">Được yêu thích tại GEME</h2><a href="/san-pham?sort=best-selling">Xem tất cả <Icon name="arrow" /></a></div>
-      <StoreProductGrid products={bestSellerProducts} promotions={promotionsResult.promotions} connected={catalogProducts.connected} emptyMessage="Chưa có sản phẩm để hiển thị." />
+      <StoreProductGrid products={bestSellerProducts} promotions={promotionsResult.promotions} connected={featuredResult.connected} emptyMessage="Chưa có sản phẩm được xếp hạng hoặc chọn giới thiệu." />
     </section>
 
     <Gemstones items={gemstones} connected={facets.catalogConnected} />

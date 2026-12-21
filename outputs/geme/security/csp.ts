@@ -1,4 +1,4 @@
-/** CSP for server-rendered HTML. Keep the two standalone app copies identical. */
+/** CSP for server-rendered storefront HTML. */
 export function contentSecurityPolicy(nonce: string, env: Record<string, string | undefined> = process.env) {
   if (!/^[a-zA-Z0-9+/=_-]{20,}$/.test(nonce)) throw new Error("Invalid CSP nonce");
   const development = env.NODE_ENV !== "production";
@@ -24,7 +24,7 @@ export function contentSecurityPolicy(nonce: string, env: Record<string, string 
     "font-src 'self' data: https://maps.vietmap.vn",
     "img-src 'self' https: data: blob:" + (development ? " http:" : ""),
     "media-src 'self' https: data: blob:" + (development ? " http:" : ""),
-    "connect-src " + [...connect, "https://maps.vietmap.vn", "https://www.googletagmanager.com", "https://*.google-analytics.com", "https://*.google.com", "https://bzr.openai.com", "https://bzrcdn.openai.com"].join(" "),
+    "connect-src " + [...connect, "https://maps.vietmap.vn", "https://www.googletagmanager.com", "https://www.google-analytics.com", "https://region1.google-analytics.com", "https://www.google.com", "https://bzr.openai.com", "https://bzrcdn.openai.com"].join(" "),
     "frame-src 'self' blob: https://www.google.com https://www.googletagmanager.com",
     "worker-src 'self' blob:",
   ].join("; ");

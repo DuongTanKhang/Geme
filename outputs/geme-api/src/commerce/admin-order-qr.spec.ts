@@ -79,7 +79,7 @@ test("QR controller uses the current SePay account and rechecks payment after ac
   let reads = 0; let accounts = 0;
   const ready = adminOrderQrSnapshot(order(), now);
   const controller = new CommerceController({ adminOrderPaymentQr: async () => (++reads === 1 ? ready : { ...ready, qrState: "PAID" }) } as any,
-    {} as any, {} as any, {} as any, { getPublicQrSettings: async () => { accounts++; return { enabled: true, bankCode: "MB", accountNumber: "test" }; } } as any, {} as any, {} as any, {} as any, {} as any);
+    {} as any, {} as any, {} as any, { getPublicQrSettings: async () => { accounts++; return { enabled: true, bankCode: "MB", accountNumber: "test" }; } } as any, {} as any, {} as any, {} as any, {} as any, {} as never);
   const result = await controller.adminOrderPaymentQr("order-1");
   assert.equal(accounts, 1); assert.equal(reads, 2);
   assert.equal(result.qrState, "PAID"); assert.equal(result.bankQr, null);
@@ -88,7 +88,7 @@ test("QR controller uses the current SePay account and rechecks payment after ac
 test("QR controller never loads a bank account for an expired order", async () => {
   const expired = adminOrderQrSnapshot(order(), new Date(now.getTime() + 900_000));
   const controller = new CommerceController({ adminOrderPaymentQr: async () => expired } as any,
-    {} as any, {} as any, {} as any, { getPublicQrSettings: async () => { throw new Error("must not fetch"); } } as any, {} as any, {} as any, {} as any, {} as any);
+    {} as any, {} as any, {} as any, { getPublicQrSettings: async () => { throw new Error("must not fetch"); } } as any, {} as any, {} as any, {} as any, {} as any, {} as never);
   assert.equal((await controller.adminOrderPaymentQr("order-1")).bankQr, null);
 });
 

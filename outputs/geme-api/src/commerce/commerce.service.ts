@@ -228,6 +228,10 @@ export class CommerceService implements OnModuleInit, OnModuleDestroy {
     return this.catalogReads.storefrontCatalogPage(query, () => this.storefrontSalesOverview());
   }
 
+  async homeBestSellers() {
+    return this.catalogReads.homeBestSellers(() => this.storefrontSalesOverview());
+  }
+
   async createCategory(input: Input) {
     const category = await this.catalogManagement.createCategory(input);
     this.publishCatalogChange("category", "created", category.id);

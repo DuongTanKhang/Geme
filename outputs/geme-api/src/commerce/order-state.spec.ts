@@ -1,6 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { canTransitionOrder, isOrderStateTerminal } from "./order-state.js";
+import { isReturnEligible } from "../operations/return-eligibility.js";
+
+test("return eligibility requires a delivered order within the inclusive 24-hour window", () => {
+  const now = Date.UTC(2026, 11, 15, 12);
+  const delivered = (age: number) => ({ status: "DELIVERED", deliveredAt: new Date(now - age) });
+  assert.equal(isReturnEligible(delivered(60_000), now), true);
+  assert.equal(isReturnEligible(delivered(86_400_000), now), true);
+  assert.equal(isReturnEligible(delivered(86_400_001), now), false);
+  assert.equal(isReturnEligible(delivered(-1), now), false);
+  assert.equal(isReturnEligible({ status: "DELIVERED", deliveredAt: null }, now), false);
+  assert.equal(isReturnEligible({ status: "PROCESSING", deliveredAt: new Date(now) }, now), false);
+  assert.equal(isReturnEligible({ status: "SHIPPING", carrierShipmentStatus: "DELIVERED", deliveredAt: new Date(now) }, now), true);
+});
 
 test("order state machine permits forward progress, cancellation before dispatch, and idempotent repeats", () => {
   assert.equal(canTransitionOrder("PENDING_PAYMENT", "PENDING_CONFIRMATION"), true);

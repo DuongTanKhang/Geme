@@ -200,7 +200,10 @@ export class CatalogReadService {
     const categoryMatches = (product: typeof rows[number], scope: Set<string>) => !scope.size || Boolean(product.categoryId && scope.has(product.categoryId));
     const categoryOptions = categories
       .filter((category) => category.kind === kind && category.status === "ACTIVE" && category.usage === "PRODUCT_CATEGORY" && category.level > 1)
-      .map((category) => ({ id: category.id, count: rows.filter((product) => categoryMatches(product, descendants([category.id]))).length }))
+      .map((category) => {
+        const scope = descendants([category.id]);
+        return { id: category.id, count: rows.filter((product) => categoryMatches(product, scope)).length };
+      })
       .filter((facet) => facet.count > 0);
     const facetRows = rows.filter((product) => categoryMatches(product, categoryScope));
     const stoneCounts = new Map<string, number>();
@@ -261,10 +264,34 @@ export class CatalogReadService {
     const total = filtered.length;
     const pageRows = filtered.slice((page - 1) * pageSize, page * pageSize);
     const pageIds = pageRows.map((product) => product.id);
-    const detailed = pageIds.length ? await this.prisma.product.findMany({ where: { id: { in: pageIds } }, select: selectStorefrontListing }) : [];
+    const detailed = pageIds.length ? await this.prisma.product.findMany({ where: { id: { in: pageIds }, status: "ACTIVE", AND: [visibility] }, select: selectStorefrontListing }) : [];
     const detailedById = new Map(detailed.map((product) => [product.id, product]));
     const orderedDetails = pageIds.map((id) => detailedById.get(id)).filter(Boolean);
     return { products: await this.mapStorefrontProductsWithOfflineReserve(orderedDetails), total, page, pageSize, facets };
+  }
+
+  async homeBestSellers(loadSalesOverview: () => Promise<{ products: Array<{ sku: string; sold: number }> }>) {
+    const visibility = await this.storefrontProductVisibilityWhere();
+    const { products: sales } = await loadSalesOverview();
+    const sold = new Map(sales.filter((item) => item.sold > 0).map((item) => [item.sku, item.sold]));
+    const [purchased, featured] = await Promise.all([
+      sold.size ? this.prisma.product.findMany({
+        where: { status: "ACTIVE", sku: { in: [...sold.keys()] }, AND: [visibility] },
+        select: { id: true, sku: true }, orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+      }) : Promise.resolve([] as Array<{ id: string; sku: string }>),
+      this.prisma.product.findMany({
+        where: { status: "ACTIVE", isFeatured: true, AND: [visibility] },
+        select: { id: true }, orderBy: [{ isNew: "desc" }, { createdAt: "desc" }, { id: "asc" }], take: 8,
+      }),
+    ]);
+    purchased.sort((a, b) => (sold.get(b.sku) || 0) - (sold.get(a.sku) || 0));
+    const ids = [...new Set([...purchased.map((item) => item.id), ...featured.map((item) => item.id)])].slice(0, 8);
+    if (!ids.length) return [];
+    const details = await this.prisma.product.findMany({
+      where: { id: { in: ids }, status: "ACTIVE", AND: [visibility] }, select: selectStorefrontListing,
+    });
+    const byId = new Map(details.map((item) => [item.id, item]));
+    return this.mapStorefrontProductsWithOfflineReserve(ids.flatMap((id) => byId.has(id) ? [byId.get(id)!] : []));
   }
 
   async products(query: Record<string, string>) {

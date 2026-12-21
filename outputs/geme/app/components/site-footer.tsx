@@ -38,9 +38,7 @@ export async function SiteFooter({ variant = "default" }: { variant?: "default" 
   const footer = { ...defaults, ...publicFooter } as typeof defaults & Record<string, unknown>;
   const aboutLinks = links(saved.aboutLinks, []);
   const supportLinks = links(saved.supportLinks, []);
-  const socialLinks = variant === "contact"
-    ? links(saved.socialLinks, []).filter((item) => /^https?:\/\//i.test(item.href))
-    : links(saved.socialLinks, []);
+  const socialLinks = links(saved.socialLinks, []).filter((item) => /^https?:\/\//i.test(item.href));
   const paymentMethods = Array.isArray(saved.paymentMethods) ? saved.paymentMethods.map(String) : [];
   const background = String(saved.backgroundImageUrl || "");
 

@@ -91,7 +91,7 @@ test("publishing a complete bangle succeeds, while invalid legacy variants repor
   });
   await assert.rejects(
     () => incomplete.service.updateProductPublication("product-1", "ACTIVE", { id: "admin-1" }, "Kiểm tra dữ liệu cũ"),
-    (error: unknown) => error instanceof BadRequestException && /NSBAMQ01OLD/.test(error.message) && /dáng/.test(error.message) && /chất lượng/.test(error.message) && /size/.test(error.message),
+    (error: unknown) => error instanceof BadRequestException && /NSBAMQ01OLD/.test(error.message) && /mã chất lượng/.test(error.message) && /size/.test(error.message),
   );
   assert.deepEqual(incomplete.updatePayloads, []);
 
@@ -197,7 +197,7 @@ test("new-product badge endpoint accepts only a boolean and requires catalog.pub
     if (!allowed) throw new ForbiddenException("Permission denied");
   } };
   const commerce = { updateProductNewLabel: async (_id: string, isNew: boolean) => ({ isNew }) };
-  const controller = new CommerceController(commerce as any, {} as any, permissions as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any);
+  const controller = new CommerceController(commerce as any, {} as any, permissions as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as never);
   const request = { adminIdentity: { id: "admin-1" } };
 
   assert.deepEqual(await controller.updateProductNewLabel(request as any, "product-1", { isNew: true }), { isNew: true });
@@ -214,7 +214,7 @@ test("publication endpoint requires publish permission and accepts only status p
     if (!allowed) throw new ForbiddenException("Permission denied");
   } };
   const commerce = { updateProductPublication: async (_id: string, status: string, _actor: unknown, reason: string) => ({ status, reason }) };
-  const controller = new CommerceController(commerce as any, {} as any, permissions as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any);
+  const controller = new CommerceController(commerce as any, {} as any, permissions as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as any, {} as never);
   const request = { adminIdentity: { id: "admin-1" } };
 
   assert.deepEqual(await controller.updateProductPublication(request as any, "product-1", { status: "HIDDEN", reason: "Ẩn sản phẩm cũ" }), { status: "HIDDEN", reason: "Ẩn sản phẩm cũ" });

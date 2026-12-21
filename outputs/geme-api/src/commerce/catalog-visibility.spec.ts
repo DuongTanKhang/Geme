@@ -25,3 +25,34 @@ test("hidden category and descendants are excluded from storefront lists and det
   }
   assert.deepEqual((await catalog.categories(true)).map(c => c.id), ["other"]);
 });
+
+test("public list, sitemap and direct detail always require the official ACTIVE status", async () => {
+  const queries: any[] = [];
+  const prisma = {
+    category: { findMany: async () => [] },
+    siteSetting: { findUnique: async () => null },
+    product: {
+      findMany: async (query: any) => { queries.push(query); return []; },
+      findFirst: async (query: any) => { queries.push(query); return null; },
+    },
+  };
+  const catalog = new CatalogReadService(prisma as never);
+  await catalog.products({ view: "sitemap" });
+  await catalog.products({ search: "SKU-TEST" });
+  await assert.rejects(() => catalog.product("draft-or-hidden"), NotFoundException);
+  for (const query of queries) assert.equal(query.where.status, "ACTIVE");
+});
+
+test("home recommendations do not fall back to newest products without sales or a featured flag", async () => {
+  const queries: any[] = [];
+  const prisma = {
+    category: { findMany: async () => [] },
+    product: { findMany: async (query: any) => { queries.push(query); return []; } },
+  };
+  const catalog = new CatalogReadService(prisma as never);
+  assert.deepEqual(await catalog.homeBestSellers(async () => ({ products: [] })), []);
+  assert.equal(queries.length, 1);
+  assert.equal(queries[0].where.status, "ACTIVE");
+  assert.equal(queries[0].where.isFeatured, true);
+  assert.equal(queries[0].take, 8);
+});

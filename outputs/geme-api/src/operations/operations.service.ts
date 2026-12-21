@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { LoyaltyService } from "../loyalty/loyalty.service.js";
 import type { AdminIdentity } from "../admin-auth/admin-auth.service.js";
+import { isReturnEligible } from "./return-eligibility.js";
 
 type Row = Record<string, any>;
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -169,7 +170,7 @@ export class OperationsService {
       await tx.$queryRaw`SELECT "id" FROM "orders" WHERE "id" = ${orderId}::uuid FOR UPDATE`;
       const order = await tx.order.findUnique({ where: { id: orderId }, include: { items: true, payments: true } });
       if (!order) throw new NotFoundException("Không tìm thấy đơn hàng.");
-      if ((order.status !== "DELIVERED" && order.carrierShipmentStatus !== "DELIVERED") || !order.deliveredAt || Date.now() - order.deliveredAt.getTime() > 24 * 60 * 60_000 || order.deliveredAt.getTime() > Date.now()) {
+      if (!isReturnEligible(order)) {
         throw new BadRequestException("Chỉ tiếp nhận yêu cầu trong vòng 24 giờ kể từ lúc đơn được xác nhận giao thành công.");
       }
       const selected = order.items.filter((item: Row) => quantities.has(item.id));

@@ -598,6 +598,11 @@ export async function getStoreSalesOverview() {
   };
 }
 
+export async function getStoreHomeBestSellers() {
+  const result = await readApi<any[]>("/catalog/home-featured", { revalidateSeconds: 30, cacheTag: "store-sales" });
+  return { products: (result.data ?? []).map(asStoreProduct), connected: result.connected };
+}
+
 export function getStoreSoldQuantity(sku: string, sales: StoreSalesProduct[]) {
   return sales.find((item) => item.sku === sku)?.sold ?? 0;
 }

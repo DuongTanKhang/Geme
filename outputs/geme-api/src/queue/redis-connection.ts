@@ -3,7 +3,8 @@
  * Keep this outside feature modules so disabling one queue does not break others.
  */
 export function redisConnectionOptions(worker = false) {
-  const configuredUrl = process.env.REDIS_URL || "redis://127.0.0.1:6379/2";
+  // Tests without an explicitly supplied Redis must never touch a developer's queue.
+  const configuredUrl = process.env.REDIS_URL || (process.env.NODE_ENV === "test" ? "redis://127.0.0.1:1/15" : "redis://127.0.0.1:6379/2");
   let url: URL;
   try {
     url = new URL(configuredUrl);

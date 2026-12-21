@@ -44,6 +44,8 @@ jobs:
       - run: pnpm db:generate
       - run: pnpm build
       - run: pnpm test
+      - run: pnpm exec tsx --test src/commerce/catalog-visibility.spec.ts
+      - run: pnpm exec tsx --test src/queue/redis-connection.spec.ts
       - run: pnpm test:security
         env:
           REDIS_URL: redis://127.0.0.1:6379/15
@@ -145,6 +147,52 @@ jobs:
       - run: pnpm test:commerce
       - run: pnpm test:registration-policy
       - run: node --experimental-strip-types --test ../../scripts/security-csp.test.mjs
+
+  storefront-e2e:
+    name: Storefront smoke with isolated PostgreSQL
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: geme
+          POSTGRES_PASSWORD: geme
+          POSTGRES_DB: geme_e2e_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U geme -d geme_e2e_ci"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://geme:geme@127.0.0.1:5432/geme_e2e_ci
+      RUN_POSTGRES_INTEGRATION_TESTS: "1"
+      GEME_SITE_URL: https://geme.vn
+      GEME_API_BASE_URL: http://127.0.0.1:4400/api/v1
+      NEXT_PUBLIC_API_BASE_URL: /api/v1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.25.0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: pnpm install --frozen-lockfile
+        working-directory: outputs/geme-api
+      - run: pnpm db:generate && pnpm exec prisma migrate deploy && pnpm build
+        working-directory: outputs/geme-api
+      - run: pnpm install --frozen-lockfile
+        working-directory: outputs/geme
+      - run: pnpm exec playwright install --with-deps chromium
+        working-directory: outputs/geme
+      - run: pnpm build && pnpm test:e2e
+        working-directory: outputs/geme
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: storefront-playwright-results
+          path: outputs/geme/test-results
+          retention-days: 7
 
   media-worker:
     name: Public media Worker tests
