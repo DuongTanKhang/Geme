@@ -219,7 +219,7 @@ function ShopCategoryLink({ category, root, categories, byId, onNavigate, ancest
     .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name, "vi"));
   const open = hovered || expanded;
   return <div className="shop-category-branch"
-    onMouseEnter={() => { if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) setHovered(true); }}
+    onMouseEnter={() => { if (window.matchMedia("(min-width: 1024px) and (hover: hover) and (pointer: fine)").matches) setHovered(true); }}
     onMouseLeave={() => setHovered(false)}
     onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { setExpanded(false); setHovered(false); } }}>
     <div className="shop-category-row">
@@ -227,7 +227,7 @@ function ShopCategoryLink({ category, root, categories, byId, onNavigate, ancest
         {category.imageUrl && <img src={category.imageUrl} alt="" loading="lazy"/>}<span>{category.name}</span>
       </a>
       {children.length > 0 && <button type="button" className="shop-category-toggle" aria-label={`Danh mục con của ${category.name}`}
-        aria-expanded={open} onClick={() => { setHovered(false); setExpanded(!open); }}><span aria-hidden="true">{open ? "−" : "+"}</span></button>}
+        aria-expanded={open} onClick={(event) => { event.stopPropagation(); setHovered(false); setExpanded(previous => !previous); }}><span aria-hidden="true">{open ? "−" : "+"}</span></button>}
     </div>
     {children.length > 0 && open && <div className="shop-category-children">
       {children.map((child) => <ShopCategoryLink key={child.id} category={child} root={root} categories={categories}
@@ -342,6 +342,19 @@ export function SiteHeader({ searchPlaceholder = "Tìm kiếm sản phẩm...", 
   const [accountAvatarUrl, setAccountAvatarUrl] = useState("");
   const [accountName, setAccountName] = useState("");
   const menuCloseTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const shopPinned = useRef(false);
+  const headerRef = useRef<HTMLElement>(null);
+
+  useEffect(() => {
+    const outside = (event: PointerEvent) => {
+      if (!headerRef.current?.contains(event.target as Node)) {
+        shopPinned.current = false;
+        setShopMenuOpen(false);
+      }
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => document.removeEventListener("pointerdown", outside);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -470,23 +483,24 @@ export function SiteHeader({ searchPlaceholder = "Tìm kiếm sản phẩm...", 
   };
   const closeMenuSoon = () => {
     cancelMenuClose();
-    menuCloseTimer.current = setTimeout(() => setShopMenuOpen(false), 220);
+    menuCloseTimer.current = setTimeout(() => { if (!shopPinned.current) setShopMenuOpen(false); }, 220);
   };
   const openMenu = (open: boolean) => {
     cancelMenuClose();
+    if (!open) shopPinned.current = false;
     setShopMenuOpen(open);
   };
 
   const onHeaderBlur = (event: FocusEvent<HTMLElement>) => {
-    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setShopMenuOpen(false);
+    if (!event.currentTarget.contains(event.relatedTarget as Node | null)) { shopPinned.current = false; setShopMenuOpen(false); }
   };
-  const closeNavigation = () => { setShopMenuOpen(false); setMobileOpen(false); };
+  const closeNavigation = () => { shopPinned.current = false; setShopMenuOpen(false); setMobileOpen(false); };
 
-  return <header className="site-header" onMouseEnter={cancelMenuClose} onMouseLeave={() => { if (!mobileOpen) closeMenuSoon(); }} onBlur={onHeaderBlur} onKeyDown={(event) => { if (event.key === "Escape") { cancelMenuClose(); setShopMenuOpen(false); setMobileOpen(false); } }}>
+  return <header ref={headerRef} className="site-header" onMouseEnter={cancelMenuClose} onMouseLeave={() => { if (!mobileOpen) closeMenuSoon(); }} onBlur={onHeaderBlur} onKeyDown={(event) => { if (event.key === "Escape") { cancelMenuClose(); shopPinned.current = false; setShopMenuOpen(false); setMobileOpen(false); } }}>
     <div className="header-main">
       <button className={`mobile-menu${mobileOpen ? " is-open" : ""}`} type="button" aria-label={mobileOpen ? "Đóng menu" : "Mở menu"} aria-expanded={mobileOpen} aria-controls="geme-mobile-nav" onClick={() => { setMobileOpen((open) => !open); setShopMenuOpen(false); }}><span></span><span></span></button>
       <nav className="header-left-nav" aria-label="Danh mục mua sắm">
-        <button className={`header-nav-link header-shop-trigger${shopMenuOpen ? " is-active" : ""}`} type="button" aria-expanded={shopMenuOpen} aria-controls="geme-shop-menu" onMouseEnter={() => openMenu(true)} onFocus={() => openMenu(true)} onClick={() => { cancelMenuClose(); setShopMenuOpen((open) => !open); }}>SHOP</button>
+        <button className={`header-nav-link header-shop-trigger${shopMenuOpen ? " is-active" : ""}`} type="button" aria-expanded={shopMenuOpen} aria-controls="geme-shop-menu" onMouseEnter={() => { if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) openMenu(true); }} onClick={() => { cancelMenuClose(); shopPinned.current = !shopPinned.current; setShopMenuOpen(shopPinned.current); }}>SHOP</button>
         <a className={`header-nav-link${activePage === "new-arrivals" ? " is-current" : ""}`} href="/new-arrivals" aria-current={activePage === "new-arrivals" ? "page" : undefined} onMouseEnter={() => openMenu(false)} onFocus={() => openMenu(false)} onClick={closeNavigation}>NEW ARRIVALS</a>
         <span className="header-nav-link header-nav-placeholder" aria-disabled="true" title="Sắp ra mắt">COLLECTIONS</span>
         <span className="header-nav-link header-nav-placeholder" aria-disabled="true" title="Sắp ra mắt">FEEDBACK</span>

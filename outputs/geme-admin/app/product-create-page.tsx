@@ -1,5 +1,7 @@
 "use client";
 
+import { JewelryDimensions } from "./jewelry-dimensions";
+
 import { useEffect, useMemo, useState } from "react";
 import type { AdminProduct, ProductPriceVariant } from "./products-workspace";
 import type { AdminCategory } from "./categories-workspace";
@@ -582,7 +584,7 @@ export default function ProductCreatePage({ products, categories: categoryRecord
 
             <section className="create-card">
               <h2>Vận chuyển</h2>
-              <div className="create-field-row"><label className="create-field"><span>Khối lượng (gram)</span><div className="create-unit-field"><input aria-label="Khối lượng (gram)" type="number" min="0" step="0.01" value={product.weightGrams ?? ""} onChange={(event) => update("weightGrams", event.target.value === "" ? undefined : Number(event.target.value))}/><i>g</i></div></label><div className="create-field"><span>Kích thước (dài × rộng × cao, cm)</span><div className="create-dimensions"><input aria-label="Dài (cm)" type="number" min="0" step="0.01" placeholder="D" value={product.lengthCm ?? ""} onChange={(event) => update("lengthCm", event.target.value === "" ? undefined : Number(event.target.value))}/><b>×</b><input aria-label="Rộng (cm)" type="number" min="0" step="0.01" placeholder="R" value={product.widthCm ?? ""} onChange={(event) => update("widthCm", event.target.value === "" ? undefined : Number(event.target.value))}/><b>×</b><input aria-label="Cao (cm)" type="number" min="0" step="0.01" placeholder="C" value={product.heightCm ?? ""} onChange={(event) => update("heightCm", event.target.value === "" ? undefined : Number(event.target.value))}/></div></div></div>
+              <div className="create-field-row"><label className="create-field"><span>Khối lượng (gram)</span><div className="create-unit-field"><input aria-label="Khối lượng (gram)" type="number" min="0" step="0.01" value={product.weightGrams ?? ""} onChange={(event) => update("weightGrams", event.target.value === "" ? undefined : Number(event.target.value))}/><i>g</i></div></label>{product.productType === "Trang sức" ? <JewelryDimensions widthCm={product.widthCm} lengthCm={product.lengthCm} onChange={update} compact/> : <div className="create-field"><span>Kích thước (dài × rộng × cao, cm)</span><div className="create-dimensions"><input aria-label="Dài (cm)" type="number" min="0" step="0.01" placeholder="D" value={product.lengthCm ?? ""} onChange={(event) => update("lengthCm", event.target.value === "" ? undefined : Number(event.target.value))}/><b>×</b><input aria-label="Rộng (cm)" type="number" min="0" step="0.01" placeholder="R" value={product.widthCm ?? ""} onChange={(event) => update("widthCm", event.target.value === "" ? undefined : Number(event.target.value))}/><b>×</b><input aria-label="Cao (cm)" type="number" min="0" step="0.01" placeholder="C" value={product.heightCm ?? ""} onChange={(event) => update("heightCm", event.target.value === "" ? undefined : Number(event.target.value))}/></div></div>}</div>
             </section>
 
             <section className="create-card">

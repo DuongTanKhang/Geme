@@ -1,6 +1,6 @@
 import type { MetadataRoute } from "next";
 import { getStoreSitemapBlogPosts, getStoreSitemapProducts, requireStoreApi } from "./lib/store-api.ts";
-import { absoluteSiteUrl, validDate } from "./lib/seo.ts";
+import { buildStoreSitemap } from "./lib/sitemap-entries.ts";
 
 export const dynamic = "force-dynamic";
 const PAGE_SIZE = 500;
@@ -30,19 +30,5 @@ async function allPublishedArticles() {
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const [products, posts] = await Promise.all([allPublicProducts(), allPublishedArticles()]);
-  const staticPaths = ["/", "/san-pham", "/da-quy", "/new-arrivals", "/blog", "/ve-geme", "/lien-he"];
-  const entries: MetadataRoute.Sitemap = staticPaths.map((path) => ({ url: absoluteSiteUrl(path) }));
-
-  for (const product of products) {
-    if (!product.slug) continue;
-    entries.push({ url: absoluteSiteUrl(`/san-pham/${encodeURIComponent(product.slug)}`), lastModified: validDate(product.updatedAt || product.createdAt) });
-  }
-  for (const post of posts) {
-    if (!post.slug) continue;
-    entries.push({ url: absoluteSiteUrl(`/blog/${encodeURIComponent(post.slug)}`), lastModified: validDate(post.updatedAt || post.publishedAt || post.createdAt) });
-  }
-
-  const unique = new Map(entries.map((entry) => [entry.url, entry]));
-  if (unique.size > MAX_URLS_PER_SITEMAP) throw new Error("Sitemap GEME vượt giới hạn 50.000 URL; hãy tách sitemap theo loại nội dung.");
-  return [...unique.values()];
+  return buildStoreSitemap(products, posts);
 }

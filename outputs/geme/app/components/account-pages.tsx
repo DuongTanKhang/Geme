@@ -165,7 +165,7 @@ function EyeIcon({ hidden }: { hidden: boolean }) {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{hidden ? <><path d="M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8" /><path d="M9.9 5.2A10.8 10.8 0 0 1 12 5c5 0 8.7 4.5 9.5 6-.4.8-1.3 2.1-2.7 3.3M6.2 6.2C4.1 7.5 2.8 9.7 2.5 11c.8 1.5 4.5 6 9.5 6 1 0 2-.2 2.8-.5" /></> : <><path d="M2.5 12s3.2-6 9.5-6 9.5 6 9.5 6-3.2 6-9.5 6-9.5-6-9.5-6Z" /><circle cx="12" cy="12" r="2.6" /></>}</svg>;
 }
 
-export function AuthPage({ mode, bannerImage, privacyPolicy }: { mode: AccountMode; bannerImage: string; privacyPolicy?: RegistrationPrivacyPolicy | null }) {
+export function AuthPage({ mode, bannerImage, privacyPolicy, termsPublished = false }: { mode: AccountMode; bannerImage: string; privacyPolicy?: RegistrationPrivacyPolicy | null; termsPublished?: boolean }) {
   const isRegister = mode === "register";
   const [showPassword, setShowPassword] = useState(false);
   const [showPrivacyPolicy, setShowPrivacyPolicy] = useState(false);
@@ -546,7 +546,14 @@ export function AuthPage({ mode, bannerImage, privacyPolicy }: { mode: AccountMo
           {isRegister && <label>Xác nhận mật khẩu<input name="confirm-password" autoComplete="new-password" type={showPassword ? "text" : "password"} placeholder="Nhập lại mật khẩu" minLength={10} maxLength={128} required /></label>}
           {!isRegister && <div className="auth-form-options"><label className="auth-checkbox"><input type="checkbox" name="remember" /> Ghi nhớ đăng nhập</label><button type="button" className="text-button" onClick={startPasswordReset}>Quên mật khẩu?</button></div>}
           {isRegister && <div className="auth-consent-row"><input id="privacy-consent" name="privacy-consent" type="checkbox" required disabled={!canRegisterWithPrivacyPolicy(privacyPolicy)} /><label htmlFor="privacy-consent">Tôi đã đọc và đồng ý với</label><button className="auth-policy-link" type="button" onClick={() => setShowPrivacyPolicy(true)} disabled={!canRegisterWithPrivacyPolicy(privacyPolicy)}>{privacyPolicy?.title || "Chính sách bảo mật"}</button><span>.</span></div>}
-          {isRegister && <div className="auth-consent-row"><input id="google-ads-consent" name="google-ads-consent" type="checkbox" /><label htmlFor="google-ads-consent">Tôi tự nguyện đồng ý để GEME chia sẻ email đã băm với Google nhằm cá nhân hóa quảng cáo. Tôi có thể rút đồng ý trong tài khoản bất cứ lúc nào.</label></div>}
+          {isRegister && termsPublished && <p className="auth-field-help"><a href="/chinh-sach/dieu-khoan-su-dung" target="_blank" rel="noreferrer">Xem Điều khoản sử dụng GEME ↗</a></p>}
+          {isRegister && <div className="auth-consent-row auth-consent-row--google">
+            <input id="google-ads-consent" name="google-ads-consent" type="checkbox" aria-describedby="google-ads-consent-help" />
+            <div className="auth-consent-row__copy">
+              <label htmlFor="google-ads-consent">Cho phép GEME chia sẻ email ở dạng đã băm với Google để cá nhân hóa quảng cáo.</label>
+              <p id="google-ads-consent-help">Không bắt buộc. Bạn có thể tắt tùy chọn này bất cứ lúc nào trong cài đặt tài khoản.</p>
+            </div>
+          </div>}
           {isRegister && !canRegisterWithPrivacyPolicy(privacyPolicy) && <p className="auth-policy-unavailable">Chính sách bảo mật đang được GEME hoàn thiện hoặc chưa tải được. Đăng ký sẽ mở lại khi chính sách được công bố.</p>}
           <button className="auth-submit" type="submit" disabled={busy}>{busy ? "ĐANG XỬ LÝ..." : isRegister ? "TẠO TÀI KHOẢN" : "ĐĂNG NHẬP"}</button>
           {message && <div className={`auth-feedback${submitted ? " is-success" : ""}`} role="status">{message}{submitted && <a href="/dang-nhap">Đến trang đăng nhập →</a>}</div>}

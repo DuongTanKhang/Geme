@@ -1,15 +1,19 @@
 import Image from "next/image";
 import type { Metadata } from "next";
-import { ProductGrid } from "./components/product-grid";
-import { StoreProductGrid } from "./components/store-product-grid";
+import { Suspense } from "react";
+import { HomeRailProducts } from "./components/home-rail-products";
+import { HomeSuggested } from "./components/home-suggested";
+import { HomeGemstoneDiscovery, HomeJournal, HomeQuickCategories, HomeShopByBudget } from "./components/home-experience";
+import { HomeMotion } from "./components/home-motion";
 import { SiteHeader } from "./components/site-header";
 import { SiteFooter } from "./components/site-footer";
+import { StructuredData } from "./components/structured-data";
+import { createSiteStructuredData } from "./lib/site-schema";
 import {
   getStoreBanner,
   getStoreFacets,
-  getStoreProducts,
+  getStoreHomeRail,
   getStorePromotions,
-  getStoreHomeBestSellers,
   getStoreSiteSettings,
   type StoreCategory,
   type StoreMaterial,
@@ -35,42 +39,6 @@ function Icon({ name, className = "" }: { name: "heart" | "user" | "bag" | "sear
   return <svg {...common}><path d="M4 12h15m-6-6 6 6-6 6" /></svg>;
 }
 
-const localGemstoneImages: Record<string, string> = {
-  "thach-anh-tim": "/assets/gemstone-quartz-thumb.jpg",
-  moonstone: "/assets/gemstone-moonstone-thumb.jpg",
-  "ngoc-bich": "/assets/gemstone-jadeite-thumb.jpg",
-  opal: "/assets/gemstone-opal-thumb.jpg",
-  ruby: "/assets/gemstone-ruby-thumb.jpg",
-  tourmaline: "/assets/gemstone-tourmaline-thumb.jpg",
-  peridot: "/assets/gemstone-peridot-thumb.jpg",
-  aquamarine: "/assets/gemstone-aquamarine-thumb.jpg",
-  topaz: "/assets/gem-4-crisp.jpg",
-};
-const localGemstoneImageSizes: Record<string, [number, number]> = {
-  "thach-anh-tim": [112, 112], moonstone: [112, 112], "ngoc-bich": [112, 112], opal: [112, 112],
-  ruby: [112, 112], tourmaline: [112, 112], peridot: [112, 112], aquamarine: [112, 112], topaz: [84, 96],
-};
-
-type GemstoneLink = { id: string; name: string; slug: string; image: string; sortOrder: number };
-
-function makeGemstoneLinks(categories: StoreCategory[], materials: StoreMaterial[]): GemstoneLink[] {
-  const options: GemstoneLink[] = [
-    ...materials
-      .filter((item) => item.scope === "GEMSTONE" && item.kind === "STONE" && item.active)
-      .map((item) => ({ id: item.id, name: item.name, slug: item.slug, image: item.imageUrl || localGemstoneImages[item.slug] || "", sortOrder: item.sortOrder })),
-    ...categories
-      .filter((item) => item.kind === "GEMSTONE" && item.usage === "GEMSTONE_TYPE" && item.status === "ACTIVE")
-      .map((item) => ({ id: item.id, name: item.name, slug: item.slug, image: item.bannerUrl || localGemstoneImages[item.slug] || "", sortOrder: item.sortOrder })),
-  ];
-  const unique = new Map<string, GemstoneLink>();
-  for (const option of options) {
-    const current = unique.get(option.slug);
-    if (!current) unique.set(option.slug, option);
-    else if (!current.image && option.image) unique.set(option.slug, option);
-  }
-  return [...unique.values()].sort((a, b) => a.sortOrder - b.sortOrder || a.name.localeCompare(b.name, "vi"));
-}
-
 function BrandStrip() {
   return <div className="home-brand-strip" aria-label="Natural Gemstones / Silver Jewelry / GEME">
     <span>NATURAL GEMSTONES&nbsp; / &nbsp;SILVER JEWELRY&nbsp; / &nbsp;GEME</span>
@@ -82,11 +50,11 @@ function CategoryTiles({ images, jewelryHref }: { images: [string, string]; jewe
     <h2 id="home-style-title">Chọn theo phong cách</h2>
     <div className="home-style-grid">
       <a className="home-style-card" href={jewelryHref}>
-        <span className="home-style-photo"><Image src={images[0]} alt="Trang sức bạc GEME" fill sizes="(max-width: 760px) 100vw, 50vw" /></span>
+        <span className="home-style-photo" data-geme-reveal><Image src={images[0]} alt="Trang sức bạc GEME" fill sizes="(max-width: 760px) 100vw, 50vw" /></span>
         <span className="home-style-caption">Trang sức bạc <Icon name="arrow" /></span>
       </a>
       <a className="home-style-card" href="/da-quy">
-        <span className="home-style-photo"><Image src={images[1]} alt="Đá quý tự nhiên GEME" fill sizes="(max-width: 760px) 100vw, 50vw" /></span>
+        <span className="home-style-photo" data-geme-reveal><Image src={images[1]} alt="Đá quý tự nhiên GEME" fill sizes="(max-width: 760px) 100vw, 50vw" /></span>
         <span className="home-style-caption">Đá quý tự nhiên <Icon name="arrow" /></span>
       </a>
     </div>
@@ -128,36 +96,35 @@ function HomeLifestyle({ categories, images }: { categories: StoreCategory[]; im
     <h2 id="home-lifestyle-title">GEME trên bạn</h2>
     <div className="home-lifestyle-grid">
       {lifestyleTiles.map((tile, index) => <a className="home-lifestyle-card" href={categoryHref(categories, tile.match, fallbackHref)} key={tile.name}>
-        <span className="home-lifestyle-photo"><img src={images[index] || tile.image} alt={tile.alt} loading="lazy" decoding="async" style={{ objectPosition: tile.position }} /></span>
+        <span className="home-lifestyle-photo" data-geme-reveal><img src={images[index] || tile.image} alt={tile.alt} loading="lazy" decoding="async" style={{ objectPosition: tile.position }} /></span>
         <span className="home-lifestyle-name">{tile.name}</span>
       </a>)}
     </div>
   </section>;
 }
 
-function Gemstones({ items, connected }: { items: GemstoneLink[]; connected: boolean }) {
-  return <section className="home-gemstones content-width" id="da-quy">
-    <div className="section-heading gemstone-heading"><div><span className="eyebrow">KHÁM PHÁ ĐÁ QUÝ</span><h2>Tìm viên đá của bạn</h2></div><a href="/da-quy">Xem tất cả <Icon name="arrow" /></a></div>
-    {items.length ? <div className="home-gemstone-list">
-      {items.slice(0, 6).map((item) => <a className="home-gemstone-item" href={"/da-quy?loai=" + encodeURIComponent(item.slug)} key={item.id}>
-        <span className="home-gemstone-photo">{item.image ? <img src={item.image} alt={item.name} width={localGemstoneImageSizes[item.slug]?.[0] || 112} height={localGemstoneImageSizes[item.slug]?.[1] || 112} loading="lazy" decoding="async" /> : <span aria-hidden="true">✧</span>}</span>
-        <span className="home-gemstone-name">{item.name}</span>
-      </a>)}
-    </div> : <p className="home-section-state" role="status">{connected ? "Danh mục đá quý đang được cập nhật." : "Chưa tải được danh mục đá quý. Vui lòng thử lại sau."}</p>}
+function HomeAssurances() {
+  const items = [
+    { title: "Đá quý tự nhiên", text: "Khám phá chất liệu và thông tin sản phẩm.", href: "/da-quy", icon: "diamond" },
+    { title: "Trang sức bạc", text: "Khám phá các thiết kế GEME.", href: "/san-pham", icon: "diamond" },
+    { title: "Chính sách bảo hành", text: "Xem thông tin bảo hành.", href: "/chinh-sach/bao-hanh", icon: "shield" },
+    { title: "Hỗ trợ sau mua", text: "Liên hệ để được hỗ trợ.", href: "/lien-he", icon: "chat" },
+  ] as const;
+  return <section className="home-assurances content-width" aria-label="Đảm bảo mua sắm">
+    {items.map(item => <a key={item.title} href={item.href}><Icon name={item.icon} /><span><strong>{item.title}</strong><small>{item.text}</small></span></a>)}
   </section>;
 }
 
 function Footer() { return <SiteFooter />; }
 
 export default async function Home() {
-  const [newestProducts, featuredResult, promotionsResult, site, facets] = await Promise.all([
-    getStoreProducts({ newOnly: true, limit: 8 }),
-    getStoreHomeBestSellers(),
+  const [newestProducts, homeFavorites, promotionsResult, site, facets] = await Promise.all([
+    getStoreHomeRail("new"),
+    getStoreHomeRail("suggested"),
     getStorePromotions(),
     getStoreSiteSettings(),
     getStoreFacets(),
   ]);
-  const bestSellerProducts = featuredResult.products;
   const storyBanner = getStoreBanner(site.settings, "Trang chủ - Câu chuyện", "/images/home/geme/06-brand-craft.webp");
   const heroBanner = getStoreBanner(site.settings, "Trang chủ - Hero", "/images/home/geme/01-hero-opal.webp");
   const categoryTileImages: [string, string] = [
@@ -176,9 +143,10 @@ export default async function Home() {
     ...facets.categories.filter((item) => item.kind === "GEMSTONE" && item.usage === "GEMSTONE_TYPE" && item.status === "ACTIVE"),
   ].find((item) => /ngọc\s*bích|jadeite/i.test(item.name));
   const jadeHref = jade ? "/da-quy?loai=" + encodeURIComponent(jade.slug) : "/da-quy";
-  const gemstones = makeGemstoneLinks(facets.categories, facets.materials);
 
   return <main className="home-page" id="top">
+    <HomeMotion />
+    <StructuredData value={createSiteStructuredData(site.settings)} />
     <SiteHeader />
     <section className="home-hero" aria-label="GEME — Đá quý tự nhiên. Phong cách riêng.">
       <div className="home-hero-copy">
@@ -189,26 +157,34 @@ export default async function Home() {
       <div className="home-hero-photo"><Image src={heroBanner} alt="Bàn tay cầm mặt dây chuyền Opal GEME trên nền xám." fill sizes="(max-width: 767px) 100vw, 62vw" preload /></div>
     </section>
     <BrandStrip />
+    <HomeQuickCategories categories={facets.categories} />
     <CategoryTiles images={categoryTileImages} jewelryHref={jewelryHref} />
 
     <section className="home-products home-new-products content-width" id="san-pham">
       <div className="section-heading home-section-heading"><div><span className="eyebrow">NEW ARRIVALS</span><h2>Sản phẩm mới nhất</h2></div><a href="/new-arrivals">Xem tất cả <Icon name="arrow" /></a></div>
-      <ProductGrid products={newestProducts.products.slice(0, 8)} promotions={promotionsResult.promotions} connected={newestProducts.connected} />
+      <HomeRailProducts kind="new" initial={newestProducts.data} promotions={promotionsResult.promotions} />
     </section>
 
     <HomeGreenEdit imageHref={jadeHref} images={greenEditImages} />
+    <HomeShopByBudget />
 
-    <section className="home-products home-best-sellers content-width" aria-labelledby="home-featured-title">
-      <div className="section-heading home-section-heading"><h2 id="home-featured-title">Được yêu thích tại GEME</h2><a href="/san-pham?sort=best-selling">Xem tất cả <Icon name="arrow" /></a></div>
-      <StoreProductGrid products={bestSellerProducts} promotions={promotionsResult.promotions} connected={featuredResult.connected} emptyMessage="Chưa có sản phẩm được xếp hạng hoặc chọn giới thiệu." />
-    </section>
+    {homeFavorites.data && (
+      <section className="home-products home-best-sellers content-width" aria-labelledby="home-featured-title">
+        <div className="section-heading home-section-heading">
+          <h2 id="home-featured-title">GEME gợi ý</h2>
+        </div>
+        <HomeSuggested initial={homeFavorites.data} promotions={promotionsResult.promotions} />
+      </section>
+    )}
 
-    <Gemstones items={gemstones} connected={facets.catalogConnected} />
-    <section className="home-story content-width" id="ve-geme">
-      <div className="home-story-copy"><h2>Từ thiên nhiên, qua đôi tay.</h2><a href="/ve-geme">Khám phá câu chuyện GEME <Icon name="arrow" /></a></div>
-      <div className="home-story-photo"><img src={storyBanner} alt="Nghệ nhân kiểm tra chiếc nhẫn Opal trong quá trình chế tác" loading="lazy" decoding="async" /></div>
-    </section>
+    <Suspense fallback={null}><HomeGemstoneDiscovery categories={facets.categories} materials={facets.materials} /></Suspense>
     <HomeLifestyle categories={facets.categories} images={lifestyleImages} />
+    <section className="home-story content-width" id="ve-geme">
+      <div className="home-story-copy"><h2 data-geme-reveal>Từ thiên nhiên, qua đôi tay.</h2><a href="/ve-geme">Khám phá câu chuyện GEME <Icon name="arrow" /></a></div>
+      <div className="home-story-photo" data-geme-reveal><img src={storyBanner} alt="Nghệ nhân kiểm tra chiếc nhẫn Opal trong quá trình chế tác" loading="lazy" decoding="async" /></div>
+    </section>
+    <Suspense fallback={null}><HomeJournal /></Suspense>
+    <HomeAssurances />
     <Footer />
   </main>;
 }

@@ -285,8 +285,8 @@ export function NewArrivalsGrouped({ groups, selectedGroup, categories, stoneGro
         </>}
 
         <div className="new-arrivals-card-area" aria-busy={pending}>
-          {pending ? <div className="new-arrivals-message" role="status">Đang cập nhật danh sách…</div>
-            : !connected ? <div className="new-arrivals-message is-error" role="alert"><p>{errorMessage || "Chưa tải được danh sách sản phẩm. Lỗi kết nối không được xem là danh sách rỗng."}</p><button type="button" onClick={() => router.refresh()}>Thử lại</button></div>
+          {pending && <span className="sr-only" role="status">Đang cập nhật danh sách…</span>}
+          {!connected ? <div className="new-arrivals-message is-error" role="alert"><p>{errorMessage || "Chưa tải được danh sách sản phẩm. Lỗi kết nối không được xem là danh sách rỗng."}</p><button type="button" onClick={() => router.refresh()}>Thử lại</button></div>
               : shownGroups.length === 0 ? <div className="new-arrivals-message" role="status"><p>{activeFilters ? "Không có sản phẩm phù hợp với bộ lọc này." : "Hiện chưa có sản phẩm đang mang nhãn Mới."}</p>{activeFilters && <button type="button" onClick={clearFilters}>Xóa bộ lọc</button>}</div>
                 : shownGroups.map((group, groupIndex) => {
                   const featureGroup = groupIndex === 0 && !activeFilters && !selectedGroup && showFirstPageEditorial;

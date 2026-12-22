@@ -1,6 +1,9 @@
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, GoneException, Injectable, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { Prisma } from "../generated/prisma/client.js";
+import { canBuyHomeProduct, collectHomeCards, HOME_FINAL_RETURN_STATUSES, readHomeRankBatch, readHomeSuggestionBatch, vietnamDayKey } from "./home-favorites.js";
+import { buildHomeSuggestions, HOME_RAIL_PAGE_SIZE, homeRailPage, HomeRailSnapshots, type HomeRailKind, type HomeRailScope } from "./home-rail-snapshots.js";
+import { catalogPageQuery } from "./catalog-page-query.js";
 import {
   includeProduct,
   includeStorefrontProduct,
@@ -15,11 +18,13 @@ type Input = Record<string, any>;
 
 @Injectable()
 export class CatalogReadService {
+  private readonly homeRails = new HomeRailSnapshots();
   private categoryCache: { expiresAt: number; records: any[] } | null = null;
   private categoryLoad: Promise<any[]> | null = null;
   private categoryCacheVersion = 0;
   private readonly productReadCache = new Map<string, { expiresAt: number; records: any[] }>();
   private readonly productReadLoads = new Map<string, Promise<any[]>>();
+  private readonly catalogFacts = new Map<string, { expiresAt: number; value: unknown }>();
   private productReadGeneration = 0;
 
   constructor(private readonly prisma: PrismaService) {}
@@ -28,6 +33,19 @@ export class CatalogReadService {
     this.productReadGeneration += 1;
     this.productReadCache.clear();
     this.productReadLoads.clear();
+    this.catalogFacts.clear();
+  }
+
+  private async cachedCatalogFacts<T>(key: string, load: () => Promise<T>): Promise<T> {
+    const cached = this.catalogFacts.get(key);
+    if (cached && cached.expiresAt > Date.now()) return cached.value as T;
+    const generation = this.productReadGeneration;
+    const value = await load();
+    if (generation === this.productReadGeneration) {
+      this.catalogFacts.set(key, { value, expiresAt: Date.now() + 5_000 });
+      while (this.catalogFacts.size > 80) this.catalogFacts.delete(this.catalogFacts.keys().next().value!);
+    }
+    return value;
   }
 
   invalidateCategoryCache() {
@@ -179,95 +197,121 @@ export class CatalogReadService {
       return found;
     };
     const categoryScope = descendants(categoryIds);
-    const invalidCategoryScope = categoryIds.length > 0 && categoryScope.size === 0;
     const visibility = await this.storefrontProductVisibilityWhere();
-    const rows = await this.cachedPublicProductRead(`storefront-catalog-page:${kind}`, () => this.prisma.product.findMany({
-      where: { kind: kind as any, status: "ACTIVE", AND: [visibility] },
-      select: {
-        id: true, sku: true, name: true, kind: true, categoryId: true,
-        isNew: true, isFeatured: true, isPremiumGemstone: true, price: true, createdAt: true,
-        gemstoneType: { select: { name: true, slug: true } },
-        materialOption: { select: { name: true, slug: true, kind: true } },
-        sphereStoneType: { select: { slug: true } },
-        variants: { select: { sku: true, beadSize: true } },
-      },
-      orderBy: [{ isNew: "desc" }, { createdAt: "desc" }, { id: "asc" }],
-      take: 20_001,
-    }));
-    if (rows.length > 20_000) throw new BadRequestException("Danh mục sản phẩm vượt giới hạn đọc an toàn; hãy chia theo danh mục rồi thử lại.");
-
-    const stonesOf = (product: typeof rows[number]) => [...new Set([product.materialOption?.slug, product.gemstoneType?.slug, product.sphereStoneType?.slug].filter((value): value is string => Boolean(value)))];
-    const categoryMatches = (product: typeof rows[number], scope: Set<string>) => !scope.size || Boolean(product.categoryId && scope.has(product.categoryId));
-    const categoryOptions = categories
-      .filter((category) => category.kind === kind && category.status === "ACTIVE" && category.usage === "PRODUCT_CATEGORY" && category.level > 1)
-      .map((category) => {
-        const scope = descendants([category.id]);
-        return { id: category.id, count: rows.filter((product) => categoryMatches(product, scope)).length };
-      })
-      .filter((facet) => facet.count > 0);
-    const facetRows = rows.filter((product) => categoryMatches(product, categoryScope));
-    const stoneCounts = new Map<string, number>();
-    const sizeCounts = new Map<string, number>();
-    for (const product of facetRows) {
-      for (const slug of stonesOf(product)) stoneCounts.set(slug, (stoneCounts.get(slug) || 0) + 1);
-      if (categoryIds.length > 0) {
-        for (const size of new Set<string>(product.variants.map((variant) => String(variant.beadSize || "").trim()).filter((size) => size.length > 0))) {
-          sizeCounts.set(size, (sizeCounts.get(size) || 0) + 1);
-        }
-      }
+    {
+      const scopes = new Map(categories.filter(c => c.kind === kind && c.usage === "PRODUCT_CATEGORY" && c.level > 1)
+        .map(c => [c.id, descendants([c.id])]));
+      const result = await catalogPageQuery(this.prisma, {
+        base: { kind: kind as any, status: "ACTIVE", AND: [visibility] },
+        categories, scopes, categoryScope, hasCategory: categoryIds.length > 0,
+        kind, stoneSlugs, sizes, priceRange, sort, page, pageSize, facetsOnly: query.facetsOnly === "true", search, visibility, loadSalesOverview,
+        cacheFacts: (load) => this.cachedCatalogFacts(JSON.stringify([kind, categoryIds.length > 0, [...categoryScope].sort(), priceRange]), load),
+      });
+      const details = result.ids.length ? await this.prisma.product.findMany({
+        where: { id: { in: result.ids }, status: "ACTIVE", AND: [visibility] }, select: selectStorefrontListing,
+      }) : [];
+      const byId = new Map(details.map(product => [product.id, product]));
+      return { products: result.ids.length ? await this.mapStorefrontProductsWithOfflineReserve(result.ids.map(id => byId.get(id)).filter(Boolean)) : [],
+        total: result.total, page, pageSize, facets: result.facets };
     }
-    const facets = {
-      categories: categoryOptions,
-      stones: [...stoneCounts].map(([slug, count]) => ({ slug, count })),
-      sizes: [...sizeCounts].map(([size, count]) => ({ size, count })).sort((a, b) => a.size.localeCompare(b.size, "vi", { numeric: true })),
+  }
+
+  async homeRail(query: Record<string, string | undefined>, now = new Date()) {
+    if (query.kind !== "new" && query.kind !== "suggested") throw new BadRequestException("Loại danh sách không hợp lệ.");
+    const kind: HomeRailKind = query.kind;
+    const scope: HomeRailScope = query.scope === undefined || query.scope === "all" ? "all"
+      : query.scope === "JEWELRY" || query.scope === "GEMSTONE" ? query.scope
+      : (() => { throw new BadRequestException("Bộ lọc gợi ý không hợp lệ."); })();
+    if (kind === "new" && scope !== "all") throw new BadRequestException("Bộ lọc không hợp lệ.");
+    const page = Number(query.page || 1);
+    if (!Number.isSafeInteger(page) || page < 1 || page > 100000 || (page > 1 && !query.snapshot)) {
+      throw new BadRequestException("Trang danh sách không hợp lệ.");
+    }
+    const visibility = await this.storefrontProductVisibilityWhere();
+    const hydrate = async (ids: string[]) => {
+      if (!ids.length) return [];
+      const records = await this.prisma.product.findMany({
+        where: { id: { in: ids }, status: "ACTIVE", AND: [visibility] }, select: selectStorefrontListing,
+      });
+      const mapped = await this.mapStorefrontProductsWithOfflineReserve(records);
+      const byId = new Map(mapped.filter(canBuyHomeProduct).map(item => [item.id, item]));
+      return ids.flatMap(id => byId.has(id) ? [byId.get(id)!] : []);
     };
-    if (query.facetsOnly === "true") return { products: [], total: 0, page, pageSize, facets };
+    // Snapshot construction only needs availability fields. Full cards and
+    // images are loaded for the requested page.
+    const setting = await this.prisma.siteSetting.findUnique({ where: { key: "pos.offlineStockReserves" }, select: { value: true } });
+    const reserves = ((setting?.value as any)?.reserves || {}) as Record<string, unknown>;
+    const reserve = (sku: string | null) => Math.max(0, Math.floor(Number(sku ? reserves[sku] : 0) || 0));
+    const eligible = async (ids: string[]) => {
+      if (!ids.length) return [];
+      const records = await this.prisma.product.findMany({
+        where: { id: { in: ids }, status: "ACTIVE", ...(scope === "all" ? {} : { kind: scope }), AND: [visibility] },
+        select: { id: true, sku: true, kind: true, isPremiumGemstone: true, stock: true, stockKg: true,
+          variants: { select: { sku: true, stock: true } },
+          sphereItems: { where: { status: "AVAILABLE" }, orderBy: { sortOrder: "asc" },
+            select: { weightKg: true, price: true, imageUrls: true, status: true } },
+          _count: { select: { sphereItems: true } } },
+      });
+      const allowed = new Set(records.filter(product => {
+        const variants = product.variants.map(v => ({ ...v, stock: Math.max(0, Number(v.stock) - reserve(v.sku)) }));
+        const held = variants.length ? 0 : Math.min(product.sphereItems.length, reserve(product.sku));
+        const sphereItems = held ? product.sphereItems.slice(0, -held) : product.sphereItems;
+        const heldKg = held ? product.sphereItems.slice(-held).reduce((sum, item) => sum + Number(item.weightKg), 0) : 0;
+        return canBuyHomeProduct({ ...product, variants, sphereItems,
+          stock: Math.max(0, Number(product.stock) - (variants.length ? 0 : held || reserve(product.sku))),
+          stockKg: Math.max(0, Number(product.stockKg) - heldKg),
+          _count: { sphereItems: Math.max(0, product._count.sphereItems - held) } });
+      }).map(product => product.id));
+      return ids.filter(id => allowed.has(id));
+    };
+    const snapshot = await this.homeRails.get(kind, vietnamDayKey(now), query.snapshot, async () => {
+      const tagged = await this.prisma.product.findMany({
+        where: { status: "ACTIVE", isNew: true, OR: [{ newUntil: null }, { newUntil: { gt: now } }], AND: [visibility] },
+        select: { id: true }, orderBy: [{ firstPublishedAt: { sort: "desc", nulls: "last" } }, { id: "asc" }],
+      });
+      const newIds = tagged.map(item => item.id);
+      if (kind === "new") {
+        const ids: string[] = [];
+        for (let i = 0; i < newIds.length; i += 64) ids.push(...await eligible(newIds.slice(i, i + 64)));
+        return ids;
+      }
+      return buildHomeSuggestions(new Set(newIds),
+        async (offset, size) => (await readHomeRankBatch(this.prisma, now, HOME_FINAL_RETURN_STATUSES, size, offset)).map(row => row.productId),
+        async (offset, size) => (await readHomeSuggestionBatch(this.prisma, vietnamDayKey(now), newIds, size, offset, scope === "all" ? undefined : scope)).map(row => row.id),
+        eligible);
+    }, scope);
+    if (!snapshot) throw new GoneException("Danh sách đã hết hạn. Vui lòng tải lại trang.");
+    const { ids, hasMore } = homeRailPage(snapshot.ids, page);
+    return { snapshot: snapshot.id, page, pageSize: HOME_RAIL_PAGE_SIZE, total: snapshot.ids.length,
+      hasMore, products: await hydrate(ids) };
+  }
 
-    const normalize = (value: unknown) => String(value || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[đĐ]/g, "d").toLocaleLowerCase("vi");
-    const matchesPrice = (price: number, premium: boolean) => !priceRange || (!premium && (priceRange === "under2" ? price < 2_000_000 : priceRange === "2to5" ? price >= 2_000_000 && price <= 5_000_000 : priceRange === "5to10" ? price > 5_000_000 && price <= 10_000_000 : price > 10_000_000));
-    const matchesSearch = (product: typeof rows[number]) => !search || normalize(`${product.name} ${product.sku} ${product.variants.map((variant) => variant.sku || "").join(" ")}`).includes(search);
-    const filtered = rows.filter((product) => {
-      const matchesCategory = !categoryIds.length || (!invalidCategoryScope && Boolean(product.categoryId && categoryScope.has(product.categoryId)));
-      const matchesStone = !stoneSlugs.size || stonesOf(product).some((slug) => stoneSlugs.has(slug.toLocaleLowerCase("vi")));
-      const matchesSize = !sizes.size || product.variants.some((variant) => sizes.has(String(variant.beadSize || "").toLocaleLowerCase("vi")));
-      return matchesCategory && matchesStone && matchesSize && matchesPrice(Number(product.price) || 0, product.isPremiumGemstone) && matchesSearch(product);
+  async homeFavorites(now = new Date()) {
+    const visibility = await this.storefrontProductVisibilityWhere();
+    const hydrate = async (ids: string[]) => {
+      const records = await this.prisma.product.findMany({
+        where: { id: { in: ids }, status: "ACTIVE", AND: [visibility] },
+        select: selectStorefrontListing,
+      });
+      return this.mapStorefrontProductsWithOfflineReserve(records);
+    };
+    const ranked = await collectHomeCards(
+      async (offset, size) => (await readHomeRankBatch(this.prisma, now, HOME_FINAL_RETURN_STATUSES, size, offset)).map(row => row.productId),
+      hydrate, canBuyHomeProduct,
+    );
+    if (ranked.length) return { mode: "ranked" as const, products: ranked };
+
+    // Match the homepage's existing newOnly=true, limit=8 selection.
+    const newest = await this.prisma.product.findMany({
+      where: { status: "ACTIVE", isNew: true, AND: [visibility] },
+      select: { id: true }, orderBy: [{ isNew: "desc" }, { createdAt: "desc" }, { id: "asc" }], take: 8,
     });
-    if (sort === "price-asc" || sort === "price-desc") {
-      filtered.sort((a, b) => Number(a.isPremiumGemstone) - Number(b.isPremiumGemstone) || (sort === "price-asc" ? Number(a.price) - Number(b.price) : Number(b.price) - Number(a.price)));
-    } else if (sort === "best-selling") {
-      const { products: sales } = await loadSalesOverview();
-      const soldBySku = new Map<string, number>(sales.map((item: any) => [String(item.sku), Number(item.sold) || 0]));
-      const ranked = [...filtered].sort((a, b) => (soldBySku.get(b.sku) || 0) - (soldBySku.get(a.sku) || 0));
-      const featured = await this.prisma.product.findMany({
-        where: { status: "ACTIVE", isFeatured: true, AND: [visibility] },
-        select: { id: true },
-        orderBy: [{ isNew: "desc" }, { createdAt: "desc" }, { id: "asc" }],
-        take: 8,
-      });
-      const featuredIds = new Set(featured.map((product) => product.id));
-      const order = new Map<string, typeof filtered[number]>();
-      for (const product of [...ranked.filter((item) => (soldBySku.get(item.sku) || 0) > 0), ...filtered.filter((item) => featuredIds.has(item.id)), ...ranked]) order.set(product.id, product);
-      filtered.splice(0, filtered.length, ...order.values());
-    } else {
-      filtered.sort((a, b) => {
-        const fresh = Number(b.isNew) - Number(a.isNew);
-        if (fresh) return fresh;
-        const stoneA = (a.materialOption?.kind === "STONE" ? a.materialOption.name : a.gemstoneType?.name || "").trim();
-        const stoneB = (b.materialOption?.kind === "STONE" ? b.materialOption.name : b.gemstoneType?.name || "").trim();
-        if (!stoneA && stoneB) return 1;
-        if (stoneA && !stoneB) return -1;
-        return stoneA.localeCompare(stoneB, "vi", { sensitivity: "base", numeric: true })
-          || b.createdAt.getTime() - a.createdAt.getTime()
-          || a.id.localeCompare(b.id);
-      });
-    }
-    const total = filtered.length;
-    const pageRows = filtered.slice((page - 1) * pageSize, page * pageSize);
-    const pageIds = pageRows.map((product) => product.id);
-    const detailed = pageIds.length ? await this.prisma.product.findMany({ where: { id: { in: pageIds }, status: "ACTIVE", AND: [visibility] }, select: selectStorefrontListing }) : [];
-    const detailedById = new Map(detailed.map((product) => [product.id, product]));
-    const orderedDetails = pageIds.map((id) => detailedById.get(id)).filter(Boolean);
-    return { products: await this.mapStorefrontProductsWithOfflineReserve(orderedDetails), total, page, pageSize, facets };
+    const suggested = await collectHomeCards(
+      async (offset, size) => (await readHomeSuggestionBatch(this.prisma, vietnamDayKey(now), newest.map(item => item.id), size, offset)).map(row => row.id),
+      hydrate, canBuyHomeProduct,
+    );
+    if (suggested.length) return { mode: "suggested" as const, products: suggested };
+    return { mode: "empty" as const, products: [] as [] };
   }
 
   async homeBestSellers(loadSalesOverview: () => Promise<{ products: Array<{ sku: string; sold: number }> }>) {

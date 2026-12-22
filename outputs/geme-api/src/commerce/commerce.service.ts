@@ -232,6 +232,14 @@ export class CommerceService implements OnModuleInit, OnModuleDestroy {
     return this.catalogReads.homeBestSellers(() => this.storefrontSalesOverview());
   }
 
+  async homeFavorites() {
+    return this.catalogReads.homeFavorites();
+  }
+
+  async homeRail(query: Record<string, string | undefined>) {
+    return this.catalogReads.homeRail(query);
+  }
+
   async createCategory(input: Input) {
     const category = await this.catalogManagement.createCategory(input);
     this.publishCatalogChange("category", "created", category.id);
@@ -789,10 +797,10 @@ export class CommerceService implements OnModuleInit, OnModuleDestroy {
     return this.customerPolicyStore.list();
   }
 
-  async saveCustomerPolicies(input: unknown) {
-    await this.customerPolicyStore.save(input);
+  async saveCustomerPolicies(input: unknown, revision?: unknown) {
+    const policies = await this.customerPolicyStore.save(input, revision);
     this.publishCatalogChange("settings", "updated");
-    return this.customerPolicies();
+    return policies;
   }
 
   async publicCustomerPolicy(slug: string) {

@@ -5,6 +5,20 @@ import { contentSecurityPolicy as admin } from '../outputs/geme-admin/lib/csp.ts
 
 const nonce = '01234567890123456789012345678901';
 const production = { NODE_ENV: 'production', NEXT_PUBLIC_API_BASE_URL: '/api/v1', MEDIA_PUBLIC_BASE_URL: 'https://media.example.test' };
+const directive = (csp, name) => csp.split(';').map(part => part.trim())
+  .find(part => part.startsWith(name + ' '))?.split(/\s+/).slice(1) ?? [];
+
+test('connection and frame origins are scoped to each application', () => {
+  const shop = storefront(nonce, production);
+  const dashboard = admin(nonce, production);
+  assert.deepEqual(directive(dashboard, 'connect-src'), ["'self'", 'blob:', 'https://media.example.test', 'https://maps.vietmap.vn']);
+  assert.deepEqual(directive(shop, 'connect-src'), ["'self'", 'blob:', 'https://media.example.test', 'https://maps.vietmap.vn',
+    'https://www.googletagmanager.com', 'https://www.google-analytics.com', 'https://region1.google-analytics.com',
+    'https://www.google.com', 'https://bzr.openai.com', 'https://bzrcdn.openai.com']);
+  assert.ok(!directive(dashboard, 'script-src').includes('https://www.googletagmanager.com'));
+  assert.ok(!directive(dashboard, 'frame-src').includes('https://www.googletagmanager.com'));
+  assert.ok(directive(shop, 'frame-src').includes('https://www.googletagmanager.com'));
+});
 test('analytics permissions are limited to storefront', () => {
   assert.ok(storefront(nonce, production).includes('https://www.google-analytics.com'));
   assert.ok(storefront(nonce, production).includes('https://region1.google-analytics.com'));

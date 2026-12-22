@@ -22,6 +22,7 @@ type CollectionProps = {
   initialStoneName?: string;
   initialSearch?: string;
   initialSort?: string;
+  initialPriceRange?: string;
 };
 
 const PRODUCTS_PER_PAGE = 40;
@@ -61,11 +62,12 @@ type CollectionReturnState = {
 };
 
 const priceOptions = [
-  ["under2", "Dưới 2.000.000 ₫"],
+  ["under1", "Dưới 1.000.000 ₫"],
+  ["1to2", "1.000.000 – dưới 2.000.000 ₫"],
   ["2to5", "2.000.000 – 5.000.000 ₫"],
-  ["5to10", "5.000.000 – 10.000.000 ₫"],
-  ["over10", "Trên 10.000.000 ₫"],
+  ["over5", "Trên 5.000.000 ₫"],
 ] as const;
+const validPriceRanges = new Set([...priceOptions.map(([key]) => key), "under2", "5to10", "over10"]);
 
 function resolveProductCategoryContext(categoryIds: string[], categoriesById: Map<string, StoreCategory>) {
   if (!categoryIds.length) return undefined;
@@ -93,7 +95,7 @@ function catalogPageUrl(options: { kind: StoreProduct["kind"]; categoryIds: stri
   return `/api/products/catalog?${params.toString()}`;
 }
 
-export function OpalCollection({ products: initialProducts, total: initialTotal, initialFacets, categories, materials, connected: initiallyConnected, promotions, editorialPromos = [], initialCategoryId, initialCategory, initialStoneSlug, initialStoneName, initialSearch = "", initialSort = "newest" }: CollectionProps) {
+export function OpalCollection({ products: initialProducts, total: initialTotal, initialFacets, categories, materials, connected: initiallyConnected, promotions, editorialPromos = [], initialCategoryId, initialCategory, initialStoneSlug, initialStoneName, initialSearch = "", initialSort = "newest", initialPriceRange = "" }: CollectionProps) {
   const [products, setProducts] = useState(initialProducts);
   const [total, setTotal] = useState(initialTotal);
   const [prefetchedPage, setPrefetchedPage] = useState<{ url: string; data: CatalogPageData } | null>(null);
@@ -105,11 +107,11 @@ export function OpalCollection({ products: initialProducts, total: initialTotal,
   const [selectedTypes, setSelectedTypes] = useState<string[]>(initialCategoryId ? [initialCategoryId] : []);
   const [selectedStones, setSelectedStones] = useState<string[]>(initialStoneSlug ? [initialStoneSlug] : []);
   const [selectedSizes, setSelectedSizes] = useState<string[]>([]);
-  const [priceRange, setPriceRange] = useState("");
+  const [priceRange, setPriceRange] = useState(initialPriceRange);
   const [draftTypes, setDraftTypes] = useState<string[]>(initialCategoryId ? [initialCategoryId] : []);
   const [draftStones, setDraftStones] = useState<string[]>(initialStoneSlug ? [initialStoneSlug] : []);
   const [draftSizes, setDraftSizes] = useState<string[]>([]);
-  const [draftPriceRange, setDraftPriceRange] = useState("");
+  const [draftPriceRange, setDraftPriceRange] = useState(initialPriceRange);
   const [stoneSearch, setStoneSearch] = useState("");
   const [sort, setSort] = useState(initialSort);
   const [page, setPage] = useState(1);
@@ -126,13 +128,35 @@ export function OpalCollection({ products: initialProducts, total: initialTotal,
     setDraftTypes(saved.selectedTypes);
     setDraftStones(saved.selectedStones);
     setDraftSizes(saved.selectedSizes);
-    setPriceRange(typeof saved.priceRange === "string" ? saved.priceRange : "");
-    setDraftPriceRange(typeof saved.priceRange === "string" ? saved.priceRange : "");
+    const urlPrice = new URLSearchParams(window.location.search).get("gia") || "";
+    const restoredPrice = validPriceRanges.has(urlPrice as typeof priceOptions[number][0]) ? urlPrice : "";
+    setPriceRange(restoredPrice);
+    setDraftPriceRange(restoredPrice);
     setSort(typeof saved.sort === "string" ? saved.sort : initialSort);
     setPage(Math.max(1, Math.floor(saved.page)));
     setSearch(typeof saved.search === "string" ? saved.search : initialSearch);
   }, [initialSearch, initialSort]);
   const restoringListRef = useProductListReturnState({ listId: `jewelry-catalog:${initialSearch.trim().toLocaleLowerCase("vi")}`, state: returnState, onRestore: restoreCollectionState, readyKey: page });
+
+  const lastUrlPrice = useRef(initialPriceRange);
+  useEffect(() => {
+    if (lastUrlPrice.current === priceRange) return;
+    lastUrlPrice.current = priceRange;
+    const url = new URL(window.location.href);
+    if (priceRange) url.searchParams.set("gia", priceRange);
+    else url.searchParams.delete("gia");
+    window.history.pushState(null, "", url.pathname + url.search + url.hash);
+  }, [priceRange]);
+  useEffect(() => {
+    const onPop = () => {
+      const value = new URLSearchParams(window.location.search).get("gia") || "";
+      const next = validPriceRanges.has(value as typeof priceOptions[number][0]) ? value : "";
+      lastUrlPrice.current = next;
+      setPriceRange(next); setDraftPriceRange(next); setPage(1);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
 
   useEffect(() => {
     const clearCatalogPageCache = () => {

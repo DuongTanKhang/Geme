@@ -15,7 +15,15 @@ export function updateChatgptPixel(nonce?: string, allowed = true) {
   const granted = allowed && readChatgptAdsConsent() === "granted";
   if (!granted) {
     window.__gemeOpenaiPixelActive = false;
-    if (window.__gemeOpenaiPixel) window.oaiq?.("consent", false);
+    if (window.__gemeOpenaiPixel) {
+      // Remove queued events if the SDK has not loaded yet.
+      if (window.oaiq?.q) {
+        window.oaiq.q.length = 0;
+        document.getElementById("geme-openai-measurement")?.remove();
+        delete window.__gemeOpenaiPixel;
+        delete window.oaiq;
+      } else window.oaiq?.("consent", false);
+    }
     return false;
   }
   if (!window.__gemeOpenaiPixel) {

@@ -825,6 +825,14 @@ model Order {
   @@map("orders")
 }
 
+model MarketingAdsConsent {
+  visitorHash String   @id @map("visitor_hash") @db.VarChar(64)
+  granted     Boolean
+  decisionAt  DateTime @map("decision_at") @db.Timestamptz(3)
+
+  @@map("marketing_ads_consents")
+}
+
 model MarketingSession {
   id           String   @id @db.Uuid
   visitorHash  String   @map("visitor_hash") @db.VarChar(64)

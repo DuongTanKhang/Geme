@@ -29,6 +29,11 @@
 .publishToggle small{color:#8a968f;font-size:12px}
 .actions{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding-top:12px;border-top:1px solid #edf0ee}
 .error{margin:0;color:#a74f45;font-size:13px}
+.preview{width:min(760px,calc(100vw - 32px));max-height:calc(100dvh - 32px);overflow:auto;border:1px solid #dce6de;border-radius:10px;padding:22px;color:#35473d;background:white}
+.preview::backdrop{background:#20332866}
+.preview h2,.preview h3{color:#30453a}
+.preview p,.preview li{line-height:1.65;overflow-wrap:anywhere}
+.preview a{text-decoration:underline;color:#327056}
 .empty{display:grid;justify-items:start;gap:8px;padding:20px}
 .empty strong{color:#3a5144}
 .empty p{margin:0;color:#87928c}

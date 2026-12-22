@@ -11,6 +11,7 @@ export class PublicMarketingController {
   constructor(private readonly marketing: MarketingService) {}
 
   @Post("page-view") pageView(@Body() body: Record<string, unknown>) { return this.marketing.recordPageView(body); }
+  @Post("ads-consent-revoke") revokeAdsConsent(@Body() body: Record<string, unknown>) { return this.marketing.revokeAdsConsent(body); }
   @Post("cart-add") cartAdd(@Body() body: Record<string, unknown>) { return this.marketing.recordCartAdd(body.sessionId); }
   @Post("signup") signup(@Body() body: Record<string, unknown>) { return this.marketing.recordSignup(body.sessionId); }
 }

@@ -36,10 +36,12 @@ export function createProductStructuredData(product: StoreProduct | null | undef
     const variantImages = variant.imageUrls.map(absolutePublicImageUrl).filter((image): image is string => Boolean(image));
     return { "@type": "Product", name: name ? `${product.name} — ${name}` : product.name, sku: variant.sku || undefined, ...(variantImages.length ? { image: variantImages } : {}), offers: offerFor(price, variant.stock, name || undefined) };
   });
+  const ratings = (product.reviews ?? []).map((review) => review.rating).filter((rating) => Number.isInteger(rating) && rating >= 1 && rating <= 5);
 
   return {
     "@context": "https://schema.org",
     "@type": "Product",
+    "@id": `${url}#product`,
     name: product.name,
     sku: product.sku,
     url,
@@ -50,6 +52,7 @@ export function createProductStructuredData(product: StoreProduct | null | undef
     ...(product.materialOption?.kind === "MATERIAL" ? { material: product.materialOption.name } : {}),
     ...(product.gemstoneType?.name ? { additionalProperty: { "@type": "PropertyValue", name: "Loại đá", value: product.gemstoneType.name } } : {}),
     ...(offers ? { offers } : {}),
+    ...(ratings.length ? { aggregateRating: { "@type": "AggregateRating", ratingValue: Number((ratings.reduce((sum, rating) => sum + rating, 0) / ratings.length).toFixed(1)), reviewCount: ratings.length, bestRating: 5, worstRating: 1 } } : {}),
     ...(variants.length ? { hasVariant: variants } : {}),
   };
 }

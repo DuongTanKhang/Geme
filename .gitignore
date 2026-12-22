@@ -24,3 +24,6 @@ Thumbs.db
 
 # Local legacy media migration artifacts (includes private rclone config)
 .rclone-migration/
+
+# Local recovery archives can contain environment secrets.
+outputs/backups/

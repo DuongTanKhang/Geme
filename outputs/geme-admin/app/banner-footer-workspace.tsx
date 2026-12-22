@@ -295,6 +295,12 @@ function normalizeBanners(value: unknown): Banner[] {
 function normalizeFooter(value: unknown): FooterContent {
   const record = value && typeof value === "object" ? value as Partial<FooterContent> : {};
   const text = (key: keyof FooterContent) => typeof record[key] === "string" ? String(record[key]) : "";
+  const aboutLinks = Array.isArray(record.aboutLinks) ? record.aboutLinks : [];
+  const isTerms = (item: FooterLink) => item.label.normalize("NFC").trim().toLocaleLowerCase("vi") === "điều khoản sử dụng";
+  const termsHref = "/chinh-sach/dieu-khoan-su-dung";
+  const normalizedAbout = aboutLinks.some(isTerms)
+    ? aboutLinks.map(item => isTerms(item) && item.href === "/ve-geme" ? { ...item, href: termsHref } : item)
+    : [...aboutLinks, { label: "Điều khoản sử dụng", href: termsHref }];
   return {
     ...defaultFooter,
     ...record,
@@ -310,7 +316,7 @@ function normalizeFooter(value: unknown): FooterContent {
     logoImageUrl: text("logoImageUrl"),
     backgroundImageUrl: text("backgroundImageUrl"),
     copyright: text("copyright"),
-    aboutLinks: Array.isArray(record.aboutLinks) ? record.aboutLinks : [],
+    aboutLinks: normalizedAbout,
     supportLinks: Array.isArray(record.supportLinks) ? record.supportLinks : [],
     socialLinks: Array.isArray(record.socialLinks) ? record.socialLinks : [],
     paymentMethods: Array.isArray(record.paymentMethods) ? record.paymentMethods : [],

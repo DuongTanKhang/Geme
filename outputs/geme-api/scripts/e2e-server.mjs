@@ -23,8 +23,9 @@ try {
   }
   const category = await db.category.create({ data: { name: "Nhẫn thử nghiệm", slug: "nhan-e2e", kind: "JEWELRY" } });
   await db.product.createMany({ data: [
-    { id: "00000000-0000-4000-8000-000000000001", sku: "E2E-ACTIVE", slug: "nhan-e2e", name: "Nhẫn thử nghiệm", kind: "JEWELRY", categoryId: category.id, status: "ACTIVE", price: 100000, stock: 5 },
+    { id: "00000000-0000-4000-8000-000000000001", sku: "E2E-ACTIVE", slug: "nhan-e2e", name: "Nhẫn thử nghiệm", kind: "JEWELRY", categoryId: category.id, status: "ACTIVE", price: 100000, stock: 5, isNew: true },
     { id: "00000000-0000-4000-8000-000000000002", sku: "E2E-DRAFT", slug: "nhan-e2e-draft", name: "Nhẫn bản nháp", kind: "JEWELRY", categoryId: category.id, status: "DRAFT", price: 100000, stock: 5 },
+    ...Array.from({ length: 7 }, (_, index) => ({ id: `00000000-0000-4000-8000-${String(index + 3).padStart(12, "0")}`, sku: `E2E-RAIL-${index}`, slug: `nhan-rail-e2e-${index}`, name: `Nhẫn rail thử nghiệm ${index}`, kind: "JEWELRY", categoryId: category.id, status: "ACTIVE", price: 100000, stock: 5, isNew: true })),
   ] });
   await db.adminUser.create({ data: { email: "admin@example.invalid", displayName: "E2E Admin", role: "SUPER_ADMIN", passwordHash: await hash("e2e-test-only-password", 10) } });
   await db.blogPost.create({ data: { slug: "cam-nang-da-quy", title: "Cẩm nang đá quý thử nghiệm", content: "Nội dung thử nghiệm.", status: "PUBLISHED", publishedAt: new Date() } });

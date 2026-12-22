@@ -114,15 +114,21 @@ test("consent through fully paid order produces one conversion and revocation bl
   Object.assign(process.env, { OPENAI_ADS_AUTOMATION_ENABLED: "true", OPENAI_ADS_CONVERSION_PIXEL_ID: "pixel",
     OPENAI_ADS_CONVERSION_SOURCE_URL: "https://geme.vn/", OPENAI_ADS_AUTOMATION_START_AT: "2020-01-01T00:00:00Z" });
   const session: any = {}, deliveries = new Map<string, any>(), sent: string[] = [];
+  let consentLedger: any = null;
   const order: any = { id: "order", status: "PROCESSING", salesChannel: "WEBSITE", totalAmount: 100,
     placedAt: new Date(Date.now() + 100), payments: [{ status: "PAID", amount: 100, paidAt: new Date() }] };
   const prisma = {
+    $transaction: async (callback: (tx: any) => Promise<unknown>) => callback(prisma),
+    marketingAdsConsent: {
+      findUnique: async () => consentLedger,
+      upsert: async ({ create, update }: any) => { consentLedger = consentLedger ? { ...consentLedger, ...update } : create; },
+    },
     marketingSession: {
       findUnique: async () => Object.keys(session).length ? session : null,
       upsert: async ({ create, update }: any) => Object.assign(session, Object.keys(session).length ? update : create),
       updateMany: async ({ data }: any) => Object.assign(session, data),
     },
-    $queryRaw: async () => session.openaiAdsConsentAt && !deliveries.size ? [{ id: order.id }] : [],
+  $queryRaw: async () => session.openaiAdsConsentAt && !deliveries.size ? [{ id: order.id }] : [],
     order: { findUnique: async () => ({ ...order, marketingSession: session }) },
     chatgptConversionDelivery: {
       createMany: async () => deliveries.set(order.id, { orderId: order.id, attempts: 0, nextAttemptAt: new Date(0) }),
@@ -135,16 +141,19 @@ test("consent through fully paid order produces one conversion and revocation bl
     const marketing = new MarketingService(prisma as never);
     const worker = new ChatgptConversionWorker(prisma as never, { sendPaidConversion: async (event: any) => sent.push(event.orderId) } as never);
     const visit = { sessionId: "11111111-1111-4111-8111-111111111111", visitorId: "22222222-2222-4222-8222-222222222222", path: "/" };
-    await marketing.recordPageView({ ...visit, chatgptAdsConsent: "denied" });
+    const decisionAt = Date.now() - 1000;
+    await marketing.recordPageView({ ...visit, chatgptAdsConsent: "denied", adsDecisionAt: decisionAt });
     await worker.tick(); assert.equal(sent.length, 0);
-    await marketing.recordPageView({ ...visit, chatgptAdsConsent: "granted", oppref: "click" });
+    await marketing.recordPageView({ ...visit, chatgptAdsConsent: "granted", adsDecisionAt: decisionAt + 1, oppref: "click" });
     order.payments[0].status = "PENDING";
     await worker.tick(); assert.equal(sent.length, 0);
     deliveries.clear(); order.payments[0].status = "PAID";
     await worker.tick(); await worker.tick();
     assert.deepEqual(sent, ["order"]);
     deliveries.clear();
-    await marketing.recordPageView({ ...visit, chatgptAdsConsent: "denied" });
+    await marketing.recordPageView({ ...visit, chatgptAdsConsent: "denied", adsDecisionAt: decisionAt + 2 });
+    await marketing.recordPageView({ ...visit, chatgptAdsConsent: "granted", adsDecisionAt: decisionAt + 1, oppref: "late" });
+    assert.equal(session.openaiAdsConsentAt, null);
     await worker.tick(); assert.deepEqual(sent, ["order"]);
   } finally {
     keys.forEach((key, i) => { if (saved[i] === undefined) delete process.env[key]; else process.env[key] = saved[i]; });

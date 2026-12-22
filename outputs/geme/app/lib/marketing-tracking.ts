@@ -1,11 +1,13 @@
 "use client";
 
 import { normalizeApiBaseUrl } from "./api-base";
-import { readChatgptAdsConsent } from "./chatgpt-ads-consent";
+import { chatgptConsentTime, readChatgptAdsConsent } from "./chatgpt-ads-consent";
+import { hasAnalyticsConsent } from "./ga4";
 
 const SESSION_KEY = "geme-marketing-session-v1";
 const VISITOR_KEY = "geme-marketing-visitor-v1";
 const SESSION_COOKIE = "geme_mkt_session";
+const REVOKE_KEY = "geme-marketing-pending-revoke-v1";
 const SESSION_TTL = 30 * 60 * 1000;
 
 type StoredSession = { id: string; lastSeenAt: number; lastPath?: string; lastTrackedAt?: number; source?: string; medium?: string; campaign?: string; referrer?: string };
@@ -15,7 +17,7 @@ function uuid() {
 }
 
 export function getMarketingSessionId() {
-  if (typeof window === "undefined") return "";
+  if (typeof window === "undefined" || !hasMarketingConsent()) return "";
   const now = Date.now();
   let session: StoredSession | null = null;
   try { session = JSON.parse(sessionStorage.getItem(SESSION_KEY) || "null") as StoredSession | null; } catch { session = null; }
@@ -38,6 +40,58 @@ function getVisitorId() {
     if (visitorId) localStorage.setItem(VISITOR_KEY, visitorId);
     return visitorId;
   } catch { return uuid(); }
+}
+
+function hasMarketingConsent() {
+  return hasAnalyticsConsent() || readChatgptAdsConsent() === "granted";
+}
+
+// Revocation uses only an identifier already created with consent.
+type PendingRevoke = { visitorId: string; decisionAt: number };
+async function sendRevoke(pending: PendingRevoke) {
+  const apiBase = normalizeApiBaseUrl(process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:4000/api/v1");
+  try {
+    const response = await fetch(`${apiBase}/marketing/ads-consent-revoke`, {
+      method: "POST", keepalive: true, credentials: "omit", signal: AbortSignal.timeout(4000),
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify(pending),
+    });
+    if (response.ok) {
+      try {
+        const stored = JSON.parse(localStorage.getItem(REVOKE_KEY) || "null") as PendingRevoke | null;
+        if (stored?.visitorId === pending.visitorId && stored.decisionAt === pending.decisionAt) localStorage.removeItem(REVOKE_KEY);
+      } catch { /* Storage may be unavailable. */ }
+    }
+    return response.ok;
+  } catch { return false; }
+}
+
+export async function retryOpenaiMarketingRevocation() {
+  if (typeof window === "undefined") return false;
+  try {
+    const pending = JSON.parse(localStorage.getItem(REVOKE_KEY) || "null") as PendingRevoke | null;
+    return pending && /^[0-9a-f-]{36}$/i.test(pending.visitorId) && Number.isSafeInteger(pending.decisionAt)
+      ? await sendRevoke(pending) : false;
+  } catch { return false; }
+}
+
+export async function revokeOpenaiMarketingConsent() {
+  if (typeof window === "undefined") return false;
+  let pending: PendingRevoke | null = null;
+  try {
+    const visitorId = localStorage.getItem(VISITOR_KEY) || "";
+    if (/^[0-9a-f-]{36}$/i.test(visitorId)) {
+      pending = { visitorId, decisionAt: Date.now() };
+      localStorage.setItem(REVOKE_KEY, JSON.stringify(pending));
+    } else pending = JSON.parse(localStorage.getItem(REVOKE_KEY) || "null");
+  } catch { /* A pending request can still be attempted in this tab. */ }
+  if (!pending || !/^[0-9a-f-]{36}$/i.test(pending.visitorId)) return false;
+  return sendRevoke(pending);
+}
+
+export function clearUnusedMarketingStorage() {
+  if (typeof window === "undefined" || hasMarketingConsent()) return;
+  try { sessionStorage.removeItem(SESSION_KEY); localStorage.removeItem(VISITOR_KEY); } catch { /* Storage may be unavailable. */ }
+  document.cookie = `${SESSION_COOKIE}=; Path=/; Max-Age=0; SameSite=Lax`;
 }
 
 function getIncomingAttribution() {
@@ -84,7 +138,7 @@ function getIncomingAttribution() {
 }
 
 export async function trackMarketingPageView(pathname: string, options: { ensure?: boolean } = {}) {
-  if (typeof window === "undefined" || !pathname.startsWith("/")) return false;
+  if (typeof window === "undefined" || !pathname.startsWith("/") || !hasMarketingConsent()) return false;
   const sessionId = getMarketingSessionId();
   if (!sessionId) return false;
   let session: StoredSession;
@@ -122,14 +176,14 @@ export async function trackMarketingPageView(pathname: string, options: { ensure
     const response = await fetch(`${apiBase}/marketing/page-view`, {
       method: "POST", keepalive: true, credentials: "omit", signal: AbortSignal.timeout(options.ensure ? 1200 : 4000),
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sessionId, visitorId, path: pathname, source: session.source, medium: session.medium, campaign: session.campaign, referrer: session.referrer, ...(adsConsent ? { chatgptAdsConsent: adsConsent } : {}), ...(oppref && oppref.length <= 512 ? { oppref } : {}), touchOnly: Boolean(options.ensure && hasPreviousPath) }),
+    body: JSON.stringify({ sessionId, visitorId, path: pathname, source: session.source, medium: session.medium, campaign: session.campaign, referrer: session.referrer, ...(adsConsent === "granted" ? { chatgptAdsConsent: adsConsent, adsDecisionAt: chatgptConsentTime() } : {}), ...(oppref && oppref.length <= 512 ? { oppref } : {}), touchOnly: Boolean(options.ensure && hasPreviousPath) }),
     });
     return response.ok;
   } catch { return false; }
 }
 
 export async function trackMarketingCartAdd() {
-  if (typeof window === "undefined") return false;
+  if (typeof window === "undefined" || !hasMarketingConsent()) return false;
   await trackMarketingPageView(window.location.pathname, { ensure: true });
   const sessionId = getMarketingSessionId();
   if (!sessionId) return false;

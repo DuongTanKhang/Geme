@@ -3,12 +3,11 @@ import { headers } from "next/headers";
 import type { Metadata } from "next";
 import { CatalogLiveSync } from "./components/catalog-live-sync";
 import { StorefrontCacheLifecycle } from "./components/storefront-cache-lifecycle";
-import { StructuredData } from "./components/structured-data";
 import { WishlistProvider } from "./components/wishlist-provider";
 import { MarketingTracker } from "./components/marketing-tracker";
 import { ChatgptMeasurement } from "./components/chatgpt-measurement";
 import { Ga4Consent } from "./components/ga4-consent";
-import { absoluteSiteUrl, getPublicSiteUrl } from "./lib/seo";
+import { getPublicSiteUrl } from "./lib/seo";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -30,11 +29,9 @@ export const metadata: Metadata = {
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   await connection(); // Per-request CSP nonce; explicit data caches remain available.
   const nonce = (await headers()).get("x-nonce") || undefined;
-  const organization = { "@context": "https://schema.org", "@type": "Organization", "@id": `${absoluteSiteUrl("/")}#organization`, name: "GEME", url: absoluteSiteUrl("/") };
   return (
     <html lang="vi">
       <body>
-        <StructuredData value={organization} />
         <CatalogLiveSync />
         <StorefrontCacheLifecycle />
         <MarketingTracker />

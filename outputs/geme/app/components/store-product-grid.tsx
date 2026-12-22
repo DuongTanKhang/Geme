@@ -46,11 +46,12 @@ function variantLabel(variant: StoreProduct["variants"][number]) {
     .join(" · ") || variant.sku || "Phiên bản sản phẩm";
 }
 
-export function StoreProductCard({ product, promotions, compact = false, priority = false }: { product: StoreProduct; promotions: StorePromotion[]; compact?: boolean; priority?: boolean }) {
+export function StoreProductCard({ product, promotions, compact = false, priority = false, rail = false, buffer = false, virtualIndex }: { product: StoreProduct; promotions: StorePromotion[]; compact?: boolean; priority?: boolean; rail?: boolean; buffer?: boolean; virtualIndex?: number }) {
   const { favoriteIds, toggleFavorite } = useWishlist();
   const [favoriteError, setFavoriteError] = useState("");
   const [cartPickerOpen, setCartPickerOpen] = useState(false);
   const [isInCart, setIsInCart] = useState(false);
+  const [loadedSecondary, setLoadedSecondary] = useState("");
   const isFavorite = favoriteIds.has(product.id);
   useEffect(() => {
     const refreshCartState = () => {
@@ -153,7 +154,7 @@ export function StoreProductCard({ product, promotions, compact = false, priorit
     if (availableVariants.length === 1) { addToCart(availableVariants[0]); return; }
     setCartPickerOpen((open) => !open);
   };
-  return <article className={className} key={product.id}>
+  return <article className={className} key={product.id} data-virtual-index={virtualIndex} aria-hidden={buffer || undefined} inert={buffer || undefined}>
     <button className={`product-favorite-button${isFavorite ? " is-favorite" : ""}`} type="button" aria-label={isFavorite ? `Bỏ ${product.name} khỏi yêu thích` : `Lưu ${product.name} vào yêu thích`} aria-pressed={isFavorite} onClick={async (event) => {
       event.preventDefault();
       event.stopPropagation();
@@ -178,16 +179,16 @@ export function StoreProductCard({ product, promotions, compact = false, priorit
       </button>)}
     </div>}
     {favoriteError && <span className="product-favorite-feedback" role="status">{favoriteError}</span>}
-    <Link className={`${photoClass}${secondaryImage ? " has-secondary-image" : ""}`} href={`/san-pham/${encodeURIComponent(product.slug)}`} prefetch aria-label={`Xem ${product.name}${product.isPremiumGemstone ? " — Hàng cao cấp, liên hệ GEME" : soldOut ? " — Hết hàng" : ""}`}>
-      {product.coverVideoUrl
+    <Link className={`${photoClass}${secondaryImageSrc && loadedSecondary === secondaryImageSrc ? " has-secondary-image" : ""}`} href={`/san-pham/${encodeURIComponent(product.slug)}`} prefetch={rail ? false : undefined} aria-label={`Xem ${product.name}${product.isPremiumGemstone ? " — Hàng cao cấp, liên hệ GEME" : soldOut ? " — Hết hàng" : ""}`}>
+      {product.coverVideoUrl && !rail
         ? <ViewportVideo className="product-card-image product-cover-video" src={product.coverVideoUrl} poster={image} ariaLabel={`${product.name} · video bìa`} />
         : <Image className="product-card-image product-card-image-primary" src={imageSrc} alt={product.images[0]?.alt || product.name} fill sizes={compact ? "(max-width: 640px) 48vw, (max-width: 900px) 31vw, (max-width: 1440px) 24vw, 360px" : "(max-width: 640px) 48vw, (max-width: 1024px) 33vw, 25vw"} quality={80} loading={priority ? "eager" : "lazy"} fetchPriority={priority ? "high" : undefined} unoptimized={isStoreMediaProxyUrl(imageSrc)} />}
-      {secondaryImage && secondaryImageSrc && <Image className="product-card-image product-card-image-secondary" src={secondaryImageSrc} alt={secondaryImage.alt || `${product.name} — ảnh thứ hai`} fill sizes={compact ? "(max-width: 640px) 48vw, (max-width: 900px) 31vw, (max-width: 1440px) 24vw, 360px" : "(max-width: 640px) 48vw, (max-width: 1024px) 33vw, 25vw"} quality={75} loading="lazy" unoptimized={isStoreMediaProxyUrl(secondaryImageSrc)} />}
+      {secondaryImage && secondaryImageSrc && <Image className="product-card-image product-card-image-secondary" src={secondaryImageSrc} alt={secondaryImage.alt || `${product.name} — ảnh thứ hai`} fill sizes={compact ? "(max-width: 640px) 48vw, (max-width: 900px) 31vw, (max-width: 1440px) 24vw, 360px" : "(max-width: 640px) 48vw, (max-width: 1024px) 33vw, 25vw"} quality={75} loading="lazy" onLoad={() => setLoadedSecondary(secondaryImageSrc)} onError={() => setLoadedSecondary("")} unoptimized={isStoreMediaProxyUrl(secondaryImageSrc)} />}
       {product.kind === "GEMSTONE" && product.isPremiumGemstone ? <span className="catalog-badge catalog-badge-premium">Hàng cao cấp</span> : soldOut ? <span className="catalog-badge catalog-badge-sold-out">Hết hàng</span> : (product.newLabelActive ?? product.isNew) && <span className="catalog-badge">Mới</span>}
     </Link>
     <div className={compact ? "product-meta" : "catalog-product-meta"}>
       <div>
-        <Link href={`/san-pham/${encodeURIComponent(product.slug)}`} prefetch className={nameClass}>{product.name}</Link>
+        <Link href={`/san-pham/${encodeURIComponent(product.slug)}`} prefetch={rail ? false : undefined} className={nameClass}>{product.name}</Link>
         <div className={`store-product-prices${hasDiscount ? " has-promotion" : ""}`}>
           {hasDiscount && <span className="store-product-discount">−{new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 }).format(discountPercent)}%</span>}
           <strong className={compact ? "product-price" : undefined}>{salePrice ? `${product.hasWeightItems ? "Từ " : ""}${formatStorePrice(salePrice)}` : "Liên hệ"}</strong>
@@ -199,18 +200,19 @@ export function StoreProductCard({ product, promotions, compact = false, priorit
   </article>;
 }
 
-export function StoreProductGrid({ products, promotions = [], connected = true, compact = false, emptyMessage }: {
+export function StoreProductGrid({ products, promotions = [], connected = true, compact = false, emptyMessage, layout = "grid" }: {
   products: StoreProduct[];
   promotions?: StorePromotion[];
   connected?: boolean;
   compact?: boolean;
   emptyMessage?: string;
+  layout?: "grid" | "rail";
 }) {
   const gridRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     const grid = gridRef.current;
-    if (compact || !grid || products.length < 2) return;
+    if (layout === "rail" || compact || !grid || products.length < 2) return;
     const network = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
     if (network?.saveData || network?.effectiveType === "slow-2g" || network?.effectiveType === "2g") return;
 
@@ -285,14 +287,14 @@ export function StoreProductGrid({ products, promotions = [], connected = true, 
         activeImage.onerror = null;
       }
     };
-  }, [compact, products]);
+  }, [compact, products, layout]);
 
   if (!products.length) {
     return <div className={compact ? "product-empty-state" : "catalog-empty"} role="status">
       <p>{connected ? emptyMessage || "Chưa có sản phẩm đang bán." : "Chưa kết nối được cửa hàng. Vui lòng thử lại sau."}</p>
     </div>;
   }
-  return <div ref={gridRef} className={compact ? "product-grid" : "catalog-product-grid"}>
-    {products.map((product, index) => <StoreProductCard key={product.id} product={product} promotions={promotions} compact={compact} priority={index < 2} />)}
+  return <div ref={gridRef} className={`${compact ? "product-grid" : "catalog-product-grid"}${layout === "rail" ? " geme-product-rail-track" : ""}`} data-product-rail={layout === "rail" ? "true" : undefined}>
+    {products.map((product, index) => <StoreProductCard key={product.id} product={product} promotions={promotions} compact={compact} priority={layout !== "rail" && index < 2} rail={layout === "rail"} />)}
   </div>;
 }

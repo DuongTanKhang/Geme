@@ -631,7 +631,19 @@ export class MerchantApiService {
   private async accessToken() {
     if(this.tokenCache&&this.tokenCache.expires>Date.now()+30_000)return this.tokenCache.token;
     const status=this.status(); if(!status.configured)throw new ServiceUnavailableException({message:'Chưa đủ thông tin kết nối GMC.',missing:status.missing});
-    const result=await this.json('https://oauth2.googleapis.com/token',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:process.env.GOOGLE_OAUTH_CLIENT_ID!,client_secret:process.env.GOOGLE_OAUTH_CLIENT_SECRET!,refresh_token:process.env.GMC_REFRESH_TOKEN!,grant_type:'refresh_token'}).toString()});
+    let response: Response;
+    try {
+      response = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', cache: 'no-store', signal: AbortSignal.timeout(25000),
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ client_id: process.env.GOOGLE_OAUTH_CLIENT_ID!, client_secret: process.env.GOOGLE_OAUTH_CLIENT_SECRET!,
+          refresh_token: process.env.GMC_REFRESH_TOKEN!, grant_type: 'refresh_token' }).toString() });
+    } catch { throw new BadGatewayException('Không kết nối được dịch vụ đăng nhập Google.'); }
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      if (result.error === 'invalid_grant') throw new ServiceUnavailableException({
+        code: 'GMC_REAUTH_REQUIRED', message: 'Kết nối Google Merchant Center đã hết hạn hoặc bị thu hồi. Quản trị viên cần kết nối lại tài khoản Google.' });
+      throw new BadGatewayException('Google chưa xác thực được kết nối Merchant Center. Kiểm tra cấu hình OAuth.');
+    }
     if(typeof result.access_token!=='string')throw new BadGatewayException('Google không trả mã truy cập GMC.');
     this.tokenCache={token:result.access_token,expires:Date.now()+Math.max(30,Number(result.expires_in||3600)-60)*1000}; return result.access_token;
   }

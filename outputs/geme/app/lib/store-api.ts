@@ -335,7 +335,7 @@ export async function getStoreSiteSettings() {
 export type StorePolicy = { slug: string; title: string; status: "DRAFT" | "PUBLISHED"; content: string };
 
 export async function getStorePolicy(slug: string) {
-  const allowedSlugs = new Set(["mua-hang", "doi-tra", "bao-hanh", "bao-mat", "khieu-nai"]);
+  const allowedSlugs = new Set(["mua-hang", "doi-tra", "bao-hanh", "bao-mat", "khieu-nai", "dieu-khoan-su-dung"]);
   if (!allowedSlugs.has(slug)) return { policy: null, connected: true };
   // Policies can be published or hidden from the admin. Do not use the
   // storefront catalogue cache here: a cached published response can keep
@@ -588,6 +588,40 @@ export async function getStoreJewelryStoneGroups() {
 export async function getStoreSitemapProducts(limit = 500, offset = 0) {
   const params = new URLSearchParams({ view: "sitemap", limit: String(Math.max(1, Math.min(500, Math.floor(limit)))), offset: String(Math.max(0, Math.floor(offset))) });
   return await readApi<StoreSitemapEntry[]>(`/products?${params.toString()}`, { revalidateSeconds: 0 });
+}
+
+export type HomeFavorites =
+  | { mode: "ranked" | "suggested"; products: StoreProduct[] }
+  | { mode: "empty"; products: [] };
+
+export function parseHomeFavorites(data: unknown): HomeFavorites | null {
+  if (!data || typeof data !== "object") return null;
+  const result = data as { mode?: unknown; products?: unknown };
+  if (!Array.isArray(result.products)) return null;
+  if (result.mode === "empty") return result.products.length === 0 ? { mode: "empty", products: [] } : null;
+  if ((result.mode !== "ranked" && result.mode !== "suggested") || result.products.length < 1 || result.products.length > 8) return null;
+  if (!result.products.every(product => product && typeof product === "object" && typeof product.id === "string" && typeof product.slug === "string" && typeof product.name === "string")) return null;
+  if (new Set(result.products.map(product => product.id)).size !== result.products.length) return null;
+  try { return { mode: result.mode, products: result.products.map(asStoreProduct) }; }
+  catch { return null; }
+}
+
+export async function getStoreHomeFavorites(): Promise<HomeFavorites | null> {
+  const result = await readApi<unknown>("/catalog/home-favorites", { revalidateSeconds: 0 });
+  return result.connected ? parseHomeFavorites(result.data) : null;
+}
+
+export type StoreHomeRailKind = "new" | "suggested";
+export type StoreHomeRailScope = "all" | "JEWELRY" | "GEMSTONE";
+export type StoreHomeRailPage = { snapshot: string; page: number; pageSize: number; total: number; hasMore: boolean; products: StoreProduct[] };
+
+export async function getStoreHomeRail(kind: StoreHomeRailKind, page = 1, snapshot?: string, scope: StoreHomeRailScope = "all") {
+  const params = new URLSearchParams({ kind, page: String(page) });
+  if (scope !== "all") params.set("scope", scope);
+  if (snapshot) params.set("snapshot", snapshot);
+  const result = await readApi<StoreHomeRailPage>(`/catalog/home-rail?${params}`, { revalidateSeconds: 0 });
+  if (!result.connected || !result.data || !Array.isArray(result.data.products)) return { data: null, status: result.status || 502 };
+  return { data: { ...result.data, products: result.data.products.map(asStoreProduct) }, status: 200 };
 }
 
 export async function getStoreSalesOverview() {

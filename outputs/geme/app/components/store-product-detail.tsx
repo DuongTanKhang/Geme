@@ -201,7 +201,6 @@ export function StoreProductDetail({
     if (next) {
       setSelectedVariantKey(variantKey(next));
       setQuantity(1);
-      setActiveImage(0);
     }
   };
   const setBangleShape = (shape: string) => {
@@ -227,11 +226,14 @@ export function StoreProductDetail({
   useEffect(() => {
     if (price <= 0) return;
     const variantLabel = [selectedVariant?.shape, selectedVariant?.quality, selectedVariant?.beadSize, selectedVariant?.carat != null ? `${selectedVariant.carat} ct` : "", selectedVariant?.gemstoneQuality, selectedSphereItem?.weightKg != null ? `${selectedSphereItem.weightKg} kg` : ""].filter(Boolean).join(" · ");
-    trackGa4Event("view_item", {
+    const track = () => trackGa4Event("view_item", {
       currency: "VND",
       value: price,
       items: [{ item_id: selectedVariant?.sku || product.sku || product.id, item_name: product.name, item_category: categoryName || product.kind, ...(variantLabel ? { item_variant: variantLabel } : {}), price, quantity: 1 }],
     });
+    track();
+    window.addEventListener("geme:ga4-ready", track);
+    return () => window.removeEventListener("geme:ga4-ready", track);
   }, [categoryName, price, product.id, product.kind, product.name, product.sku, selectedSphereItem?.id, selectedSphereItem?.weightKg, selectedVariant?.sku, selectedVariant?.shape, selectedVariant?.quality, selectedVariant?.beadSize, selectedVariant?.carat, selectedVariant?.gemstoneQuality]);
 
   const makeCartLine = () => ({
@@ -304,7 +306,7 @@ export function StoreProductDetail({
           <div ref={detailMainImageRef} className="detail-main-image">
             {activeMedia?.kind === "variant-video"
               ? <video className="detail-variant-video" src={activeMedia.url} controls playsInline preload="metadata" aria-label={"Video " + (selectedVariant?.sku || product.name)} onLoadedMetadata={(event) => { const video = event.currentTarget; if (video.videoWidth && video.videoHeight) setDetailImageRatio(video.videoWidth / video.videoHeight); }} />
-              : <ProductPhoto url={activeMedia?.kind === "image" ? activeMedia.image.url : undefined} alt={activeMedia?.kind === "image" ? activeMedia.image.alt || product.name : product.name} loading="eager" onLoad={(event) => { const image = event.currentTarget; if (image.naturalWidth && image.naturalHeight) setDetailImageRatio(image.naturalWidth / image.naturalHeight); }} />}
+              : <ProductPhoto key={activeImageIndex} className={activeImageIndex > 0 ? "detail-active-photo" : ""} url={activeMedia?.kind === "image" ? activeMedia.image.url : undefined} alt={activeMedia?.kind === "image" ? activeMedia.image.alt || product.name : product.name} loading="eager" onLoad={(event) => { const image = event.currentTarget; if (image.naturalWidth && image.naturalHeight) setDetailImageRatio(image.naturalWidth / image.naturalHeight); }} />}
             <button className={`detail-image-heart${isSaved ? " is-saved" : ""}`} type="button" aria-label={isSaved ? "Bỏ khỏi danh sách yêu thích" : "Thêm vào danh sách yêu thích"} aria-pressed={isSaved} aria-busy={wishlistPending} disabled={wishlistPending} onClick={(event) => { event.preventDefault(); event.stopPropagation(); void handleFavorite(); }}><HeartIcon filled={isSaved} /></button>
             {galleryMedia.length > 1 && <>
               <button className="detail-image-arrow is-prev" type="button" onClick={() => setActiveImage((activeImageIndex + galleryMedia.length - 1) % galleryMedia.length)} aria-label="Ảnh trước">‹</button>

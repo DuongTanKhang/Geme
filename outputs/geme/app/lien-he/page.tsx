@@ -2,6 +2,7 @@ import { ContactForm, ContactJumpLink } from "../components/contact-form";
 import { SiteFooter } from "../components/site-footer";
 import { SiteHeader } from "../components/site-header";
 import { getStoreSiteSettings } from "../lib/store-api";
+import { googleMapsForAddress } from "../lib/google-maps";
 
 export const metadata: Metadata = {
   title: "Liên hệ",
@@ -116,8 +117,9 @@ export default async function ContactPage() {
   const facebookChatUrl = safeFacebookMessengerHref(settings.facebookMessengerUrl) || facebookMessageHref(socials);
   const otherSocials = socials.filter((item) => !/facebook|messenger/i.test(item.label));
   const heroImage = "/images/home/geme/01-hero-opal.webp";
-  const directionsUrl = address ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(address)}` : "";
-  const mapEmbedUrl = address ? `https://www.google.com/maps?q=${encodeURIComponent(address)}&output=embed` : "";
+  const map = googleMapsForAddress(address);
+  const directionsUrl = map?.directionsUrl || "";
+  const mapEmbedUrl = map?.embedUrl || "";
   const helpTopics: Array<{ icon: SupportIconName; title: string; copy: string; links: Array<{ label: string; href: string }> }> = [
     { icon: "gem", title: "Thông tin sản phẩm", copy: "Đặc điểm và cách chăm sóc từng loại đá...", links: [{ label: "Tìm hiểu về đá quý", href: "/blog/cam-nang-da-quy" }] },
     { icon: "shield", title: "Chính sách mua hàng", copy: "Đặt hàng, thanh toán và giao hàng...", links: [{ label: "Xem chính sách", href: "/chinh-sach/mua-hang" }] },

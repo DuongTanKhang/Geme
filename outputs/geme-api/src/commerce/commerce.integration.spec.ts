@@ -301,9 +301,20 @@ test("PostgreSQL services protect COD, refunds, inventory races, permissions, re
     assert.equal((reconcileAudit.after as any).productStock, 4);
   });
 
+  await t.test("return requests after 24 hours are rejected", { skip: !shouldRunIntegrationCase("refunds") }, async () => {
+    const order = await createOrder({
+      status: "DELIVERED", deliveredAt: new Date(Date.now() - 25 * 60 * 60 * 1000),
+      items: [{ quantity: 1, unitPrice: 5_000, lineTotal: 5_000 }],
+    });
+    await assert.rejects(() => operations.createReturn(order.id, financeActor, {
+      reason: "Yêu cầu quá hạn", idempotencyKey: `return-${randomUUID()}`,
+      items: [{ orderItemId: order.items[0].id, quantity: 1 }],
+    }), /24 giờ/);
+  });
+
   await t.test("return refunds split over multiple captures, enforce returned value and replay idempotently", { skip: !shouldRunIntegrationCase("refunds") }, async () => {
     const order = await createOrder({
-      total: 10_000,
+      total: 10_000, status: "DELIVERED", deliveredAt: new Date(Date.now() - 60 * 60 * 1000),
       payment: [
         { method: "BANK_TRANSFER", amount: 6_000, status: "PAID", paidAt: new Date() },
         { method: "BANK_TRANSFER", amount: 4_000, status: "PAID", paidAt: new Date() },

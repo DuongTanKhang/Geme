@@ -28,5 +28,47 @@ export const CUSTOMER_POLICY_DEFAULTS = [
     "title": "Quy trình xử lý khiếu nại",
     "status": "DRAFT",
     "content": "DỰ THẢO  •  CHƯA CÔNG BỐ\n\nQuy trình xử lý khiếu nại\n\nCác bước tiếp nhận, xác minh, phản hồi và khép lại yêu cầu của khách hàng\n\nPhiên bản dự thảo 1.0  |  Ngày soạn 06/11/2026  |  Dự kiến áp dụng từ ngày GEME công bố\n\n## 1. Mục đích và nguyên tắc\n\nQuy trình này áp dụng cho phản ánh hoặc khiếu nại liên quan đến sản phẩm, nội dung tư vấn, giá và khuyến mãi, đặt hàng, thanh toán, giao nhận, đổi trả, bảo hành, dữ liệu cá nhân hoặc cách GEME phục vụ khách hàng.\n\nGEME tiếp nhận một cách tôn trọng, khách quan và bảo mật; xác minh dựa trên thông tin có thể kiểm tra; giải thích kết quả bằng ngôn ngữ rõ ràng; và đề xuất biện pháp phù hợp với giao dịch, cam kết đã đưa ra và pháp luật.\n\nKhách hàng không mất quyền liên hệ cơ quan, tổ chức có thẩm quyền hoặc sử dụng phương thức giải quyết tranh chấp hợp pháp khi gửi khiếu nại cho GEME. Việc dùng quy trình nội bộ không phải điều kiện để hạn chế quyền đó.\n\n## 2. Kênh tiếp nhận\n\nKhách hàng gửi qua biểu mẫu tại /lien-he trên website hoặc dùng kênh liên hệ chính thức GEME đang công bố. Đối với vấn đề về đơn hàng, khách hàng nên ghi mã đơn và kênh mua để GEME tra cứu nhanh.\n\nBiểu mẫu website được lưu trong hệ thống quản lý tin nhắn của GEME Admin để nhân sự được phân quyền tiếp nhận và cập nhật trạng thái. Việc gửi biểu mẫu không đồng nghĩa hệ thống đã gửi email xác nhận tự động; khách hàng nên giữ lại nội dung đã gửi và kiểm tra kênh liên hệ của mình.\n\nNếu phản ánh có nguy cơ an toàn, giao dịch thanh toán sai, lộ dữ liệu hoặc thiệt hại đang tiếp diễn, khách hàng nên nêu rõ tính khẩn cấp và liên hệ thêm qua kênh hỗ trợ chính thức đang hiển thị trên website.\n\n## 3. Thông tin nên cung cấp\n\nHọ tên và ít nhất một thông tin để GEME phản hồi: email hoặc số điện thoại.\n\nMã đơn hàng, SKU/tên sản phẩm, thời gian giao dịch và kênh mua (website, cửa hàng trực tiếp hoặc nền tảng khác).\n\nDiễn biến sự việc theo thứ tự thời gian; nội dung đã trao đổi với GEME/đơn vị giao nhận; kết quả khách hàng mong muốn.\n\nẢnh, video, biên nhận hoặc trao đổi liên quan nếu có. Chỉ gửi thông tin cần thiết và che bớt dữ liệu nhạy cảm không liên quan.\n\nThiếu một số tài liệu không tự động làm yêu cầu bị từ chối. GEME sẽ nêu cụ thể thông tin còn thiếu và lý do cần bổ sung để xác minh.\n\n## 4. Các bước xử lý\n\nGhi nhận: lưu yêu cầu, thời điểm, kênh nhận, thông tin liên hệ và nội dung chính; cấp mã tham chiếu nếu quy trình vận hành đã hỗ trợ.\n\nPhân loại và ưu tiên: xác định nhóm vấn đề (sản phẩm/bảo hành, thanh toán, giao nhận, thông tin, dữ liệu cá nhân hoặc khác); chuyển ngay cho đầu mối phù hợp nếu có rủi ro đang tiếp diễn.\n\nXác nhận tiếp nhận: nhân viên xác nhận qua email/điện thoại phù hợp, nêu người/đầu mối phụ trách và thông tin cần bổ sung. Mốc xác nhận cụ thể sẽ theo thời hạn GEME công bố sau khi được phê duyệt.\n\nXác minh: đối chiếu đơn hàng, lịch sử thanh toán, vận chuyển, nội dung website tại thời điểm mua, hình ảnh/chứng từ và trao đổi liên quan; chỉ truy cập dữ liệu cần thiết.\n\nĐề xuất phương án: giải thích điều đã xác minh, điểm chưa thể kết luận, căn cứ xử lý và biện pháp dự kiến như cung cấp thông tin, khắc phục, đổi/trả, hoàn tiền hoặc chuyển cấp.\n\nThống nhất và thực hiện: ghi nhận sự đồng ý/ý kiến khác của khách; thực hiện phương án, người phụ trách và thời điểm dự kiến; cập nhật nếu có thay đổi.\n\nKhép lại hoặc chuyển cấp: lưu kết quả và ghi chú; nếu khách chưa đồng ý hoặc có thông tin mới, chuyển người quản lý xem xét lại theo thẩm quyền.\n\n## 5. Khi khách hàng chưa đồng ý với kết quả\n\nKhách hàng có thể đề nghị GEME giải thích thêm, cung cấp thông tin/chứng từ liên quan đến giao dịch của mình hoặc xem xét lại bằng cách trả lời email/trao đổi đang xử lý hay gửi yêu cầu mới qua /lien-he, kèm mã tham chiếu (nếu có).\n\nYêu cầu xem xét lại cần được chuyển tới người có thẩm quyền cao hơn hoặc người chưa trực tiếp đưa ra kết luận ban đầu, nếu khả năng vận hành cho phép. Quyền yêu cầu giải quyết tranh chấp theo pháp luật vẫn được giữ nguyên.\n\n## 6. Bảo mật và lưu hồ sơ\n\nGEME chỉ sử dụng thông tin khi cần tiếp nhận, xác minh, phản hồi và thực hiện biện pháp xử lý; giới hạn quyền truy cập theo nhiệm vụ; không công khai nội dung khiếu nại hoặc dữ liệu của khách hàng nếu không có căn cứ phù hợp.\n\nHồ sơ cần ghi tối thiểu: nội dung yêu cầu, thời điểm tiếp nhận, tài liệu đã xem, các lần liên hệ, kết quả xác minh, quyết định/biện pháp, người phụ trách và lý do đóng hoặc chuyển cấp. Thời gian lưu và quyền truy cập phải tuân theo chính sách dữ liệu của GEME và quy định hiện hành.\n\n## 7. Trách nhiệm vận hành nội bộ GEME\n\nNhân sự nhận yêu cầu: không tranh luận hoặc cam kết kết quả khi chưa xác minh; ghi nhận trung thực và chuyển đúng đầu mối.\n\nĐầu mối xử lý: chịu trách nhiệm tra cứu, phối hợp bộ phận liên quan, cập nhật tiến độ và lưu bằng chứng xử lý.\n\nQuản lý: quyết định trường hợp vượt thẩm quyền, có tranh chấp về số tiền/hoàn tiền, nguy cơ an toàn, dữ liệu cá nhân hoặc khách hàng yêu cầu xem xét lại.\n\nQuản trị hệ thống: duy trì quyền truy cập phù hợp, nhật ký thao tác và khả năng tra cứu hồ sơ; không xóa/ghi đè chứng cứ liên quan khi vụ việc đang được xử lý.\n\n## Cơ sở tham khảo\n\nBản dự thảo được lập theo hướng minh bạch giao dịch và bảo đảm quyền hợp pháp của người tiêu dùng. GEME cần rà soát bản văn bản đang có hiệu lực tại thời điểm công bố; nguồn tham khảo không thay thế tư vấn pháp lý.\n\nLuật Bảo vệ quyền lợi người tiêu dùng số 19/2023/QH15 – Văn bản hợp nhất 47/VBHN-VPQH năm 2026\n\nLuật Thương mại điện tử số 122/2025/QH15 (hiệu lực từ 01/07/2026)\n\nNghị định 55/2024/NĐ-CP hướng dẫn Luật Bảo vệ quyền lợi người tiêu dùng\n\nKhi có khác biệt, quy định pháp luật bắt buộc được ưu tiên áp dụng."
+  },
+  {
+    slug: "dieu-khoan-su-dung",
+    title: "Điều khoản sử dụng",
+    status: "DRAFT",
+    content: `## 1. Thông tin đơn vị vận hành
+
+GEME (geme.vn) là website kinh doanh trang sức và đá quý.
+
+Tên pháp lý: [Tên doanh nghiệp đầy đủ]
+
+Mã số doanh nghiệp/MST: [Mã số]
+
+Ngày cấp và nơi cấp đăng ký doanh nghiệp: [Thông tin]
+
+Người đại diện theo pháp luật: [Họ tên]
+
+Địa chỉ trụ sở: [Địa chỉ]
+
+Ngày hiệu lực: [Ngày/tháng/năm]
+
+## 2. Tài khoản và phạm vi sử dụng
+
+Khách hàng cung cấp thông tin chính xác, bảo mật tài khoản và liên hệ GEME khi phát hiện dấu hiệu truy cập trái phép. Việc tạo tài khoản không đồng nghĩa với đồng ý nhận quảng cáo hoặc chia sẻ dữ liệu cho mục đích tiếp thị.
+
+## 3. Quyền và nghĩa vụ
+
+Khách hàng được cung cấp thông tin chính xác, kiểm tra giao dịch, nhận chứng từ và yêu cầu hỗ trợ. Khách hàng có trách nhiệm thực hiện thanh toán theo thỏa thuận và không sử dụng website cho mục đích gian lận hoặc xâm phạm quyền của người khác. GEME có trách nhiệm thực hiện cam kết khi bán, bảo vệ dữ liệu và tiếp nhận yêu cầu của khách.
+
+## 4. Điều kiện giao dịch và hiển thị sản phẩm
+
+Thông tin giá, thanh toán, giao nhận, đổi trả và bảo hành tuân theo các chính sách tương ứng của GEME. Các tiêu chí tìm kiếm, sắp xếp và ưu tiên hiển thị sẽ được công bố phù hợp với cơ chế vận hành thực tế của website.
+
+## 5. Nội dung và quyền sở hữu trí tuệ
+
+Nội dung và hình ảnh trên GEME được sử dụng trong phạm vi quyền hợp pháp của các chủ thể liên quan. Khách hàng không được sử dụng trái phép nội dung cho mục đích thương mại.
+
+## 6. Bảo mật, khiếu nại và cập nhật
+
+Dữ liệu cá nhân và khiếu nại được xử lý theo các chính sách tương ứng của GEME. Các thay đổi điều khoản được công bố cùng ngày hiệu lực. Không giới hạn các quyền bắt buộc của người tiêu dùng theo pháp luật.
+
+Liên hệ: support.geme@gmail.com hoặc 0943 100 586.`
   }
 ] as const;

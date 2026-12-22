@@ -5,6 +5,7 @@ import { StructuredData } from "../components/structured-data";
 import { GemstoneFaceCollection, type CutChoice, type StoneChoice } from "../components/gemstone-face-collection";
 import { getStoreFacets, getStoreProducts, getStorePromotions, getStoreSalesOverview, requireStoreApi } from "../lib/store-api";
 import { absoluteSiteUrl } from "../lib/seo";
+import { gemstoneChoices } from "../lib/gemstone-choices";
 
 type SearchValue = string | string[] | undefined;
 const firstValue = (value: SearchValue) => Array.isArray(value) ? value[0] : value || "";
@@ -53,16 +54,8 @@ export default async function GemstonePage({ searchParams }: GemstonePageProps) 
   const products = requireStoreApi(productsResult, "danh sách đá quý");
   if (!facets.catalogConnected) throw new Error("Không thể tải bộ lọc đá quý từ GEME API.");
 
-  const uniqueStones = new Map<string, StoneChoice>();
-  for (const item of facets.materials.filter((material) => material.active && material.kind === "STONE" && material.scope === "GEMSTONE")) {
-    if (!uniqueStones.has(item.slug)) uniqueStones.set(item.slug, { id: item.id, name: item.name, slug: item.slug, sortOrder: item.sortOrder });
-  }
   const stoneCategories = facets.categories.filter((category) => category.status === "ACTIVE" && category.kind === "GEMSTONE" && category.level === 2 && (category.usage === "GEMSTONE_TYPE" || facets.categories.some((cut) => cut.status === "ACTIVE" && cut.kind === "GEMSTONE" && cut.level === 3 && cut.parentId === category.id)));
-  for (const item of stoneCategories) {
-    if (!uniqueStones.has(item.slug)) uniqueStones.set(item.slug, { id: item.id, name: item.name, slug: item.slug, sortOrder: item.sortOrder });
-  }
-
-  const stones = [...uniqueStones.values()].sort((left, right) => left.sortOrder - right.sortOrder || left.name.localeCompare(right.name, "vi"));
+  const stones: StoneChoice[] = gemstoneChoices(facets.categories, facets.materials);
   const cuts: CutChoice[] = facets.categories
     .filter((category) => category.status === "ACTIVE" && category.kind === "GEMSTONE" && category.usage === "PRODUCT_CATEGORY" && category.level === 3)
     .flatMap((category) => {

@@ -322,7 +322,8 @@ export function NewArrivals({
         </>}
 
         <div className="new-arrivals-card-area" aria-busy={isPending}>
-          {isPending ? <NewArrivalsSkeleton /> : !connected ? <div className="new-arrivals-message is-error" role="alert"><p>Chưa tải được danh sách thiết kế. Kiểm tra kết nối rồi thử lại.</p><button type="button" onClick={() => router.refresh()}>Thử lại</button></div>
+          {isPending && <span className="sr-only" role="status">Đang cập nhật danh sách…</span>}
+          {isPending && uniqueProducts.length === 0 ? <NewArrivalsSkeleton /> : !connected ? <div className="new-arrivals-message is-error" role="alert"><p>Chưa tải được danh sách thiết kế. Kiểm tra kết nối rồi thử lại.</p><button type="button" onClick={() => router.refresh()}>Thử lại</button></div>
             : uniqueProducts.length === 0 ? <>
               <div className="new-arrivals-message" role="status"><p>{activeFilters ? "Không có thiết kế mới phù hợp với lựa chọn này." : "Hiện chưa có sản phẩm mới đang bán."}</p>{activeFilters && <button type="button" onClick={resetFilters}>Xóa bộ lọc</button>}</div>
               {!activeFilters && <div className="new-arrivals-empty-media">

@@ -89,6 +89,15 @@ jobs:
       - run: pnpm db:generate
       - run: pnpm exec prisma migrate deploy
       - run: pnpm test:integration
+      - run: pnpm exec tsx --test src/commerce/catalog-page-query.integration.spec.ts
+      - run: PGPASSWORD=geme createdb -h localhost -U geme geme_home_favorites_test
+      - run: pnpm exec prisma migrate deploy
+        env:
+          DATABASE_URL: postgresql://geme:geme@127.0.0.1:5432/geme_home_favorites_test
+      - run: pnpm exec tsx --test src/commerce/home-favorites.integration.spec.ts
+        env:
+          DATABASE_URL: postgresql://geme:geme@127.0.0.1:5432/geme_home_favorites_test
+          RUN_HOME_FAVORITES_TESTS: "1"
 
   admin:
     name: Admin build and mapper/proxy tests
@@ -117,6 +126,7 @@ jobs:
       - run: pnpm test:social-proxy
       - run: pnpm test:product-mapper
       - run: pnpm test:order-payment-qr
+      - run: node --experimental-strip-types --test scripts/category-subtree-counts.test.mjs
 
   storefront:
     name: Storefront build and contract tests

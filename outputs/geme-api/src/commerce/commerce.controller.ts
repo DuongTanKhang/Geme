@@ -25,7 +25,7 @@ const admin = (...permissions: AdminPermission[]) => permissions.length
 
 @Controller()
 export class CommerceController {
-  @Get("admin/search") @admin() @Header("Cache-Control", "no-store")
+  @Get("admin/search") @UseGuards(AdminAuthGuard) @RequireAdminPermissions() @Header("Cache-Control", "no-store")
   globalSearch(@Req() request: AdminRequest, @Query("q") q?: string) { return this.globalSearchService.search(request.adminIdentity, q); }
   constructor(private readonly commerce: CommerceService, private readonly adminAuth: AdminAuthService, private readonly adminPermissions: AdminPermissionService, private readonly mediaStore: MediaAssetsService, private readonly sepayBankAccount: SePayBankAccountService, private readonly loyalty: LoyaltyService, private readonly inventoryRead: InventoryReadService, private readonly operations: OperationsService, private readonly productReviews: ProductReviewsService, private readonly globalSearchService: AdminGlobalSearchService) {}
 
@@ -54,6 +54,21 @@ export class CommerceController {
 
   @Get("catalog/home-featured")
   homeBestSellers() { return this.commerce.homeBestSellers(); }
+
+  @Get("catalog/home-favorites")
+  @Header("Cache-Control", "no-store")
+  homeFavorites() { return this.commerce.homeFavorites(); }
+
+  @Get("catalog/home-rail")
+  @Header("Cache-Control", "no-store")
+  homeRail(@Query() query: Record<string, unknown>) {
+    return this.commerce.homeRail({
+      kind: typeof query.kind === "string" ? query.kind : undefined,
+      scope: typeof query.scope === "string" ? query.scope : undefined,
+      page: typeof query.page === "string" ? query.page : undefined,
+      snapshot: typeof query.snapshot === "string" ? query.snapshot : undefined,
+    });
+  }
 
   @Get("products")
   products(@Query() query: Record<string, string>) {
@@ -333,7 +348,7 @@ export class CommerceController {
   @Get("policies/public/registration-consent") @Header("Cache-Control", "no-store") registrationPrivacyPolicy() { return this.commerce.registrationPrivacyPolicy(); }
   @Get("policies/public/:slug") @Header("Cache-Control", "no-store") publicCustomerPolicy(@Param("slug") slug: string) { return this.commerce.publicCustomerPolicy(slug); }
   @Get("policies") @admin("settings.manage") customerPolicies() { return this.commerce.customerPolicies(); }
-  @Patch("policies") @admin("settings.manage") saveCustomerPolicies(@Body() body: { policies?: unknown }) { return this.commerce.saveCustomerPolicies(body?.policies); }
+  @Patch("policies") @admin("settings.manage") saveCustomerPolicies(@Body() body: { policies?: unknown; revision?: unknown }) { return this.commerce.saveCustomerPolicies(body?.policies, body?.revision); }
   @Get("settings") @admin("settings.manage") settings() { return this.commerce.settings(); }
   @Patch("settings") @admin("settings.manage") saveSettings(@Body() body: Record<string, unknown>) { return this.commerce.saveSettings(body); }
   @Get("reports/storefront") storefrontReport() { return this.commerce.storefrontSalesOverview(); }

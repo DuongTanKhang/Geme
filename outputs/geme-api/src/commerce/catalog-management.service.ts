@@ -44,7 +44,7 @@ export class CatalogManagementService {
       await this.prisma.category.upsert({
         where: { slug: category.slug },
         create: { name: category.name, slug: category.slug, kind: "JEWELRY", usage: "PRODUCT_CATEGORY", level: 2, pricingMode: "FIXED", parentId: root.id, sortOrder: category.sortOrder, status: "ACTIVE" },
-        update: { name: category.name, kind: "JEWELRY", usage: "PRODUCT_CATEGORY", level: 2, pricingMode: "FIXED", parentId: root.id },
+        update: { kind: "JEWELRY", usage: "PRODUCT_CATEGORY", level: 2, pricingMode: "FIXED", parentId: root.id },
       });
     }
   }
@@ -142,8 +142,13 @@ export class CatalogManagementService {
       if (!current) throw new NotFoundException("Không tìm thấy danh mục.");
       if (isRequiredJewelryRoot(current) || isRequiredJewelryChild(current, String(current.parentId || ""))) {
         const status = (input.status === undefined ? current.status : enumValue(input.status, ["ACTIVE", "INACTIVE"], current.status)) as typeof current.status;
+        const name = input.name === undefined ? current.name : String(input.name).trim();
+        if (!name) throw new BadRequestException("Tên danh mục không được để trống.");
+        if (input.slug !== undefined && input.slug !== current.slug) {
+          throw new BadRequestException("Không thể đổi đường dẫn của danh mục bắt buộc.");
+        }
         if (status === "ACTIVE") await this.assertActiveCategoryAncestors(current.parentId);
-        const category = await this.prisma.category.update({ where: { id }, data: { status } });
+        const category = await this.prisma.category.update({ where: { id }, data: { status, name } });
         this.catalogReads.invalidateCategoryCache();
         return category;
       }

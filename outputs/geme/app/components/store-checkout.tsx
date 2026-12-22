@@ -8,7 +8,7 @@ import { PaymentCountdown } from "./payment-countdown";
 import { getMarketingSessionId, trackMarketingPageView } from "../lib/marketing-tracking";
 import { measureChatgptEvent } from "../lib/chatgpt-measurement";
 import { trackGa4Event } from "../lib/ga4";
-import CheckoutAddressPicker from "./checkout-address-picker";
+import CheckoutAddressPicker, { validShippingPoint } from "./checkout-address-picker";
 import { isValidEmailAddress, normalizeVietnamesePhone } from "../lib/customer-validation";
 
 type CheckoutLine = {
@@ -192,13 +192,18 @@ export function StoreCheckout() {
 
   useEffect(() => {
     if (!ready || !activeQuote || !lines.length || beginCheckoutTracked.current) return;
-    beginCheckoutTracked.current = true;
-    trackGa4Event("begin_checkout", {
+    const track = () => {
+      if (beginCheckoutTracked.current) return;
+      beginCheckoutTracked.current = trackGa4Event("begin_checkout", {
       currency: "VND",
       value: ga4ItemValue(activeQuote),
       shipping: Number(activeQuote.shippingFee),
       items: ga4CheckoutItems(activeQuote),
-    });
+      });
+    };
+    track();
+    window.addEventListener("geme:ga4-ready", track);
+    return () => window.removeEventListener("geme:ga4-ready", track);
   }, [activeQuote, lines.length, ready]);
 
   useEffect(() => {
@@ -246,7 +251,7 @@ export function StoreCheckout() {
     if (!activeQuote || quoteLoading) { setError(quoteError || "Đang xác nhận giá và tồn kho. Vui lòng thử lại sau ít giây."); return; }
     if (!normalizeVietnamesePhone(customer.phone)) { setError("Số điện thoại phải đúng định dạng Việt Nam, ví dụ 0901234567 hoặc +84901234567."); return; }
     if (!isValidEmailAddress(customer.email)) { setError("Email không đúng định dạng. Hãy nhập email có dạng ten@gmail.com."); return; }
-    if (!shippingLocation) { setError("Hãy chọn địa chỉ gợi ý của VietMap và xác nhận vị trí giao hàng trên bản đồ."); return; }
+    if (!validShippingPoint(shippingLocation)) { setError("Hãy chọn địa chỉ hợp lệ từ gợi ý VietMap."); return; }
     setSubmitting(true);
     try {
       let authenticated = accountSignedIn;
@@ -431,7 +436,7 @@ export function StoreCheckout() {
         {paymentMethod === "BANK_TRANSFER_QR" && <p className="checkout-payment-note">QR được tạo riêng theo đúng tổng tiền và mã đơn. GEME sẽ xác nhận sau khi đối soát giao dịch.</p>}
         <label>Ghi chú<textarea rows={2} value={customer.note} onChange={(event) => { customerTouched.current.add("note"); setCustomer({ ...customer, note: event.target.value }); }} /></label>
         {error && <p className="checkout-error" role="alert">{error}</p>}
-        <button className="checkout-submit" type="submit" disabled={submitting || quoteLoading || !activeQuote || !shippingLocation}>{submitting ? "ĐANG GỬI ĐƠN…" : quoteLoading || !activeQuote ? "ĐANG KIỂM TRA GIÁ…" : !shippingLocation ? "CHỌN VỊ TRÍ GIAO HÀNG TRÊN BẢN ĐỒ" : `XÁC NHẬN ĐẶT HÀNG · ${formatStorePrice(total)}`}</button>
+        <button className="checkout-submit" type="submit" disabled={submitting || quoteLoading || !activeQuote || !validShippingPoint(shippingLocation)}>{submitting ? "ĐANG GỬI ĐƠN…" : quoteLoading || !activeQuote ? "ĐANG KIỂM TRA GIÁ…" : !validShippingPoint(shippingLocation) ? "CHỌN ĐỊA CHỈ GIAO HÀNG" : `XÁC NHẬN ĐẶT HÀNG · ${formatStorePrice(total)}`}</button>
       </form>
     </div> : <section className="checkout-empty"><p>Giỏ hàng chưa có sản phẩm.</p><a href="/san-pham">Khám phá sản phẩm</a></section>}
   </main>;

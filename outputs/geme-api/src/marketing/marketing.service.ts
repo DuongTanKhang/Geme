@@ -123,24 +123,47 @@ export class MarketingService {
     const touchOnly = body.touchOnly === true;
     const consent = body.chatgptAdsConsent === "granted" || body.chatgptAdsConsent === "denied" ? body.chatgptAdsConsent : null;
     const oppref = consent === "granted" && typeof body.oppref === "string" && body.oppref.length <= 512 && !/[\u0000-\u001f\u007f]/u.test(body.oppref) ? body.oppref : null;
-    const adsConsentFields = consent === "granted"
-      ? { openaiAdsConsentAt: existing?.openaiAdsConsentAt || now, ...(oppref ? { openaiOppref: oppref } : {}) }
-      : consent === "denied" ? { openaiAdsConsentAt: null, openaiOppref: null } : {};
     await this.prisma.marketingSession.upsert({
       where: { id },
-      create: { id, visitorHash, source, medium, campaign, referrerHost, landingPath: path, lastPath: path, pageViews: 1, startedAt: now, lastSeenAt: now, ...adsConsentFields },
+      create: { id, visitorHash, source, medium, campaign, referrerHost, landingPath: path, lastPath: path, pageViews: 1, startedAt: now, lastSeenAt: now },
       update: {
         lastPath: path,
         lastSeenAt: now,
-        ...adsConsentFields,
         ...(!touchOnly ? { pageViews: { increment: 1 } } : {}),
         ...(shouldImproveSource ? { source, medium, campaign: campaign || existing?.campaign, referrerHost: referrerHost || existing?.referrerHost } : {}),
         ...(!existing?.referrerHost && referrerHost ? { referrerHost } : {}),
       },
     });
-    if (consent === "denied") {
-      await this.prisma.marketingSession.updateMany({ where: { visitorHash }, data: { openaiAdsConsentAt: null, openaiOppref: null } });
-    }
+    if (consent) await this.recordAdsConsent(visitorHash, consent === "granted", body.adsDecisionAt, id, oppref);
+    return { accepted: true };
+  }
+
+  // Serialize decisions per visitor. A delayed page view cannot undo a newer withdrawal.
+  private async recordAdsConsent(visitorHash: string, granted: boolean, timestamp: unknown, sessionId?: string, oppref?: string | null) {
+    const now = Date.now();
+    const value = typeof timestamp === "number" && Number.isSafeInteger(timestamp) && timestamp > 0 && timestamp <= now + 60_000
+      ? Math.min(timestamp, now) : granted ? 0 : now;
+    const decisionAt = new Date(value);
+    await this.prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtext(${visitorHash}))`;
+      const previous = await tx.marketingAdsConsent.findUnique({ where: { visitorHash } });
+      if (previous && (previous.decisionAt > decisionAt || (+previous.decisionAt === +decisionAt && !previous.granted && granted))) return;
+      await tx.marketingAdsConsent.upsert({ where: { visitorHash }, create: { visitorHash, granted, decisionAt }, update: { granted, decisionAt } });
+      if (!granted) {
+        await tx.marketingSession.updateMany({ where: { visitorHash }, data: { openaiAdsConsentAt: null, openaiOppref: null } });
+      } else if (sessionId) {
+        const session = await tx.marketingSession.findUnique({ where: { id: sessionId }, select: { openaiAdsConsentAt: true } });
+        await tx.marketingSession.updateMany({ where: { id: sessionId, visitorHash }, data: {
+          openaiAdsConsentAt: session?.openaiAdsConsentAt || (value ? decisionAt : new Date(now)), ...(oppref ? { openaiOppref: oppref } : {}),
+        } });
+      }
+    });
+  }
+
+  async revokeAdsConsent(body: Record<string, unknown>) {
+    if (typeof body.visitorId !== "string" || !UUID.test(body.visitorId)) throw new BadRequestException("Mã khách truy cập không hợp lệ.");
+    const visitorHash = createHash("sha256").update(body.visitorId).digest("hex");
+    await this.recordAdsConsent(visitorHash, false, body.decisionAt);
     return { accepted: true };
   }
 

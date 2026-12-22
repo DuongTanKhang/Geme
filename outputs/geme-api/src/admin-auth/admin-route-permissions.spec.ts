@@ -30,3 +30,9 @@ test("Calendar API separates event reads from event management", () => {
 test("gross profit report requires finance read access", () => {
   assert.deepEqual(permissions(CommerceController, "grossProfitReport"), ["finance.read"]);
 });
+
+test("policy drafts and updates require settings management permission", () => {
+  for (const method of ["customerPolicies", "saveCustomerPolicies"]) {
+    assert.deepEqual(permissions(CommerceController, method), ["settings.manage"]);
+  }
+});

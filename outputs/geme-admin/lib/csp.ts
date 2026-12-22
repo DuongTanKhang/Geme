@@ -1,4 +1,4 @@
-/** CSP for server-rendered HTML. Keep the two standalone app copies identical. */
+/** CSP for server-rendered admin HTML. */
 export function contentSecurityPolicy(nonce: string, env: Record<string, string | undefined> = process.env) {
   if (!/^[a-zA-Z0-9+/=_-]{20,}$/.test(nonce)) throw new Error("Invalid CSP nonce");
   const development = env.NODE_ENV !== "production";

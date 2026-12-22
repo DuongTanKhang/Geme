@@ -1749,8 +1749,9 @@ export class InventoryManagementService {
         return tx.inventoryReceipt.findUniqueOrThrow({ where: { id: savedReceipt.id }, include: { items: true } });
       }, { isolationLevel: "Serializable", maxWait: 10_000, timeout: 60_000 });
       for (const id of new Set(changedProductIds)) this.hooks.publishCatalogChange("product", "updated", id);
-      if (syncPos365) await this.pos365.syncReceiptNow(receipt.id);
-      return await this.prisma.inventoryReceipt.findUnique({ where: { id: receipt.id }, include: { items: true } }) || receipt;
+      // The committed receipt is already queued as PENDING. POS365's worker
+      // retries it independently, so an external request must not hold up saving.
+      return receipt;
     } catch (error: any) {
       if (error?.code === "P2002") throw new ConflictException("Mã phiếu hoặc SKU vừa được sử dụng. Kiểm tra số thứ tự và thử lại.");
       if (error?.code === "P2034") {

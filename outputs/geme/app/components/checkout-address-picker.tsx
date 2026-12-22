@@ -3,6 +3,23 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 type Point = { latitude: number; longitude: number };
+type MapStatus = "loading" | "ready" | "unavailable" | "error";
+const SAFE_MAP_MESSAGE = "Không thể hiển thị bản đồ trên thiết bị này. Bạn vẫn có thể sử dụng địa chỉ đã chọn và bổ sung số nhà nếu cần.";
+
+export function validShippingPoint(point: Point | null | undefined): point is Point {
+  return Boolean(point && Number.isFinite(point.latitude) && Number.isFinite(point.longitude)
+    && Math.abs(point.latitude) <= 90 && Math.abs(point.longitude) <= 180);
+}
+
+function supportsWebGL() {
+  try {
+    const canvas = document.createElement("canvas");
+    const gl = canvas.getContext("webgl2") || canvas.getContext("webgl");
+    if (!gl) return false;
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    return true;
+  } catch { return false; }
+}
 type Suggestion = { refId: string; label: string };
 type VietMapInstance = {
   on(event: string, listener: (event: { lngLat?: { lat: number; lng: number } }) => void): VietMapInstance;
@@ -67,10 +84,11 @@ function CheckoutAddressMap({ point, tilemapKey, onAddressChange, onPointChange 
   const addressChangeRef = useRef(onAddressChange);
   const pointChangeRef = useRef(onPointChange);
   const pointRef = useRef(point);
-  const [mapStatus, setMapStatus] = useState("loading");
+  const [mapStatus, setMapStatus] = useState<MapStatus>("loading");
   const [mapError, setMapError] = useState("");
   const [reverseBusy, setReverseBusy] = useState(false);
   const reverseBusyRef = useRef(false);
+  const mapReady = useRef(false);
   addressChangeRef.current = onAddressChange;
   pointChangeRef.current = onPointChange;
   pointRef.current = point;
@@ -78,6 +96,15 @@ function CheckoutAddressMap({ point, tilemapKey, onAddressChange, onPointChange 
   useEffect(() => {
     let disposed = false;
     let currentMap: VietMapInstance | null = null;
+    let reverseController: AbortController | null = null;
+    if (!supportsWebGL()) {
+      setMapStatus("unavailable"); setMapError(SAFE_MAP_MESSAGE);
+      return;
+    }
+    const fail = () => {
+      if (!disposed) { mapReady.current = false; setMapStatus("error"); setMapError(SAFE_MAP_MESSAGE); }
+    };
+    const timeout = window.setTimeout(fail, 12000);
     void loadSdk().then((sdk) => {
       if (disposed || !containerRef.current) return;
       const map = new sdk.Map({
@@ -93,6 +120,7 @@ function CheckoutAddressMap({ point, tilemapKey, onAddressChange, onPointChange 
       mapRef.current = map;
       map.on("load", () => {
         if (disposed) return;
+        try {
         map.addSource(SOURCE_ID, { type: "geojson", data: pointFeature(pointRef.current) });
         map.addLayer({
           id: "geme-checkout-address-pin-circle",
@@ -100,47 +128,58 @@ function CheckoutAddressMap({ point, tilemapKey, onAddressChange, onPointChange 
           source: SOURCE_ID,
           paint: { "circle-radius": 10, "circle-color": "#087b68", "circle-stroke-color": "#ffffff", "circle-stroke-width": 3 },
         });
+        window.clearTimeout(timeout);
+        mapReady.current = true;
         setMapStatus("ready");
+        } catch { window.clearTimeout(timeout); fail(); }
       });
+      map.on("error", fail);
+      map.on("webglcontextlost", fail);
       map.on("click", async (event) => {
         const latitude = Number(event.lngLat?.lat);
         const longitude = Number(event.lngLat?.lng);
-        if (!Number.isFinite(latitude) || !Number.isFinite(longitude) || reverseBusyRef.current) return;
+        if (!mapReady.current || !validShippingPoint({ latitude, longitude })) return;
+        reverseController?.abort();
+        const controller = new AbortController();
+        reverseController = controller;
         reverseBusyRef.current = true;
         setReverseBusy(true);
         setMapError("");
         try {
-          const response = await fetch(`/api/maps/vietmap?action=reverse&lat=${latitude}&lng=${longitude}`, { cache: "no-store", signal: AbortSignal.timeout(9000) });
+          const response = await fetch(`/api/maps/vietmap?action=reverse&lat=${latitude}&lng=${longitude}`, { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(9000)]) });
           const result = await response.json() as { address?: string; latitude?: number; longitude?: number; message?: string };
           if (!response.ok || !result.address) throw new Error(result.message || "Không xác định được địa chỉ tại vị trí đã chọn.");
           const selected = { latitude: Number(result.latitude), longitude: Number(result.longitude) };
+          if (disposed || controller.signal.aborted || !validShippingPoint(selected)) return;
           pointChangeRef.current(selected);
           addressChangeRef.current(result.address);
-        } catch (error) {
-          setMapError(error instanceof Error ? error.message : "Không thể xác nhận vị trí này.");
+        } catch {
+          if (!disposed && !controller.signal.aborted) setMapError("Không thể xác nhận vị trí mới. Địa chỉ đã chọn vẫn được giữ lại.");
         } finally {
-          reverseBusyRef.current = false;
-          setReverseBusy(false);
+          if (reverseController === controller && !disposed) { reverseBusyRef.current = false; setReverseBusy(false); }
         }
       });
-    }).catch((error) => {
-      if (!disposed) { setMapStatus("error"); setMapError(error instanceof Error ? error.message : "Không thể tải bản đồ VietMap."); }
+    }).catch(() => {
+      window.clearTimeout(timeout); fail();
     });
-    return () => { disposed = true; currentMap?.remove(); mapRef.current = null; };
+    return () => { disposed = true; window.clearTimeout(timeout); reverseController?.abort(); mapReady.current = false; currentMap?.remove(); mapRef.current = null; };
   }, [tilemapKey]);
 
   useEffect(() => {
     const map = mapRef.current;
-    if (!map) return;
-    map.getSource(SOURCE_ID)?.setData(pointFeature(point));
-    map.easeTo({ center: [point.longitude, point.latitude], zoom: 16, duration: 400 });
+    if (!map || !mapReady.current) return;
+    try {
+      map.getSource(SOURCE_ID)?.setData(pointFeature(point));
+      map.easeTo({ center: [point.longitude, point.latitude], zoom: 16, duration: 400 });
+    } catch { setMapStatus("error"); setMapError(SAFE_MAP_MESSAGE); }
   }, [point.latitude, point.longitude]);
 
   return <div className="checkout-address-map-card">
     <div className="checkout-address-map-heading"><strong>Vị trí giao hàng</strong><span>Chạm vào bản đồ để chỉnh lại ghim</span></div>
-    <div className="checkout-address-map" ref={containerRef} aria-label="Bản đồ chọn vị trí giao hàng" />
+    <div className="checkout-address-map" ref={containerRef} aria-label="Bản đồ chọn vị trí giao hàng" hidden={mapStatus === "unavailable" || mapStatus === "error"} />
+    {(mapStatus === "unavailable" || mapStatus === "error") && <div className="checkout-map-fallback" role="status"><strong>Địa chỉ giao hàng đã chọn</strong><p>{SAFE_MAP_MESSAGE}</p></div>}
     {(mapStatus === "loading" || reverseBusy) && <p className="checkout-address-map-status" role="status">{reverseBusy ? "Đang nhận diện địa chỉ tại vị trí mới…" : "Đang tải bản đồ VietMap…"}</p>}
-    {mapError && <p className="checkout-address-map-error" role="alert">{mapError}</p>}
+    {mapError && mapStatus === "ready" && <p className="checkout-address-map-error" role="alert">{mapError}</p>}
     {mapStatus === "ready" && !reverseBusy && !mapError && <p className="checkout-address-map-help">Nếu ghim chưa đúng cửa/điểm nhận, chạm đúng vị trí trên bản đồ. Địa chỉ sẽ được cập nhật theo vị trí mới.</p>}
   </div>;
 }
@@ -159,10 +198,13 @@ export default function CheckoutAddressPicker({ value, point, onAddressChange, o
   const [tilemapKey, setTilemapKey] = useState("");
   const [apiReady, setApiReady] = useState<boolean | null>(null);
   const skipSearch = useRef(false);
+  const selectionController = useRef<AbortController | null>(null);
   const onAddressChangeRef = useRef(onAddressChange);
   const onPointChangeRef = useRef(onPointChange);
   onAddressChangeRef.current = onAddressChange;
   onPointChangeRef.current = onPointChange;
+
+  useEffect(() => () => { selectionController.current?.abort(); }, []);
 
   useEffect(() => {
     let alive = true;
@@ -200,21 +242,25 @@ export default function CheckoutAddressPicker({ value, point, onAddressChange, o
   }, [apiReady, point, value]);
 
   const selectSuggestion = useCallback(async (suggestion: Suggestion) => {
+    selectionController.current?.abort();
+    const controller = new AbortController();
+    selectionController.current = controller;
     setSelecting(true);
     setNotice("");
     setSuggestions([]);
     try {
-      const response = await fetch(`/api/maps/vietmap?action=place&refid=${encodeURIComponent(suggestion.refId)}`, { cache: "no-store", signal: AbortSignal.timeout(9000) });
+      const response = await fetch(`/api/maps/vietmap?action=place&refid=${encodeURIComponent(suggestion.refId)}`, { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(9000)]) });
       const result = await response.json() as { latitude?: number; longitude?: number; address?: string; message?: string };
-      if (!response.ok || !result.address || !Number.isFinite(Number(result.latitude)) || !Number.isFinite(Number(result.longitude))) throw new Error(result.message || "Không lấy được tọa độ địa chỉ đã chọn.");
+      if (controller.signal.aborted) return;
+      if (!response.ok || !result.address || !validShippingPoint({ latitude: result.latitude as number, longitude: result.longitude as number })) throw new Error("Không lấy được tọa độ địa chỉ đã chọn.");
       skipSearch.current = true;
       onAddressChangeRef.current(result.address);
       onPointChangeRef.current({ latitude: Number(result.latitude), longitude: Number(result.longitude) });
       setNotice("");
-    } catch (error) {
-      setNotice(error instanceof Error ? error.message : "Không lấy được vị trí. Hãy chọn lại địa chỉ.");
+    } catch {
+      if (!controller.signal.aborted) setNotice("Không lấy được vị trí. Hãy chọn lại địa chỉ.");
     } finally {
-      setSelecting(false);
+      if (selectionController.current === controller) setSelecting(false);
     }
   }, []);
 
@@ -230,7 +276,7 @@ export default function CheckoutAddressPicker({ value, point, onAddressChange, o
         aria-controls="checkout-address-suggestions"
         aria-expanded={suggestions.length > 0}
         placeholder="Nhập số nhà, tên đường, phường/xã, quận/huyện…"
-        onChange={(event) => { onAddressChange(event.target.value); onPointChange(null); setNotice(""); }}
+        onChange={(event) => { selectionController.current?.abort(); selectionController.current = null; setSelecting(false); onAddressChange(event.target.value); onPointChange(null); setNotice(""); }}
       />
       {(searching || selecting) && <span className="checkout-address-progress" role="status">{selecting ? "Đang xác định vị trí…" : "Đang tìm…"}</span>}
       {suggestions.length > 0 && <ul id="checkout-address-suggestions" className="checkout-address-suggestions" role="listbox" aria-label="Gợi ý địa chỉ VietMap">
@@ -240,7 +286,7 @@ export default function CheckoutAddressPicker({ value, point, onAddressChange, o
     <small className="checkout-address-instruction">Chọn một địa chỉ trong gợi ý của VietMap. Bản đồ sẽ hiện ra để bạn xác nhận hoặc chỉnh chính xác điểm giao.</small>
     {apiReady === false && <p className="checkout-address-map-error" role="alert">VietMap chưa được cấu hình đầy đủ trên máy chủ. Không thể xác nhận địa chỉ để đặt hàng.</p>}
     {notice && <p className="checkout-address-map-error" role="alert">{notice}</p>}
-    {point && tilemapKey && <CheckoutAddressMap point={point} tilemapKey={tilemapKey} onAddressChange={(address) => { skipSearch.current = true; onAddressChange(address); }} onPointChange={onPointChange}/>}
-    {point && !tilemapKey && <p className="checkout-address-map-error" role="alert">Chưa có VietMap Tilemap key để hiển thị bản đồ xác nhận vị trí.</p>}
+    {validShippingPoint(point) && tilemapKey && <CheckoutAddressMap point={point} tilemapKey={tilemapKey} onAddressChange={(address) => { skipSearch.current = true; onAddressChange(address); }} onPointChange={onPointChange}/>}
+    {validShippingPoint(point) && !tilemapKey && <p className="checkout-address-map-status" role="status">{SAFE_MAP_MESSAGE}</p>}
   </div>;
 }

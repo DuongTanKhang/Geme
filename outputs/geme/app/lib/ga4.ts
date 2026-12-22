@@ -1,4 +1,5 @@
 export const GA4_CONSENT_STORAGE_KEY = "geme-ga4-consent-v1";
+import { readConsent } from "./consent-storage";
 
 export type Ga4Item = {
   item_id: string;
@@ -18,10 +19,7 @@ declare global {
   }
 }
 
-function hasAnalyticsConsent() {
-  try { return localStorage.getItem(GA4_CONSENT_STORAGE_KEY) === "granted"; }
-  catch { return false; }
-}
+export function hasAnalyticsConsent() { return readConsent(GA4_CONSENT_STORAGE_KEY) === "granted"; }
 
 export function trackGa4Event(eventName: string, parameters: Record<string, unknown> = {}) {
   const measurementId = process.env.NEXT_PUBLIC_GA4_MEASUREMENT_ID?.trim();
