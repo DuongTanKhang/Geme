@@ -27,6 +27,22 @@ try {
     { id: "00000000-0000-4000-8000-000000000002", sku: "E2E-DRAFT", slug: "nhan-e2e-draft", name: "Nhẫn bản nháp", kind: "JEWELRY", categoryId: category.id, status: "DRAFT", price: 100000, stock: 5 },
     ...Array.from({ length: 7 }, (_, index) => ({ id: `00000000-0000-4000-8000-${String(index + 3).padStart(12, "0")}`, sku: `E2E-RAIL-${index}`, slug: `nhan-rail-e2e-${index}`, name: `Nhẫn rail thử nghiệm ${index}`, kind: "JEWELRY", categoryId: category.id, status: "ACTIVE", price: 100000, stock: 5, isNew: true })),
   ] });
+  await db.product.create({ data: {
+    id: "00000000-0000-4000-8000-000000000100", sku: "E2E-GALLERY", slug: "gallery-e2e",
+    name: "Sản phẩm gallery thử nghiệm", kind: "JEWELRY", categoryId: category.id,
+    status: "ACTIVE", price: 100000, stock: 5,
+    images: { create: [
+      { url: "/images/home/geme/01-hero-opal.webp", alt: "Ảnh thử nghiệm 1", sortOrder: 0, isPrimary: true },
+      { url: "/images/geme-ring-editorial.png", alt: "Ảnh thử nghiệm 2", sortOrder: 1 },
+      { url: "/images/errors/geme-404-ring.webp", alt: "Ảnh thử nghiệm 3", sortOrder: 2 },
+    ] },
+    variants: { create: [
+      { optionKey: "A", quality: "A", sku: "E2E-GALLERY-A", price: 100000, stock: 5, sortOrder: 0,
+        imageUrls: ["/images/home/geme/01-hero-opal.webp", "/images/geme-ring-editorial.png"] },
+      { optionKey: "B", quality: "B", sku: "E2E-GALLERY-B", price: 100000, stock: 5, sortOrder: 1,
+        imageUrls: ["/images/errors/geme-404-ring.webp"] },
+    ] },
+  } });
   await db.adminUser.create({ data: { email: "admin@example.invalid", displayName: "E2E Admin", role: "SUPER_ADMIN", passwordHash: await hash("e2e-test-only-password", 10) } });
   await db.blogPost.create({ data: { slug: "cam-nang-da-quy", title: "Cẩm nang đá quý thử nghiệm", content: "Nội dung thử nghiệm.", status: "PUBLISHED", publishedAt: new Date() } });
 } finally {

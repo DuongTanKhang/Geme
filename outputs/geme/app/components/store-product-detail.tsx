@@ -1,17 +1,17 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { SyntheticEvent } from "react";
-import Image from "next/image";
 import Link from "next/link";
 import type { StoreCategory, StoreProduct, StorePromotion } from "../lib/store-api";
-import { isStoreMediaProxyUrl, storeMediaDeliveryUrl } from "../lib/store-media";
 import { formatStorePrice } from "../lib/store-format";
 import { formatStorePromotionPeriod, getStoreProductPrice } from "../lib/store-promotion";
 import { trackMarketingCartAdd } from "../lib/marketing-tracking";
 import { measureChatgptEvent } from "../lib/chatgpt-measurement";
 import { trackGa4Event } from "../lib/ga4";
 import { useWishlist } from "./wishlist-provider";
+import { ProductPhoto } from "./product-photo";
+import { ProductMediaLightbox, type GalleryMedia } from "./product-media-lightbox";
+import { useGallerySwipe } from "./use-gallery-swipe";
 
 type DetailTab = "description" | "reviews";
 
@@ -20,13 +20,6 @@ const bangleShapeName = (shape?: string | null) => ({ ROUND: "Tròn", OVAL: "Ova
 
 function HeartIcon({ filled = false }: { filled?: boolean }) {
   return <svg viewBox="0 0 24 24" fill={filled ? "currentColor" : "none"} aria-hidden="true"><path d="M20.8 8.8c0 5-8.8 10.3-8.8 10.3S3.2 13.8 3.2 8.8A4.5 4.5 0 0 1 12 6.5a4.5 4.5 0 0 1 8.8 2.3Z" /></svg>;
-}
-
-function ProductPhoto({ url, alt, className = "", loading = "lazy", sizes = "(max-width: 760px) 100vw, 50vw", onLoad }: { url?: string; alt: string; className?: string; loading?: "eager" | "lazy"; sizes?: string; onLoad?: (event: SyntheticEvent<HTMLImageElement>) => void }) {
-  const imageUrl = storeMediaDeliveryUrl(url);
-  return url
-    ? <Image className={className} src={imageUrl || url} alt={alt} width={1200} height={1200} sizes={sizes} quality={80} loading={loading} fetchPriority={loading === "eager" ? "high" : undefined} unoptimized={isStoreMediaProxyUrl(imageUrl || url)} onLoad={onLoad} />
-    : <div className={`${className} detail-photo-empty`} role="img" aria-label={`${alt} — chưa có ảnh`}>Chưa có ảnh</div>;
 }
 
 function RelatedProductCard({ product }: { product: StoreProduct }) {
@@ -78,6 +71,8 @@ export function StoreProductDetail({
     [product.sphereItems],
   );
   const [activeImage, setActiveImage] = useState(0);
+  const [lightboxSource, setLightboxSource] = useState("");
+  const [failedImages, setFailedImages] = useState<Set<string>>(() => new Set());
   const detailGalleryRef = useRef<HTMLDivElement>(null);
   const detailMainImageRef = useRef<HTMLDivElement>(null);
   const [detailImageRatio, setDetailImageRatio] = useState(1.067);
@@ -136,12 +131,18 @@ export function StoreProductDetail({
   const sphereImages = (selectedSphereItem?.imageUrls || []).map((url, index) => ({ url, alt: `${product.name} · ${new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 3 }).format(selectedSphereItem?.weightKg || 0)} kg`, sortOrder: index, isPrimary: index === 0 }));
   const fallbackImages = bangleProduct ? images.slice(0, 1) : images;
   const displayImages = (product.hasWeightItems ? sphereImages : variantImages.length ? variantImages : fallbackImages).slice(0, bangleProduct ? 1 : 10);
-  const galleryMedia = [
+  const galleryMedia: GalleryMedia[] = [
     ...displayImages.map((image) => ({ kind: "image" as const, image })),
     ...(selectedVariant?.videoUrl ? [{ kind: "variant-video" as const, url: selectedVariant.videoUrl }] : []),
   ];
   const activeImageIndex = Math.min(activeImage, Math.max(galleryMedia.length - 1, 0));
   const activeMedia = galleryMedia[activeImageIndex];
+  const gallerySource = JSON.stringify([product.id, selectedVariantKey, selectedSphereItemId]);
+  const navigateGallery = (direction: -1 | 1) => {
+    const count = galleryMedia.length;
+    if (count > 1) setActiveImage(previous => (Math.min(previous, count - 1) + direction + count) % count);
+  };
+  const swipe = useGallerySwipe(navigateGallery, galleryMedia.length > 1, () => setLightboxSource(gallerySource));
   useEffect(() => {
     const gallery = detailGalleryRef.current;
     const frame = detailMainImageRef.current;
@@ -201,6 +202,7 @@ export function StoreProductDetail({
     if (next) {
       setSelectedVariantKey(variantKey(next));
       setQuantity(1);
+      setActiveImage(0);
     }
   };
   const setBangleShape = (shape: string) => {
@@ -306,15 +308,24 @@ export function StoreProductDetail({
           <div ref={detailMainImageRef} className="detail-main-image">
             {activeMedia?.kind === "variant-video"
               ? <video className="detail-variant-video" src={activeMedia.url} controls playsInline preload="metadata" aria-label={"Video " + (selectedVariant?.sku || product.name)} onLoadedMetadata={(event) => { const video = event.currentTarget; if (video.videoWidth && video.videoHeight) setDetailImageRatio(video.videoWidth / video.videoHeight); }} />
-              : <ProductPhoto key={activeImageIndex} className={activeImageIndex > 0 ? "detail-active-photo" : ""} url={activeMedia?.kind === "image" ? activeMedia.image.url : undefined} alt={activeMedia?.kind === "image" ? activeMedia.image.alt || product.name : product.name} loading="eager" onLoad={(event) => { const image = event.currentTarget; if (image.naturalWidth && image.naturalHeight) setDetailImageRatio(image.naturalWidth / image.naturalHeight); }} />}
+              : activeMedia?.kind === "image" && activeMedia.image.url && !failedImages.has(activeMedia.image.url)
+                ? <button type="button" className="detail-photo-open" aria-label="Phóng to ảnh sản phẩm" {...swipe.handlers} onClick={event => {
+                    if (swipe.shouldSuppressClick(event)) { event.preventDefault(); event.stopPropagation(); return; }
+                    setLightboxSource(gallerySource);
+                  }}>
+                    <ProductPhoto key={activeMedia.image.url} className={activeImageIndex > 0 ? "detail-active-photo" : ""} url={activeMedia.image.url} alt={activeMedia.image.alt || product.name} loading="eager" onError={() => { const url = activeMedia.image.url; setFailedImages(old => new Set(old).add(url)); }} onLoad={event => { const image = event.currentTarget; if (image.naturalWidth && image.naturalHeight) setDetailImageRatio(image.naturalWidth / image.naturalHeight); }} />
+                  </button>
+                : <ProductPhoto alt={product.name} />}
             <button className={`detail-image-heart${isSaved ? " is-saved" : ""}`} type="button" aria-label={isSaved ? "Bỏ khỏi danh sách yêu thích" : "Thêm vào danh sách yêu thích"} aria-pressed={isSaved} aria-busy={wishlistPending} disabled={wishlistPending} onClick={(event) => { event.preventDefault(); event.stopPropagation(); void handleFavorite(); }}><HeartIcon filled={isSaved} /></button>
             {galleryMedia.length > 1 && <>
-              <button className="detail-image-arrow is-prev" type="button" onClick={() => setActiveImage((activeImageIndex + galleryMedia.length - 1) % galleryMedia.length)} aria-label="Ảnh trước">‹</button>
-              <button className="detail-image-arrow is-next" type="button" onClick={() => setActiveImage((activeImageIndex + 1) % galleryMedia.length)} aria-label="Ảnh tiếp theo">›</button>
+              <button className="detail-image-arrow is-prev" type="button" onClick={() => navigateGallery(-1)} aria-label="Ảnh trước">‹</button>
+              <button className="detail-image-arrow is-next" type="button" onClick={() => navigateGallery(1)} aria-label="Ảnh tiếp theo">›</button>
               <span className="detail-image-count">{activeImageIndex + 1}/{galleryMedia.length}</span>
             </>}
           </div>
         </div>
+
+        {lightboxSource === gallerySource && activeMedia && <ProductMediaLightbox media={galleryMedia} index={activeImageIndex} productName={product.name} navigate={navigateGallery} onClose={() => setLightboxSource("")} />}
 
         <div className="detail-info">
           <span className="eyebrow">{product.kind === "GEMSTONE" ? "ĐÁ QUÝ" : categoryName?.toLocaleUpperCase("vi") || "TRANG SỨC"}</span>

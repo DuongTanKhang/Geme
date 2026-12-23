@@ -6,6 +6,8 @@ import { StoreProductCard } from "./store-product-grid";
 
 type WindowRange = { low: number; high: number };
 const wrap = (index: number, count: number) => ((index % count) + count) % count;
+const HOME_RAIL_SPEED_DESKTOP = 40;
+const HOME_RAIL_SPEED_MOBILE = 32;
 
 export function HomeProductRail({ label, products, promotions, hasMore, onMore }: {
   label: string; products: StoreProduct[]; promotions: StorePromotion[]; hasMore: boolean; onMore: () => void;
@@ -18,7 +20,7 @@ export function HomeProductRail({ label, products, promotions, hasMore, onMore }
   const [overflow, setOverflow] = useState(false);
   const settings = useRef({ products, hasMore, onMore, range });
   settings.current = { products, hasMore, onMore, range };
-  const geometry = useRef({ step: 0, width: 0, previousHigh: -1, position: 0, written: 0, initialized: false });
+  const geometry = useRef({ step: 0, width: 0, max: 0, previousHigh: -1, position: 0, written: 0, initialized: false });
   const interaction = useRef({ hover: false, touch: false, focus: false, until: 0, pending: false });
   const centerRef = useRef(0);
 
@@ -26,6 +28,7 @@ export function HomeProductRail({ label, products, promotions, hasMore, onMore }
     const el = rail.current;
     if (!el) return;
     const g = geometry.current;
+    g.max = Math.max(0, el.scrollWidth - el.clientWidth);
     const cards = el.children;
     if (cards.length > 1) {
       const a = cards[0].getBoundingClientRect();
@@ -90,6 +93,7 @@ export function HomeProductRail({ label, products, promotions, hasMore, onMore }
       g.position = el.scrollLeft;
     }
     g.written = el.scrollLeft;
+    el.style.removeProperty("--rail-remainder");
     g.previousHigh = range.high;
     interaction.current.pending = false;
     const frame = requestAnimationFrame(refresh);
@@ -119,14 +123,19 @@ export function HomeProductRail({ label, products, promotions, hasMore, onMore }
       refresh();
     });
     resize.observe(el);
+    let refreshTimer: ReturnType<typeof setTimeout> | undefined;
     const scroll = () => {
       const g = geometry.current;
       if (Math.abs(el.scrollLeft - g.written) > 2) {
         g.position = el.scrollLeft;
         g.written = el.scrollLeft;
+        el.style.removeProperty("--rail-remainder");
         interaction.current.until = performance.now() + 3000;
       }
-      refresh();
+      // Window updates need geometry checks near card boundaries, not on every frame.
+      if (refreshTimer === undefined) {
+        refreshTimer = setTimeout(() => { refreshTimer = undefined; refresh(); }, 80);
+      }
     };
     const release = () => {
       if (interaction.current.touch) {
@@ -139,6 +148,7 @@ export function HomeProductRail({ label, products, promotions, hasMore, onMore }
     window.addEventListener("pointercancel", release);
     return () => {
       observer.disconnect(); resize.disconnect(); media.removeEventListener("change", motion);
+      if (refreshTimer !== undefined) clearTimeout(refreshTimer);
       el.removeEventListener("scroll", scroll);
       window.removeEventListener("pointerup", release); window.removeEventListener("pointercancel", release);
     };
@@ -152,6 +162,7 @@ export function HomeProductRail({ label, products, promotions, hasMore, onMore }
     if (!el) return;
     let frame = 0;
     let previous: number | null = null;
+    const mobile = window.matchMedia("(max-width: 767px)");
     const tick = (now: number) => {
       const state = interaction.current;
       const delta = previous === null ? 0 : Math.min((now - previous) / 1000, 0.05);
@@ -160,12 +171,13 @@ export function HomeProductRail({ label, products, promotions, hasMore, onMore }
         previous = null;
       } else {
         const g = geometry.current;
-        const speed = window.matchMedia("(max-width: 767px)").matches ? 14 : 18;
-        const max = Math.max(0, el.scrollWidth - el.clientWidth);
-        g.position = Math.max(0, Math.min(max, g.position - speed * delta));
+        const speed = mobile.matches ? HOME_RAIL_SPEED_MOBILE : HOME_RAIL_SPEED_DESKTOP;
+        g.position = Math.max(0, Math.min(g.max, g.position - speed * delta));
         el.scrollLeft = g.position;
         g.written = el.scrollLeft;
-        refresh();
+        // Some browsers round scrollLeft to whole pixels. Preserve the fraction
+        // visually so the cards move evenly between scroll updates.
+        el.style.setProperty("--rail-remainder", `${g.written - g.position}px`);
       }
       frame = requestAnimationFrame(tick);
     };
