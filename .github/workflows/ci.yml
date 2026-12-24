@@ -123,6 +123,7 @@ jobs:
       - run: pnpm audit --prod
       - run: pnpm build
       - run: pnpm exec tsc --noEmit
+      - run: node --require ../../scripts/tsx-test-register.cjs --test scripts/policy-body.test.tsx
       - run: pnpm test:social-proxy
       - run: pnpm test:product-mapper
       - run: pnpm test:order-payment-qr
@@ -149,6 +150,8 @@ jobs:
           cache: pnpm
           cache-dependency-path: outputs/geme/pnpm-lock.yaml
       - run: pnpm install --frozen-lockfile
+      - run: node --test scripts/policy-renderer-parity.test.mjs
+      - run: node --require ../../scripts/tsx-test-register.cjs --test scripts/policy-body.test.tsx
       - run: pnpm audit --prod
       - run: node ../../scripts/verify-production-release.mjs
       - run: pnpm build
@@ -156,6 +159,7 @@ jobs:
       - run: pnpm test:seo
       - run: pnpm test:commerce
       - run: pnpm test:registration-policy
+      - run: pnpm test:home-favorites
       - run: node --experimental-strip-types --test ../../scripts/security-csp.test.mjs
 
   storefront-e2e:
