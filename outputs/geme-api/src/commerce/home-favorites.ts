@@ -7,15 +7,16 @@ export const HOME_FINAL_RETURN_STATUSES = ["RECEIVED", "CLOSED"] as const;
 export type HomeRankRow = { productId: string; netUnits: bigint; latestSale: Date };
 export type HomeFavoritesResult<T> = { mode: "ranked" | "suggested"; products: T[] } | { mode: "empty"; products: [] };
 
-export function readHomeRankBatch(prisma: PrismaService, now: Date, statuses: readonly string[], size: number, offset: number) {
+export function readHomeRankBatch(prisma: PrismaService, now: Date, statuses: readonly string[], size: number, offset: number, kind?: "JEWELRY" | "GEMSTONE") {
   if (!statuses.length) throw new Error("Home favorites: missing final return status mapping");
   const from = new Date(now.getTime() - 30 * 86400000);
+  const kindFilter = kind ? Prisma.sql`AND EXISTS (SELECT 1 FROM products p WHERE p.id = i.product_id AND p.kind = CAST(${kind} AS product_kind))` : Prisma.empty;
   return prisma.$queryRaw<HomeRankRow[]>`
     WITH sold_lines AS (
       SELECT i.id, i.product_id, i.quantity, o.delivered_at
       FROM order_items i JOIN orders o ON o.id = i.order_id
       WHERE o.status = 'DELIVERED' AND o.delivered_at >= ${from}
-        AND o.delivered_at <= ${now} AND i.product_id IS NOT NULL
+        AND o.delivered_at <= ${now} AND i.product_id IS NOT NULL ${kindFilter}
     ), valid_returns AS (
       SELECT ri.order_item_id, SUM(ri.quantity)::bigint AS returned_units
       FROM order_return_items ri JOIN order_returns r ON r.id = ri.return_id

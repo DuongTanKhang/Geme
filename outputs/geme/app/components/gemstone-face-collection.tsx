@@ -135,7 +135,7 @@ export function GemstoneFaceCollection({ activeStone = "", activeCut = "", stone
 
   const filteredProducts = useMemo(() => {
     const filtered = products.filter((product) => {
-      const productStones = [product.materialOption?.slug, product.gemstoneType?.slug, product.category?.slug].filter(Boolean);
+      const productStones = [product.materialOption?.slug, product.gemstoneType?.slug, product.sphereStoneType?.slug, product.category?.slug].filter(Boolean);
       const categoryBelongsToStone = cuts.some((cut) => cut.slug === product.category?.slug && cut.parentSlug === selectedStone);
       const matchesStone = !selectedStone || productStones.includes(selectedStone) || categoryBelongsToStone;
       const selectedCutChoice = cuts.find((cut) => cut.slug === selectedCut);

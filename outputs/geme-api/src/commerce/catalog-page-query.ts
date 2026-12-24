@@ -71,6 +71,17 @@ export async function catalogPageQuery(db: PrismaService, options: Options) {
   const materialById = new Map(materials.map(m => [m.id, m]));
   const sphereById = new Map(spheres.map(s => [s.id, s.slug]));
   const categoryById = new Map(categories.map(c => [c.id, c]));
+  // Some gemstone products are assigned only to a cut category below the stone.
+  const stoneCategory = (id: string | null) => {
+    const visited = new Set<string>();
+    let category = id ? categoryById.get(id) : undefined;
+    while (category && !visited.has(category.id)) {
+      visited.add(category.id);
+      if (category.kind === "GEMSTONE" && category.level === 2 && category.status === "ACTIVE") return category;
+      category = category.parentId ? categoryById.get(category.parentId) : undefined;
+    }
+    return undefined;
+  };
   const categoryCounts = new Map<string, number>(), stoneCounts = new Map<string, number>();
   for (const g of groups) {
     for (const [id, scope] of scopes) if (g.categoryId && scope.has(g.categoryId)) {
@@ -81,6 +92,7 @@ export async function catalogPageQuery(db: PrismaService, options: Options) {
       g.materialOptionId ? materialById.get(g.materialOptionId)?.slug : undefined,
       g.gemstoneTypeId ? categoryById.get(g.gemstoneTypeId)?.slug : undefined,
       g.sphereStoneTypeId ? sphereById.get(g.sphereStoneTypeId) : undefined,
+      kind === "GEMSTONE" ? stoneCategory(g.categoryId)?.slug : undefined,
     ].filter((s): s is string => Boolean(s)));
     for (const slug of slugs) stoneCounts.set(slug, (stoneCounts.get(slug) || 0) + g._count._all);
   }
@@ -117,10 +129,13 @@ export async function catalogPageQuery(db: PrismaService, options: Options) {
   }
   if (stoneSlugs.size) {
     const slugs = [...stoneSlugs];
+    const normalized = new Set(slugs.map(slug => slug.toLowerCase()));
+    const stoneCategoryIds = kind === "GEMSTONE" ? categories.filter(c => normalized.has(stoneCategory(c.id)?.slug.toLowerCase() || "")).map(c => c.id) : [];
     conditions.push({ OR: [
       { materialOption: { is: { slug: { in: slugs, mode: "insensitive" } } } },
       { gemstoneType: { is: { slug: { in: slugs, mode: "insensitive" } } } },
       { sphereStoneType: { is: { slug: { in: slugs, mode: "insensitive" } } } },
+      ...(stoneCategoryIds.length ? [{ categoryId: { in: stoneCategoryIds } }] : []),
     ] });
   }
   if (sizes.size) conditions.push({ variants: { some: { beadSize: { in: [...sizes], mode: "insensitive" } } } });

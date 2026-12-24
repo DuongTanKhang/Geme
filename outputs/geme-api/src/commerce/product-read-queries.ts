@@ -3,7 +3,7 @@ import { isNewLabelActive } from "./new-arrivals.rules.js";
 
 export const includeProduct = { category: true, gemstoneType: true, materialOption: true, sphereStoneType: { select: { id: true, name: true, group: { select: { id: true, name: true } } } }, jewelryStoneGroup: true, images: { orderBy: { sortOrder: "asc" as const } }, variants: { orderBy: { sortOrder: "asc" as const } }, sphereItems: { orderBy: { sortOrder: "asc" as const }, select: { id: true, label: true, weightKg: true, price: true, imageUrls: true, status: true, sortOrder: true } } } satisfies Prisma.ProductInclude;
 export const selectAdminProductSummary = {
-  id: true, sku: true, name: true, kind: true, categoryId: true, gemstoneTypeId: true, materialOptionId: true,
+  id: true, sku: true, name: true, kind: true, categoryId: true, gemstoneTypeId: true, materialOptionId: true, metalMaterial: true, stoneShape: true,
   jewelryStoneGroupId: true, status: true, isNew: true, newUntil: true, firstPublishedAt: true, publicationHistoryKnown: true, isPremiumGemstone: true, price: true, originalPrice: true, stock: true, stockKg: true,
   pos365PriceSyncStatus: true, pos365PriceSyncError: true, pos365PriceSyncedAt: true,
   sphereQuality: true,
@@ -40,6 +40,8 @@ export const selectStorefrontListing = {
   categoryId: true,
   gemstoneTypeId: true,
   materialOptionId: true,
+  metalMaterial: true,
+  stoneShape: true,
   jewelryStoneGroupId: true,
   status: true,
   seoTitle: true,

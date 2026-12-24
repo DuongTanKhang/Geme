@@ -1,6 +1,24 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildHomeSuggestions, homeRailPage, HomeRailSnapshots } from "./home-rail-snapshots.js";
+import { buildHomeSuggestions, HOME_SUGGESTED_LIMIT, homeRailPage, HomeRailSnapshots, mergeHomeSuggestionPools } from "./home-rail-snapshots.js";
+
+test("mixed suggestions preserve each ranked pool, balance 3:2 and fill shortages", () => {
+  const jewelry = Array.from({ length: 200 }, (_, i) => `j${i}`);
+  const stones = Array.from({ length: 200 }, (_, i) => `g${i}`);
+  const mixed = mergeHomeSuggestionPools(jewelry, stones);
+  assert.equal(mixed.length, HOME_SUGGESTED_LIMIT);
+  assert.equal(mixed.filter(id => id.startsWith("j")).length, 120);
+  assert.equal(mixed.filter(id => id.startsWith("g")).length, 80);
+  assert.deepEqual(mixed.slice(0, 5), ["j0", "g0", "j1", "g1", "j2"]);
+  assert.deepEqual(mergeHomeSuggestionPools(jewelry, []), jewelry);
+  assert.deepEqual(mergeHomeSuggestionPools([], stones), stones);
+  assert.equal(mergeHomeSuggestionPools(jewelry, stones.slice(0, 10)).length, 200);
+  assert.deepEqual(mergeHomeSuggestionPools([], []), []);
+  assert.equal(new Set(mergeHomeSuggestionPools(["a", "b"], ["a", "c"])).size, 3);
+  const pages = Array.from({ length: 17 }, (_, i) => homeRailPage(mixed, i + 1));
+  assert.deepEqual(pages.flatMap(page => page.ids), mixed);
+  assert.equal(pages[16].hasMore, false);
+});
 
 test("all tagged products paginate in stable groups of 12 without an 8 or 100 limit", () => {
   for (const count of [0, 1, 2, 3, 4, 5, 6, 7, 8, 12, 100, 137]) {

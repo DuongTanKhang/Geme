@@ -30,6 +30,7 @@ export class MerchantApiService {
   private cached: { expires: number; methods: MerchantMethod[]; modules: Array<{ version: string; count: number; available: boolean; revision?: string }> } | null = null;
   private pending: Promise<NonNullable<MerchantApiService['cached']>> | null = null;
   private tokenCache: { token: string; expires: number } | null = null;
+  private tokenLoad: Promise<string> | null = null;
   private productStatusCache: { expires: number; values: Map<string, string> } | null = null;
   private productStatusLoad: Promise<Map<string, string>> | null = null;
   private productListCache: { expires: number; products: Record<string, any>[] } | null = null;
@@ -630,6 +631,14 @@ export class MerchantApiService {
 
   private async accessToken() {
     if(this.tokenCache&&this.tokenCache.expires>Date.now()+30_000)return this.tokenCache.token;
+    if (this.tokenLoad) return this.tokenLoad;
+    const pending = this.refreshAccessToken();
+    this.tokenLoad = pending;
+    try { return await pending; }
+    finally { if (this.tokenLoad === pending) this.tokenLoad = null; }
+  }
+
+  private async refreshAccessToken() {
     const status=this.status(); if(!status.configured)throw new ServiceUnavailableException({message:'Chưa đủ thông tin kết nối GMC.',missing:status.missing});
     let response: Response;
     try {

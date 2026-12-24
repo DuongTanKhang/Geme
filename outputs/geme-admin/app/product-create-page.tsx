@@ -1,6 +1,7 @@
 "use client";
 
 import { JewelryDimensions } from "./jewelry-dimensions";
+import { JewelryProductMetadata } from "./jewelry-product-metadata";
 
 import { useEffect, useMemo, useState } from "react";
 import type { AdminProduct, ProductPriceVariant } from "./products-workspace";
@@ -57,6 +58,8 @@ function fromInventoryProduct(value: Record<string, any>): AdminProduct {
     status: value.status === "ACTIVE" ? "Đang hoạt động" : value.status === "HIDDEN" ? "Tạm ẩn" : "Bản nháp",
     isNew: Boolean(value.isNew), productType: value.kind === "GEMSTONE" ? "Đá quý" : "Trang sức",
     category: String(category?.name || ""), categoryId: String(value.categoryId || ""), materialOptionId: value.materialOptionId || undefined, gemstoneTypeId: value.gemstoneTypeId || undefined,
+    ...(Object.hasOwn(value, "metalMaterial") ? { metalMaterial: value.metalMaterial == null ? null : String(value.metalMaterial) } : {}),
+    ...(Object.hasOwn(value, "stoneShape") ? { stoneShape: value.stoneShape == null ? null : String(value.stoneShape) } : {}),
     subcategory: String(material?.name || gemstoneType?.name || ""), categoryPricingMode: category?.pricingMode,
     description: String(value.description || ""), fullDescription: String(value.fullDescription || ""),
     image: gallery[0] || "", gallery, coverVideoUrl: String(value.coverVideoUrl || ""), technicalImage: String(value.technicalImageUrl || ""), technicalVideo: String(value.technicalVideoUrl || ""),
@@ -102,6 +105,8 @@ export default function ProductCreatePage({ products, categories: categoryRecord
     category: initialProductCategory?.parentId ? initialProductCategory.name : "",
     categoryId: initialProductCategory?.id,
     materialOptionId: initialMaterial?.id,
+    metalMaterial: null,
+    stoneShape: null,
     gemstoneTypeId: initialGemstoneTypeId,
     categoryPricingMode: initialProductCategory?.pricingMode ?? (initialType === "Đá quý" ? "GEMSTONE_SIZE" : "FIXED"),
     subcategory: initialMaterial?.name ?? "",
@@ -126,6 +131,7 @@ export default function ProductCreatePage({ products, categories: categoryRecord
   const [uploadingTechnicalImage, setUploadingTechnicalImage] = useState(false);
   const [uploadingTechnicalVideo, setUploadingTechnicalVideo] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [invalidDimensions, setInvalidDimensions] = useState<Record<string, boolean>>({});
   const [inventoryProducts, setInventoryProducts] = useState<AdminProduct[]>(products);
   const [inventorySkuRules, setInventorySkuRules] = useState<InventorySkuRule[]>([]);
   const [inventoryLoading, setInventoryLoading] = useState(true);
@@ -229,9 +235,11 @@ export default function ProductCreatePage({ products, categories: categoryRecord
 
   const clearInventorySelection = () => {
     setSelectedInventoryId("");
+    setInvalidDimensions({});
     setProduct((current) => ({
       ...current, id: `SP${String(Date.now()).slice(-6)}`, apiId: undefined, name: "", price: 0, originalPrice: 0,
       stock: 0, sold: 0, revenue: 0, status: "Bản nháp", isNew: true, description: "", fullDescription: "",
+      metalMaterial: null, stoneShape: null,
       image: "", gallery: [], coverVideoUrl: "", technicalImage: "", technicalVideo: "", weightGrams: 0, lengthCm: undefined, widthCm: undefined, heightCm: undefined, qualityGrades: [], beadSizes: [], priceVariants: [], seoTitle: "", seoDescription: "",
     }));
   };
@@ -261,6 +269,7 @@ export default function ProductCreatePage({ products, categories: categoryRecord
       if (!categoryMatches) {
         throw new Error(`SKU ${source.id} không thuộc danh mục đang chọn “${selectedProductCategory?.name || product.category}”. Chọn đúng danh mục hoặc kiểm tra danh mục của SKU trong kho.`);
       }
+      setInvalidDimensions({});
       setSelectedInventoryId(apiId);
       // Keep the chosen category metadata if a legacy full record lacks it.
       setProduct({
@@ -268,10 +277,12 @@ export default function ProductCreatePage({ products, categories: categoryRecord
         productType: product.productType,
         category: details.category || selectedProductCategory?.name || product.category,
         categoryId: details.categoryId || selectedCategoryId,
-        materialOptionId: details.materialOptionId || product.materialOptionId,
+        materialOptionId: details.materialOptionId || undefined,
+        metalMaterial: details.metalMaterial ?? null,
+        stoneShape: details.stoneShape ?? null,
         gemstoneTypeId: details.gemstoneTypeId || product.gemstoneTypeId,
         categoryPricingMode: details.categoryPricingMode || product.categoryPricingMode,
-        subcategory: details.subcategory || product.subcategory,
+        subcategory: details.subcategory || "",
         image: details.gallery?.[0] ?? details.image ?? "",
         gallery: details.gallery ?? (details.image ? [details.image] : []),
       });
@@ -286,6 +297,7 @@ export default function ProductCreatePage({ products, categories: categoryRecord
 
   const changeProductType = (value: "Trang sức" | "Đá quý") => {
     setSelectedInventoryId("");
+    setInvalidDimensions({});
     setProduct((current) => ({
       ...current,
       id: `SP${String(Date.now()).slice(-6)}`,
@@ -295,6 +307,8 @@ export default function ProductCreatePage({ products, categories: categoryRecord
       category: "",
       categoryId: undefined,
       materialOptionId: undefined,
+      metalMaterial: null,
+      stoneShape: null,
       gemstoneTypeId: undefined,
       categoryPricingMode: value === "Đá quý" ? "GEMSTONE_SIZE" : "FIXED",
       subcategory: "",
@@ -308,6 +322,7 @@ export default function ProductCreatePage({ products, categories: categoryRecord
 
   const changeCategory = (categoryId: string) => {
     setSelectedInventoryId("");
+    setInvalidDimensions({});
     const record = availableCategoryRecords.find((item) => item.id === categoryId) ?? categories.find((item) => item.id === categoryId);
     const mode = record?.pricingMode ?? (product.productType === "Đá quý" ? "GEMSTONE_SIZE" : "FIXED");
     const gemstoneType = isGemstone ? record : undefined;
@@ -319,6 +334,8 @@ export default function ProductCreatePage({ products, categories: categoryRecord
       category: record?.name ?? "",
       categoryId: record?.id,
       materialOptionId: undefined,
+      metalMaterial: null,
+      stoneShape: null,
       gemstoneTypeId: gemstoneType?.id ?? (isGemstone ? current.gemstoneTypeId : undefined),
       subcategory: "",
       categoryPricingMode: mode,
@@ -473,6 +490,11 @@ export default function ProductCreatePage({ products, categories: categoryRecord
 
   const save = async (publish: boolean) => {
     if (saving || loadingSkuId || uploadingImages || uploadingCoverVideo || uploadingTechnicalImage || uploadingTechnicalVideo || Object.values(uploadingVariantMedia).some(Boolean)) return;
+    if (Object.values(invalidDimensions).some(Boolean)) {
+      onNotify("Kiểm tra lại kích thước: giá trị phải lớn hơn 0 và đúng độ chính xác hiển thị.");
+      setActiveTab("basic");
+      return;
+    }
     if (!selectedInventoryProduct) {
       onNotify("Chọn một SKU đã có trong kho trước khi lưu bài đăng. Muốn tạo SKU mới, hãy dùng mục Nhập hàng.");
       setActiveTab("basic");
@@ -548,15 +570,16 @@ export default function ProductCreatePage({ products, categories: categoryRecord
                 <label className="create-field"><span>Nhóm sản phẩm <b>*</b></span><select disabled={Boolean(selectedInventoryId)} value={product.productType} onChange={(event) => changeProductType(event.target.value as "Trang sức" | "Đá quý")}><option>Trang sức</option><option>Đá quý</option></select></label>
                 {isGemstone ? <label className="create-field"><span>Loại đá / danh mục cấp 2 <b>*</b></span><select disabled={Boolean(selectedInventoryId)} value={product.gemstoneTypeId ?? product.categoryId ?? ""} onChange={(event) => changeCategory(event.target.value)}><option value="">Chọn loại đá</option>{gemstoneTypeOptions.map((type) => <option key={type.id} value={type.id}>{type.name}</option>)}</select><small>Dạng cắt và size được quản lý theo từng SKU biến thể trong kho.</small></label> : <>
                   <label className="create-field"><span>Danh mục sản phẩm <b>*</b></span><select disabled={Boolean(selectedInventoryId)} value={product.categoryId ?? selectedProductCategory?.id ?? ""} onChange={(event) => changeCategory(event.target.value)}><option value="">{categories.length ? "Chọn danh mục sản phẩm" : "Chưa có danh mục"}</option>{categories.map((category) => <option key={category.id} value={category.id}>{categoryLabel(category as AdminCategory)}</option>)}</select></label>
-                  <label className="create-field"><span>Đá gắn có trong kho</span><select disabled={Boolean(selectedInventoryId)} value={product.materialOptionId ?? ""} onChange={(event) => { const option = materials.find((item) => item.id === event.target.value); update("materialOptionId", option?.id); update("subcategory", option?.name ?? ""); }}><option value="">{availableJewelryMaterials.length ? "Tất cả loại đá" : "Chưa có loại đá trong kho"}</option>{availableJewelryMaterials.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}</select></label>
+                  <label className="create-field"><span>Đá gắn có trong kho</span><select disabled={Boolean(selectedInventoryId)} value={product.materialOptionId ?? ""} onChange={(event) => { const option = materials.find((item) => item.id === event.target.value); update("materialOptionId", option?.id); update("subcategory", option?.name ?? ""); if (!option) { update("stoneShape", null); setInvalidDimensions({}); } }}><option value="">{availableJewelryMaterials.length ? "Tất cả loại đá" : "Chưa có loại đá trong kho"}</option>{availableJewelryMaterials.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}</select></label>
                 </>}
               </div>
+              {!isGemstone && <JewelryProductMetadata metalMaterial={product.metalMaterial} stoneShape={product.stoneShape} hasStone={Boolean(product.materialOptionId)} compact onChange={(field, value) => update(field, value)}/>}
               <div className="create-inventory-picker"><div><label className="create-field"><span>Chọn mã SKU còn hàng để đăng bán</span><select value={selectedInventoryId} disabled={inventoryLoading || Boolean(loadingSkuId) || !selectedCategoryId || !availableInventoryProducts.length} onChange={(event) => void selectInventoryProduct(event.target.value)}><option value="">{loadingSkuId ? "Đang tải hồ sơ SKU…" : inventoryLoading ? "Đang tải tồn kho…" : !selectedCategoryId ? "Chọn danh mục trước để lọc SKU" : availableInventoryProducts.length ? "Chọn mã sản phẩm trong kho" : "Không có mã phù hợp đang còn hàng"}</option>{availableInventoryProducts.map((item) => <option key={item.apiId} value={item.apiId}>{item.id} · {item.name} — còn {item.stock}</option>)}</select></label><small>{loadingSkuId ? `Đang tải hồ sơ chi tiết cho SKU ${inventoryProducts.find((item) => item.apiId === loadingSkuId)?.id || "đã chọn"}…` : selectedInventoryProduct ? `Mã ${selectedInventoryProduct.id} còn ${selectedInventoryProduct.stock} sản phẩm trong kho. Số lượng trên website sẽ đồng bộ từ tồn kho.` : !selectedCategoryId ? "Chọn danh mục sản phẩm trước; danh sách SKU sẽ chỉ gồm hàng tồn thuộc danh mục đó." : "Chỉ hiển thị mã chưa đăng bán và còn hàng. Chọn mã này sẽ tải hồ sơ đầy đủ trước khi cho phép lưu."}</small>{inventoryError && <small className="create-inventory-error">{inventoryError}</small>}</div><button type="button" className="button button-quiet" onClick={() => void reloadInventory()} disabled={inventoryLoading || Boolean(loadingSkuId)}>{inventoryLoading ? "Đang tải…" : "↻ Làm mới kho"}</button></div>
               <div className="create-field-row create-brand-row">
                 <label className="create-field"><span>Thương hiệu</span><select defaultValue=""><option value="">GEME</option></select></label>
               </div>
-              <label className="create-field"><span>Mô tả ngắn</span><textarea rows={3} maxLength={200} value={product.description ?? ""} onChange={(event) => update("description", event.target.value)} placeholder="Nhập mô tả ngắn hiển thị ở trang danh sách..."/><small className="create-counter">{(product.description ?? "").length}/200</small></label>
-              <label className="create-field"><span>Mô tả chi tiết</span><div className="create-rich-tools"><button type="button"><b>B</b></button><button type="button"><i>I</i></button><button type="button"><u>U</u></button><button type="button">☷</button><button type="button">☰</button><button type="button">↗</button><button type="button">▧</button></div><textarea className="create-rich-text" rows={5} maxLength={2000} value={product.fullDescription ?? ""} onChange={(event) => update("fullDescription", event.target.value)} placeholder="Nhập mô tả chi tiết sản phẩm..."/><small className="create-counter">{(product.fullDescription ?? "").length}/2000</small></label>
+              <label className="create-field"><span>Mô tả ngắn</span><textarea rows={3} maxLength={160} value={product.description ?? ""} onChange={(event) => update("description", event.target.value)} placeholder="Nhập mô tả ngắn hiển thị ở trang danh sách..."/><small className="create-counter">{(product.description ?? "").length}/160</small></label>
+              <label className="create-field"><span>Mô tả chi tiết</span><div className="create-rich-tools"><button type="button"><b>B</b></button><button type="button"><i>I</i></button><button type="button"><u>U</u></button><button type="button">☷</button><button type="button">☰</button><button type="button">↗</button><button type="button">▧</button></div><textarea className="create-rich-text" rows={5} maxLength={1000} value={product.fullDescription ?? ""} onChange={(event) => update("fullDescription", event.target.value)} placeholder="Nhập mô tả chi tiết sản phẩm..."/><small className="create-counter">{(product.fullDescription ?? "").length}/1000</small></label>
             </section>
 
             <section className="create-card create-images-card">
@@ -584,7 +607,7 @@ export default function ProductCreatePage({ products, categories: categoryRecord
 
             <section className="create-card">
               <h2>Vận chuyển</h2>
-              <div className="create-field-row"><label className="create-field"><span>Khối lượng (gram)</span><div className="create-unit-field"><input aria-label="Khối lượng (gram)" type="number" min="0" step="0.01" value={product.weightGrams ?? ""} onChange={(event) => update("weightGrams", event.target.value === "" ? undefined : Number(event.target.value))}/><i>g</i></div></label>{product.productType === "Trang sức" ? <JewelryDimensions widthCm={product.widthCm} lengthCm={product.lengthCm} onChange={update} compact/> : <div className="create-field"><span>Kích thước (dài × rộng × cao, cm)</span><div className="create-dimensions"><input aria-label="Dài (cm)" type="number" min="0" step="0.01" placeholder="D" value={product.lengthCm ?? ""} onChange={(event) => update("lengthCm", event.target.value === "" ? undefined : Number(event.target.value))}/><b>×</b><input aria-label="Rộng (cm)" type="number" min="0" step="0.01" placeholder="R" value={product.widthCm ?? ""} onChange={(event) => update("widthCm", event.target.value === "" ? undefined : Number(event.target.value))}/><b>×</b><input aria-label="Cao (cm)" type="number" min="0" step="0.01" placeholder="C" value={product.heightCm ?? ""} onChange={(event) => update("heightCm", event.target.value === "" ? undefined : Number(event.target.value))}/></div></div>}</div>
+              <div className="create-field-row"><label className="create-field"><span>Khối lượng (gram)</span><div className="create-unit-field"><input aria-label="Khối lượng (gram)" type="number" min="0" step="0.01" value={product.weightGrams ?? ""} onChange={(event) => update("weightGrams", event.target.value === "" ? undefined : Number(event.target.value))}/><i>g</i></div></label>{product.productType === "Trang sức" ? <JewelryDimensions widthCm={product.widthCm} lengthCm={product.lengthCm} onChange={update} compact unit="mm" onValidationChange={(key, valid) => setInvalidDimensions((current) => ({ ...current, [key]: !valid }))}/> : <div className="create-field"><span>Kích thước (dài × rộng × cao, cm)</span><div className="create-dimensions"><input aria-label="Dài (cm)" type="number" min="0" step="0.01" placeholder="D" value={product.lengthCm ?? ""} onChange={(event) => update("lengthCm", event.target.value === "" ? undefined : Number(event.target.value))}/><b>×</b><input aria-label="Rộng (cm)" type="number" min="0" step="0.01" placeholder="R" value={product.widthCm ?? ""} onChange={(event) => update("widthCm", event.target.value === "" ? undefined : Number(event.target.value))}/><b>×</b><input aria-label="Cao (cm)" type="number" min="0" step="0.01" placeholder="C" value={product.heightCm ?? ""} onChange={(event) => update("heightCm", event.target.value === "" ? undefined : Number(event.target.value))}/></div></div>}</div>
             </section>
 
             <section className="create-card">

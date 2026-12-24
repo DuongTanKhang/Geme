@@ -187,6 +187,7 @@ export default function MerchantWorkspace({request,permissions}:Props){
   const[sectionSnapshots,setSectionSnapshots]=useState<Partial<Record<Section,SectionSnapshot>>>({});
   const[refreshingSections,setRefreshingSections]=useState(false);
   const loadGeneration=useRef(0);
+  const sectionCache=useRef<Partial<Record<Section,SectionSnapshot>>>({});
   const[catalogLoading,setCatalogLoading]=useState(false);
   const[catalogError,setCatalogError]=useState<GmcErrorInfo|null>(null);
   const[selectedId,setSelectedId]=useState('');
@@ -226,15 +227,29 @@ export default function MerchantWorkspace({request,permissions}:Props){
     const nextCatalog=settled[1].status==='fulfilled'?(settled[1].value.methods||[]):[];
     if(settled[1].status==='fulfilled'){setCatalog(nextCatalog);setModules(settled[1].value.modules||[]);}else setCatalogError(explainError(settled[1].reason));
     setCatalogLoading(false);
-    if(settled[1].status!=='fulfilled')return;
-    const targets=NAV.map(item=>item.id).filter((id):id is Section=>id!=='overview'&&id!=='reports');
-    setRefreshingSections(true);
-    setSectionSnapshots(Object.fromEntries(targets.map(id=>[id,{state:'loading',methodId:sectionMethod(id,nextCatalog)?.id}])) as Partial<Record<Section,SectionSnapshot>>);
-    const queue=[...targets];
-    const worker=async()=>{while(queue.length){const id=queue.shift();if(!id)return;const snapshot=nextStatus?.configured?await readSection(request,nextStatus.merchantId,id,nextCatalog):{state:'unavailable' as const,message:'Chưa hoàn tất kết nối Merchant Center.'};if(generation!==loadGeneration.current)return;setSectionSnapshots(old=>({...old,[id]:snapshot}));}};
-    void Promise.all([worker(),worker(),worker()]).finally(()=>{if(generation===loadGeneration.current)setRefreshingSections(false);});
+    sectionCache.current={};
+    setSectionSnapshots({});
   },[request,loadGeneration]);
   useEffect(()=>{void load();},[load]);
+  useEffect(()=>{
+    if(catalogLoading||!catalog.length||section==='overview'||section==='reports')return;
+    const cached=sectionCache.current[section];
+    if(cached){setSectionSnapshots(old=>({...old,[section]:cached}));return;}
+    let active=true;
+    const current=section;
+    setRefreshingSections(true);
+    setSectionSnapshots(old=>({...old,[current]:{state:'loading',methodId:sectionMethod(current,catalog)?.id}}));
+    const loadSection=async()=>{
+      const snapshot=status?.configured
+        ?await readSection(request,status.merchantId,current,catalog)
+        :{state:'unavailable' as const,message:'Chưa hoàn tất kết nối Merchant Center.'};
+      if(!active)return;
+      sectionCache.current[current]=snapshot;
+      setSectionSnapshots(old=>({...old,[current]:snapshot}));
+    };
+    void loadSection().finally(()=>{if(active)setRefreshingSections(false);});
+    return()=>{active=false;setRefreshingSections(false);};
+  },[section,catalog,catalogLoading,status,request]);
   const methods=useMemo(()=>catalog.filter(method=>{
     if(section==='overview')return false;
     const matches=(section==='quality'&&method.service==='accounts.issues')||('service'in config?method.service.includes(config.service):'module'in config?(config.module==='youtube'?/^(youtube|youtubeshoppingcheckout)_/.test(method.version):method.version.startsWith(config.module+'_')):false);

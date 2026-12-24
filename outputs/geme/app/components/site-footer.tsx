@@ -1,6 +1,5 @@
 import { getStoreSiteSettings } from "../lib/store-api";
 import { googleMapsForAddress } from "../lib/google-maps";
-import { CookieSettingsButton } from "./ga4-consent";
 
 type FooterLink = { label: string; href: string };
 
@@ -38,7 +37,7 @@ function FooterSocialIcon({ label }: { label: string }) {
   return <span aria-hidden="true">{label.slice(0, 1).toLocaleUpperCase("vi")}</span>;
 }
 
-export async function SiteFooter({ variant = "default" }: { variant?: "default" | "catalog" | "contact" | "journal" }) {
+export async function SiteFooter({ variant = "default", showLocationMap = true, useCheckoutPaymentMethods = false }: { variant?: "default" | "catalog" | "contact" | "journal"; showLocationMap?: boolean; useCheckoutPaymentMethods?: boolean }) {
   const { settings } = await getStoreSiteSettings();
   const saved: Record<string, unknown> = settings.footerContent && typeof settings.footerContent === "object" ? settings.footerContent : {};
   const publicFooter = { ...saved };
@@ -55,7 +54,11 @@ export async function SiteFooter({ variant = "default" }: { variant?: "default" 
       return false;
     }
   });
-  const paymentMethods = Array.isArray(saved.paymentMethods) ? saved.paymentMethods.map(String) : [];
+  const qr = settings.bankQr;
+  const qrReady = Boolean(qr?.enabled && /^[a-z0-9.-]{2,20}$/i.test(qr.bankCode.trim()) && /^[0-9]{6,20}$/.test(qr.accountNumber.trim()) && qr.accountName.trim());
+  const paymentMethods = useCheckoutPaymentMethods
+    ? ["COD", ...(qrReady ? ["VietQR"] : [])]
+    : Array.isArray(saved.paymentMethods) ? saved.paymentMethods.map(String) : [];
   const background = String(saved.backgroundImageUrl || "");
   const address = typeof saved.address === "string" ? saved.address.trim() : "";
   const configuredMap = googleMapsForAddress(address);
@@ -65,7 +68,7 @@ export async function SiteFooter({ variant = "default" }: { variant?: "default" 
 
   return <footer className={`site-footer${footerClass}`} style={variant !== "default" || !background ? undefined : { backgroundImage: `linear-gradient(90deg, rgb(249 248 245 / 96%), rgb(249 248 245 / 90%)), url("${background}")` }}>
     <div className="footer-main content-width">
-      <div className="footer-brand"><a className="footer-wordmark" href="/">{saved.logoImageUrl ? <img src={String(saved.logoImageUrl)} alt="GEME"/> : <><span>✦</span> GEME</>}</a><div>{String(footer.brandDescription)}</div>{address && <small>{address}</small>}{footer.phone && <a href={`tel:${String(footer.phone).replace(/[^+\d]/g, "")}`}>{String(footer.phone)}</a>}{footer.email && <a href={`mailto:${String(footer.email)}`}>{String(footer.email)}</a>}{footer.openingHours && <small>{String(footer.openingHours)}</small>}</div>
+      <div className="footer-brand"><a className="footer-wordmark" href="/">{saved.logoImageUrl ? <img src={String(saved.logoImageUrl)} alt="GEME"/> : <><span>✦</span> GEME</>}</a><div>{String(footer.brandDescription)}</div>{address && <small>{address}</small>}{!showLocationMap && configuredMap?.directionsUrl && <a href={configuredMap.directionsUrl} target="_blank" rel="noopener noreferrer">Chỉ đường ↗</a>}{footer.phone && <a href={`tel:${String(footer.phone).replace(/[^+\d]/g, "")}`}>{String(footer.phone)}</a>}{footer.email && <a href={`mailto:${String(footer.email)}`}>{String(footer.email)}</a>}{footer.openingHours && <small>{String(footer.openingHours)}</small>}</div>
       <div className="footer-column"><strong>VỀ GEME</strong>{aboutLinks.map((item, index) => <a key={`about-${index}`} href={item.href}>{item.label}</a>)}</div>
       <div className="footer-column"><strong>HỖ TRỢ KHÁCH HÀNG</strong>{supportLinks.map((item, index) => <a key={`support-${index}`} href={item.href}>{item.label}</a>)}</div>
       <div className="footer-connect" id="lien-he"><strong>KẾT NỐI VỚI GEME</strong>{socialLinks.length > 0 && <div className="socials">
@@ -73,10 +76,10 @@ export async function SiteFooter({ variant = "default" }: { variant?: "default" 
       </div>}{variant !== "journal" && <form className="newsletter"><input type="email" placeholder="Nhập email của bạn" aria-label="Email nhận tin" /><button aria-label="Đăng ký nhận tin" type="button">→</button></form>}<div className="footer-payments" aria-label="Phương thức thanh toán">{paymentMethods.map((item, index) => <span key={`${item}-${index}`}>{item}</span>)}</div>
       </div>
     </div>
-    {map && <section className="footer-location content-width" aria-label="Bản đồ cửa hàng GEME">
+    {showLocationMap && map && <section className="footer-location content-width" aria-label="Bản đồ cửa hàng GEME">
       <div className="footer-location-heading"><div><strong>{configuredMap ? "VỊ TRÍ GEME" : "BẢN ĐỒ KHU VỰC"}</strong><p>{address || "Đang cập nhật"}</p></div></div>
       <iframe title="Bản đồ địa chỉ GEME" src={map.embedUrl} loading="lazy" referrerPolicy="no-referrer-when-downgrade" />
     </section>}
-    <div className="footer-bottom content-width"><span>{String(footer.copyright)}</span><CookieSettingsButton /><span>Natural Gemstones <i>·</i> Fine Jewelry <i>·</i> For You</span></div>
+    <div className="footer-bottom content-width"><span>{String(footer.copyright)}</span><span>Natural Gemstones <i>·</i> Fine Jewelry <i>·</i> For You</span></div>
   </footer>;
 }

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 export const HOME_RAIL_PAGE_SIZE = 12;
+export const HOME_SUGGESTED_LIMIT = 200;
 export type HomeRailKind = "new" | "suggested";
 export type HomeRailScope = "all" | "JEWELRY" | "GEMSTONE";
 type Snapshot = { id: string; kind: HomeRailKind; scope: HomeRailScope; day: string; ids: string[]; expires: number };
@@ -8,6 +9,27 @@ type Snapshot = { id: string; kind: HomeRailKind; scope: HomeRailScope; day: str
 export function homeRailPage(ids: string[], page: number) {
   const start = (page - 1) * HOME_RAIL_PAGE_SIZE;
   return { ids: ids.slice(start, start + HOME_RAIL_PAGE_SIZE), hasMore: start + HOME_RAIL_PAGE_SIZE < ids.length };
+}
+
+export function mergeHomeSuggestionPools(jewelryIds: readonly string[], gemstoneIds: readonly string[], limit = HOME_SUGGESTED_LIMIT) {
+  const pools = { JEWELRY: [...new Set(jewelryIds)], GEMSTONE: [...new Set(gemstoneIds)] };
+  const offsets = { JEWELRY: 0, GEMSTONE: 0 };
+  const pattern = ["JEWELRY", "GEMSTONE", "JEWELRY", "GEMSTONE", "JEWELRY"] as const;
+  const result: string[] = [], seen = new Set<string>();
+  function take(kind: keyof typeof pools) {
+    while (offsets[kind] < pools[kind].length) {
+      const id = pools[kind][offsets[kind]++];
+      if (!seen.has(id)) { seen.add(id); return id; }
+    }
+    return null;
+  }
+  for (let i = 0; result.length < limit; i++) {
+    const preferred = pattern[i % pattern.length];
+    const id = take(preferred) ?? take(preferred === "JEWELRY" ? "GEMSTONE" : "JEWELRY");
+    if (id === null) break;
+    result.push(id);
+  }
+  return result;
 }
 
 // Keep old snapshots available to an in-progress rail when the daily list refreshes.

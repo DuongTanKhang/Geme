@@ -73,6 +73,8 @@ export type StoreProduct = {
   categoryId?: string | null;
   gemstoneTypeId?: string | null;
   materialOptionId?: string | null;
+  metalMaterial?: string | null;
+  stoneShape?: string | null;
   description?: string | null;
   seoTitle?: string | null;
   seoDescription?: string | null;
@@ -453,6 +455,8 @@ function asStoreProduct(value: any): StoreProduct {
     categoryId: value.categoryId ?? null,
     gemstoneTypeId: value.gemstoneTypeId ?? null,
     materialOptionId: value.materialOptionId ?? null,
+    metalMaterial: value.metalMaterial ?? null,
+    stoneShape: value.stoneShape ?? null,
     description: value.description ?? null,
     seoTitle: value.seoTitle ?? null,
     seoDescription: value.seoDescription ?? null,

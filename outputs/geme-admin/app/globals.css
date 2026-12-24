@@ -1739,3 +1739,12 @@
 .receipt-zero-stock-option>label{display:grid;gap:6px;color:#405c4b;font-size:12px;font-weight:650}
 .receipt-zero-stock-option>label input{width:100%;min-height:38px;padding:8px 10px;border:1px solid #cad8ce;border-radius:6px;background:#fff;color:#243d30;font:inherit}
 .receipt-zero-stock-password-note,.receipt-zero-stock-cost-note{margin:0;padding:9px 10px;border-radius:6px;background:#edf4ef}
+.jewelry-product-metadata{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px 12px;margin:0 0 10px;min-width:0}
+.jewelry-product-metadata--compact{margin-top:2px}
+.jewelry-product-metadata .product-field,.jewelry-product-metadata .create-field{min-width:0;margin:0}
+.jewelry-product-metadata .product-field>span,.jewelry-product-metadata .create-field>span{font-weight:500}
+.jewelry-dimensions-field{min-width:0}
+.jewelry-dimension-input{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;min-width:0}
+.jewelry-dimensions-field .two-dimensions{align-items:start}
+.jewelry-dimension-error{color:#b4483b;font-size:11px;line-height:1.35}
+@media(max-width:560px){.jewelry-product-metadata{grid-template-columns:minmax(0,1fr);gap:8px}.jewelry-dimensions-field .two-dimensions{gap:6px}}

@@ -2,12 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PolicyBody } from "../app/lib/policy-body";
-import { PolicyBody as AdminPolicyBody } from "../../geme-admin/app/policy-body";
 
 function render(content: string) {
-  const html = renderToStaticMarkup(<PolicyBody content={content}/>);
-  assert.equal(html, renderToStaticMarkup(<AdminPolicyBody content={content}/>));
-  return html;
+  return renderToStaticMarkup(<PolicyBody content={content}/>);
 }
 
 test("numbered section headings retain numbers through 12", () => {

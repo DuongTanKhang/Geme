@@ -16,10 +16,12 @@ import { CustomerPoliciesService } from "./customer-policies.service.js";
 import { LoyaltyService } from "../loyalty/loyalty.service.js";
 import { CatalogReadService } from "./catalog-read.service.js";
 import { CatalogManagementService } from "./catalog-management.service.js";
+import { AdminReadQueries } from "./admin-read-queries.js";
 
 type Input = Record<string, any>;
 @Injectable()
 export class CommerceService implements OnModuleInit, OnModuleDestroy {
+  get adminReads() { return new AdminReadQueries(this.prisma); }
   private readonly catalogChanges = new Subject<{ data: { entity: string; action: string; id?: string; at: string } }>();
   private readonly logger = new Logger(CommerceService.name);
   private soldOutCleanupTimer: ReturnType<typeof setInterval> | null = null;

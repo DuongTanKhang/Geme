@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import type { StoreCategory, StoreProduct, StorePromotion } from "../lib/store-api";
 import { formatStorePrice } from "../lib/store-format";
@@ -12,6 +12,7 @@ import { useWishlist } from "./wishlist-provider";
 import { ProductPhoto } from "./product-photo";
 import { ProductMediaLightbox, type GalleryMedia } from "./product-media-lightbox";
 import { useGallerySwipe } from "./use-gallery-swipe";
+import { formatJewelryDimension, formatPhysicalDimensions, formatProductDetailMetadata } from "../lib/product-detail-metadata";
 
 type DetailTab = "description" | "reviews";
 
@@ -77,6 +78,8 @@ export function StoreProductDetail({
   const detailMainImageRef = useRef<HTMLDivElement>(null);
   const [detailImageRatio, setDetailImageRatio] = useState(1.067);
   const [activeTab, setActiveTab] = useState<DetailTab>("description");
+  const [openPolicy, setOpenPolicy] = useState<string | null>(null);
+  const policyAccordionId = useId();
   const [selectedVariantKey, setSelectedVariantKey] = useState(() => {
     const first = availableVariants[0];
     return first ? variantKey(first) : "";
@@ -184,10 +187,10 @@ export function StoreProductDetail({
     : false;
   const minVariantPrice = productVariants.length ? Math.min(...productVariants.map((variant) => Math.round(variant.price * (gemstoneCaratPricing ? Number(variant.carat || 0) : 1)))) : 0;
   const maxVariantPrice = productVariants.length ? Math.max(...productVariants.map((variant) => Math.round(variant.price * (gemstoneCaratPricing ? Number(variant.carat || 0) : 1)))) : 0;
-  const dimensions = [product.lengthCm, product.widthCm, product.heightCm];
-  const hasDimensions = dimensions.some((dimension) => dimension != null);
-  const formattedDimensions = dimensions.map((dimension) => dimension == null ? "—" : new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 }).format(dimension)).join(" × ");
-  const formattedWeight = product.weightGrams == null ? null : new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 }).format(product.weightGrams);
+  const physicalDimensions = formatPhysicalDimensions(product.lengthCm, product.widthCm, product.heightCm);
+  const formattedWeight = typeof product.weightGrams === "number" && Number.isFinite(product.weightGrams) && product.weightGrams > 0
+    ? new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 }).format(product.weightGrams)
+    : null;
 
   const setQuality = (quality: string) => {
     const next = availableVariants.find((variant) => (!bangleVariants || variant.shape === selectedShape) && variant.quality === quality);
@@ -224,6 +227,28 @@ export function StoreProductDetail({
   };
 
   const categoryName = categoryTrail[categoryTrail.length - 1]?.name || product.category?.name;
+  const jewelryDimension = product.kind === "JEWELRY" ? formatJewelryDimension(product.widthCm, product.lengthCm) : null;
+  const detailMeta = formatProductDetailMetadata({ kind: product.kind, metalMaterial: product.metalMaterial, stoneName: material, stoneShape: product.stoneShape, jewelryDimension: jewelryDimension?.value });
+  const detailDescriptionText = detailDescription?.trim() || "";
+  const detailSpecs: Array<[string, string]> = [["Mã sản phẩm", selectedVariant?.sku || product.sku]];
+  if (product.kind === "JEWELRY" && product.metalMaterial) detailSpecs.push(["Chất liệu kim loại", product.metalMaterial]);
+  if (material) detailSpecs.push([product.kind === "GEMSTONE" ? "Loại đá" : "Đá chủ", material]);
+  if (product.kind === "JEWELRY" && product.stoneShape) detailSpecs.push(["Hình dáng đá", product.stoneShape]);
+  if (jewelryDimension) detailSpecs.push([jewelryDimension.label, jewelryDimension.value]);
+  else if (product.kind !== "JEWELRY" && physicalDimensions) detailSpecs.push(["Kích thước", physicalDimensions]);
+  if (categoryName) detailSpecs.push(["Danh mục", categoryTrail.map((category) => category.name).join(" / ") || categoryName]);
+  if (formattedWeight) detailSpecs.push(["Khối lượng", `${formattedWeight} g`]);
+  if (bangleProduct && selectedVariant?.shape) detailSpecs.push(["Dáng kiềng", bangleShapeName(selectedVariant.shape)]);
+  if (bangleProduct && selectedVariant?.quality) detailSpecs.push(["Chất lượng", selectedVariant.quality]);
+  if (bangleProduct && selectedVariant?.beadSize) detailSpecs.push(["Size", selectedVariant.beadSize]);
+  if (qualityNames.length > 0 && !sizeOnlyVariants && !bangleVariants) detailSpecs.push([product.kind === "GEMSTONE" ? "Dạng cắt" : "Chất lượng", qualityNames.join(", ")]);
+  if (gemstoneQualities.length > 0) detailSpecs.push(["Chất lượng đá", gemstoneQualities.join(", ")]);
+  if (beadSizes.length > 0 && !bangleVariants) detailSpecs.push([sizeOnlyVariants ? "Kích thước vòng" : product.kind === "GEMSTONE" ? "Size mặt đá" : "Kích thước hạt", beadSizes.join(" / ")]);
+  if (gemstoneCaratPricing) {
+    const carats = [...new Set(productVariants.map((variant) => variant.carat).filter((carat): carat is number => carat != null && carat > 0))];
+    if (carats.length) detailSpecs.push(["Carat", `${carats.join(" / ")} ct`]);
+  }
+  if (minVariantPrice > 0) detailSpecs.push(["Khoảng giá phiên bản", minVariantPrice === maxVariantPrice ? formatStorePrice(minVariantPrice) : `${formatStorePrice(minVariantPrice)} – ${formatStorePrice(maxVariantPrice)}`]);
 
   useEffect(() => {
     if (price <= 0) return;
@@ -336,19 +361,12 @@ export function StoreProductDetail({
             {originalPrice > price && <del>{formatStorePrice(originalPrice)}</del>}
           </div>
           {promotionPeriod && <small className="detail-promo-period">{promotionPeriod}</small>}
-          {(material || product.isNew || product.isPremiumGemstone) && <div className="detail-meta-chip-list">
-            {material && <span className="detail-material-chip">{product.kind === "GEMSTONE" ? "Loại đá" : "Chất liệu / đá"}: <strong>{material}</strong></span>}
+          {detailMeta && <p className="detail-product-meta">{detailMeta}</p>}
+          {(product.isNew || product.isPremiumGemstone) && <div className="detail-meta-chip-list">
             {product.isNew && <span className="detail-new-chip">Sản phẩm mới</span>}
             {product.isPremiumGemstone && <span className="detail-premium-chip">Hàng cao cấp</span>}
           </div>}
-          <p className="detail-summary">{product.description || product.fullDescription || "Sản phẩm được tuyển chọn và giới thiệu bởi GEME."}</p>
-
-          <div className="detail-guarantees">
-            <div><span aria-hidden="true">◇</span><strong>Thông tin sản phẩm</strong><small>Mã {selectedVariant?.sku || product.sku}</small></div>
-            <div><span aria-hidden="true">◉</span><strong>Giá theo phiên bản</strong><small>Cập nhật từ dữ liệu sản phẩm</small></div>
-            <div><span aria-hidden="true">⌕</span><strong>Tư vấn lựa chọn</strong><small>Hỗ trợ chọn biến thể phù hợp</small></div>
-            <div><span aria-hidden="true">♡</span><strong>Hỗ trợ khách hàng</strong><small>Liên hệ GEME khi cần</small></div>
-          </div>
+          {product.description?.trim() && <p className="detail-summary">{product.description}</p>}
 
           {bangleVariants && bangleShapes.length > 0 && <fieldset className="detail-size-picker">
             <legend>Dáng kiềng: <strong>{bangleShapeName(selectedShape)}</strong></legend>
@@ -379,7 +397,7 @@ export function StoreProductDetail({
             </button>)}</div>
           </fieldset>}
 
-          <div className="detail-stock-status" role="status">{product.isPremiumGemstone ? "Liên hệ để được tư vấn và kiểm tra tình trạng hàng" : product.hasWeightItems ? selectedSphereItem ? "Còn hàng" : "Các món đang chờ cập nhật ảnh hoặc giá" : stock > 0 ? "Còn hàng" : "Tạm hết hàng"}</div>
+          <div className="detail-stock-sku"><div className="detail-stock-status" role="status">{product.isPremiumGemstone ? "Liên hệ để được tư vấn và kiểm tra tình trạng hàng" : product.hasWeightItems ? selectedSphereItem ? "Còn hàng" : "Các món đang chờ cập nhật ảnh hoặc giá" : stock > 0 ? "Còn hàng" : "Tạm hết hàng"}</div><small>Mã sản phẩm: {selectedVariant?.sku || product.sku}</small></div>
           {product.isPremiumGemstone
             ? <div className="detail-contact-only"><a href="/lien-he">LIÊN HỆ GEME ĐỂ ĐƯỢC TƯ VẤN</a></div>
           : <div className={`detail-buy-row${stock === 0 ? " detail-buy-row--sold-out" : ""}`}>
@@ -404,32 +422,28 @@ export function StoreProductDetail({
           <button type="button" role="tab" aria-selected={activeTab === "reviews"} className={activeTab === "reviews" ? "is-active" : ""} onClick={() => setActiveTab("reviews")}>ĐÁNH GIÁ ({reviewCount})</button>
         </div>
 
-        {activeTab === "description" && <div className={`detail-description-grid${hasTechnicalMedia ? "" : " detail-description-grid--no-image"}`} role="tabpanel">
-          <div className="detail-description-copy">
-            <h2>{product.name}</h2>
-            {detailDescription ? <p className="detail-full-description">{detailDescription}</p> : <p>Chưa có mô tả chi tiết cho sản phẩm này.</p>}
+        {activeTab === "description" && <>
+          <div className={`detail-description-grid${hasTechnicalMedia ? "" : " detail-description-grid--no-image"}${detailDescriptionText ? "" : " detail-description-grid--no-copy"}`} role="tabpanel">
+            {detailDescriptionText && <div className="detail-description-copy"><h2>Chi tiết thiết kế</h2><p className="detail-full-description">{detailDescriptionText}</p></div>}
+            {technicalVideo ? <video className="detail-story-image detail-story-video" src={technicalVideo} controls playsInline preload="metadata" aria-label={`${product.name} — video kỹ thuật`} /> : technicalImage && <ProductPhoto className="detail-story-image" url={technicalImage} alt={`${product.name} — ảnh kỹ thuật`} sizes="(max-width: 760px) 90vw, 35vw" />}
+            <div className="detail-specs"><h3>THÔNG SỐ KỸ THUẬT</h3><table><tbody>{detailSpecs.map(([label, value]) => <tr key={label}><th>{label}</th><td>{value}</td></tr>)}</tbody></table></div>
           </div>
-          {technicalVideo ? <video className="detail-story-image detail-story-video" src={technicalVideo} controls playsInline preload="metadata" aria-label={`${product.name} — video kỹ thuật`} /> : technicalImage && <ProductPhoto className="detail-story-image" url={technicalImage} alt={`${product.name} — ảnh kỹ thuật`} sizes="(max-width: 760px) 90vw, 35vw" />}
-          <div className="detail-specs">
-            <h3>THÔNG SỐ KỸ THUẬT</h3>
-            <table><tbody>
-              <tr><th>Tên sản phẩm</th><td>{product.name}</td></tr>
-              <tr><th>Mã sản phẩm</th><td>{selectedVariant?.sku || product.sku}</td></tr>
-              {material && <tr><th>{product.kind === "GEMSTONE" ? "Loại đá" : "Chất liệu / đá"}</th><td>{material}</td></tr>}
-              {categoryName && <tr><th>Danh mục</th><td>{categoryTrail.map((category) => category.name).join(" / ") || categoryName}</td></tr>}
-              {formattedWeight !== null && <tr><th>Khối lượng</th><td>{formattedWeight} g</td></tr>}
-              {hasDimensions && <tr><th>Kích thước (dài × rộng × cao)</th><td>{formattedDimensions} cm</td></tr>}
-              {bangleProduct && <tr><th>Dáng kiềng</th><td>{bangleShapeName(selectedVariant?.shape) || "Chưa cập nhật"}</td></tr>}
-              {bangleProduct && <tr><th>Chất lượng</th><td>{selectedVariant?.quality || "Chưa cập nhật"}</td></tr>}
-              {bangleProduct && <tr><th>Size</th><td>{selectedVariant?.beadSize || "Chưa cập nhật"}</td></tr>}
-              {qualityNames.length > 0 && !sizeOnlyVariants && !bangleVariants && <tr><th>{product.kind === "GEMSTONE" ? "Dạng cắt" : "Chất lượng"}</th><td>{qualityNames.join(", ")}</td></tr>}
-              {gemstoneQualities.length > 0 && <tr><th>Chất lượng đá</th><td>{gemstoneQualities.join(", ")}</td></tr>}
-              {beadSizes.length > 0 && !bangleVariants && <tr><th>{sizeOnlyVariants ? "Kích thước vòng" : product.kind === "GEMSTONE" ? "Size mặt đá" : "Kích thước hạt"}</th><td>{beadSizes.join(" / ")}</td></tr>}
-              {gemstoneCaratPricing && <tr><th>Carat</th><td>{[...new Set(productVariants.map((variant) => variant.carat).filter((carat): carat is number => carat != null))].join(" / ")} ct</td></tr>}
-              {minVariantPrice > 0 && <tr><th>Khoảng giá phiên bản</th><td>{minVariantPrice === maxVariantPrice ? formatStorePrice(minVariantPrice) : `${formatStorePrice(minVariantPrice)} – ${formatStorePrice(maxVariantPrice)}`}</td></tr>}
-            </tbody></table>
+          <div className="detail-policy-accordions" aria-label="Thông tin hỗ trợ">
+            {[
+              { key: "care", title: "Bảo quản trang sức", content: <>Để được hướng dẫn phù hợp với chất liệu và loại đá của sản phẩm, <a href="/lien-he">liên hệ GEME</a>.</> },
+              { key: "warranty", title: "Chính sách bảo hành", content: <>Xem <a href="/chinh-sach/bao-hanh">chính sách bảo hành của GEME</a>.</> },
+              { key: "delivery", title: "Giao hàng và thanh toán", content: <>Xem <a href="/chinh-sach/mua-hang">chính sách mua hàng, giao hàng và thanh toán</a>.</> },
+              { key: "returns", title: "Đổi trả và hoàn tiền", content: <>Xem <a href="/chinh-sach/doi-tra">chính sách đổi trả của GEME</a>.</> },
+            ].map((item) => {
+              const expanded = openPolicy === item.key;
+              const panelId = `${policyAccordionId}-${item.key}`;
+              return <section className="detail-policy-item" key={item.key}>
+                <h3><button type="button" aria-expanded={expanded} aria-controls={panelId} onClick={() => setOpenPolicy(expanded ? null : item.key)}>{item.title}<span aria-hidden="true">{expanded ? "−" : "+"}</span></button></h3>
+                <div className="detail-policy-panel" id={panelId} hidden={!expanded}>{item.content}</div>
+              </section>;
+            })}
           </div>
-        </div>}
+        </>}
 
         {activeTab === "reviews" && <div className="detail-review-panel" role="tabpanel">
           <div className="detail-review-summary"><strong>{averageRating || "—"}</strong><span>{reviewCount ? `★ ${reviewCount} đánh giá đã duyệt` : "Chưa có đánh giá"}</span></div>

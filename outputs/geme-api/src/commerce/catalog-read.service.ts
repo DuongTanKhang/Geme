@@ -2,7 +2,7 @@ import { BadRequestException, GoneException, Injectable, NotFoundException } fro
 import { PrismaService } from "../prisma/prisma.service.js";
 import { Prisma } from "../generated/prisma/client.js";
 import { canBuyHomeProduct, collectHomeCards, HOME_FINAL_RETURN_STATUSES, readHomeRankBatch, readHomeSuggestionBatch, vietnamDayKey } from "./home-favorites.js";
-import { buildHomeSuggestions, HOME_RAIL_PAGE_SIZE, homeRailPage, HomeRailSnapshots, type HomeRailKind, type HomeRailScope } from "./home-rail-snapshots.js";
+import { buildHomeSuggestions, HOME_RAIL_PAGE_SIZE, HOME_SUGGESTED_LIMIT, homeRailPage, HomeRailSnapshots, mergeHomeSuggestionPools, type HomeRailKind, type HomeRailScope } from "./home-rail-snapshots.js";
 import { catalogPageQuery } from "./catalog-page-query.js";
 import {
   includeProduct,
@@ -242,10 +242,10 @@ export class CatalogReadService {
     const setting = await this.prisma.siteSetting.findUnique({ where: { key: "pos.offlineStockReserves" }, select: { value: true } });
     const reserves = ((setting?.value as any)?.reserves || {}) as Record<string, unknown>;
     const reserve = (sku: string | null) => Math.max(0, Math.floor(Number(sku ? reserves[sku] : 0) || 0));
-    const eligible = async (ids: string[]) => {
+    const eligible = async (ids: string[], desiredKind: HomeRailScope = scope) => {
       if (!ids.length) return [];
       const records = await this.prisma.product.findMany({
-        where: { id: { in: ids }, status: "ACTIVE", ...(scope === "all" ? {} : { kind: scope }), AND: [visibility] },
+        where: { id: { in: ids }, status: "ACTIVE", ...(desiredKind === "all" ? {} : { kind: desiredKind }), AND: [visibility] },
         select: { id: true, sku: true, kind: true, isPremiumGemstone: true, stock: true, stockKg: true,
           variants: { select: { sku: true, stock: true } },
           sphereItems: { where: { status: "AVAILABLE" }, orderBy: { sortOrder: "asc" },
@@ -275,10 +275,13 @@ export class CatalogReadService {
         for (let i = 0; i < newIds.length; i += 64) ids.push(...await eligible(newIds.slice(i, i + 64)));
         return ids;
       }
-      return buildHomeSuggestions(new Set(newIds),
-        async (offset, size) => (await readHomeRankBatch(this.prisma, now, HOME_FINAL_RETURN_STATUSES, size, offset)).map(row => row.productId),
-        async (offset, size) => (await readHomeSuggestionBatch(this.prisma, vietnamDayKey(now), newIds, size, offset, scope === "all" ? undefined : scope)).map(row => row.id),
-        eligible);
+      const pool = (poolKind: "JEWELRY" | "GEMSTONE", limit: number) => buildHomeSuggestions(new Set(newIds),
+        async (offset, size) => (await readHomeRankBatch(this.prisma, now, HOME_FINAL_RETURN_STATUSES, size, offset, poolKind)).map(row => row.productId),
+        async (offset, size) => (await readHomeSuggestionBatch(this.prisma, vietnamDayKey(now), newIds, size, offset, poolKind)).map(row => row.id),
+        ids => eligible(ids, poolKind), limit);
+      if (scope !== "all") return pool(scope, 100);
+      const [jewelry, gemstones] = await Promise.all([pool("JEWELRY", HOME_SUGGESTED_LIMIT), pool("GEMSTONE", HOME_SUGGESTED_LIMIT)]);
+      return mergeHomeSuggestionPools(jewelry, gemstones);
     }, scope);
     if (!snapshot) throw new GoneException("Danh sách đã hết hạn. Vui lòng tải lại trang.");
     const { ids, hasMore } = homeRailPage(snapshot.ids, page);

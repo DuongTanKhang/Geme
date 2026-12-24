@@ -11,6 +11,8 @@ test("product API mapper preserves bangle variant identity, options, price, stoc
     categoryId: "bangle-category",
     status: "ACTIVE",
     fullDescription: "Chi tiết đầy đủ",
+    metalMaterial: "Bạc 925",
+    stoneShape: "Oval",
     technicalImageUrl: null,
     technicalVideoUrl: null,
     price: 2_000_000,
@@ -26,9 +28,13 @@ test("product API mapper preserves bangle variant identity, options, price, stoc
 
   const frontend = fromApiProduct(apiProduct);
   assert.equal(frontend.detailsLoaded, true);
+  assert.equal(frontend.metalMaterial, "Bạc 925");
+  assert.equal(frontend.stoneShape, "Oval");
   assert.deepEqual(frontend.priceVariants.map(({ id, sku, shape, quality, beadSize, carat, gemstoneQuality, price, originalPrice, stock, imageUrls, videoUrl }) => ({ id, sku, shape, quality, beadSize, carat, gemstoneQuality, price, originalPrice, stock, imageUrls, videoUrl })), apiProduct.variants.map((variant) => ({ ...variant, carat: variant.carat == null ? null : Number(variant.carat), originalPrice: variant.originalPrice ?? undefined, gemstoneQuality: variant.gemstoneQuality ?? null, videoUrl: variant.videoUrl ?? null })));
 
   const payload = toApiProduct(frontend);
+  assert.equal(payload.metalMaterial, "Bạc 925");
+  assert.equal(payload.stoneShape, "Oval");
   assert.deepEqual(payload.priceVariants.map(({ id, sku, shape, quality, beadSize, carat, gemstoneQuality, price, originalPrice, imageUrls, videoUrl }) => ({ id, sku, shape, quality, beadSize, carat, gemstoneQuality, price, originalPrice, imageUrls, videoUrl })), apiProduct.variants.map(({ stock: _stock, ...variant }) => ({ ...variant, carat: variant.carat == null ? null : Number(variant.carat), originalPrice: variant.originalPrice ?? undefined, gemstoneQuality: variant.gemstoneQuality ?? null, videoUrl: variant.videoUrl ?? null })));
 });
 
@@ -36,6 +42,9 @@ test("summary products are marked incomplete and never treated as full edit docu
   const summary = fromApiProduct({ id: "product-2", sku: "SKU2", status: "HIDDEN", adminSummary: true, variants: [{ id: "variant-2", sku: "SKU2", shape: "OVAL", quality: "A", beadSize: "52", price: 10, stock: 1 }] });
   assert.equal(summary.detailsLoaded, false);
   assert.equal(summary.priceVariants[0].shape, "OVAL");
+  const partialPayload = toApiProduct(summary);
+  assert.equal(Object.hasOwn(partialPayload, "metalMaterial"), false);
+  assert.equal(Object.hasOwn(partialPayload, "stoneShape"), false);
 
   const storefrontList = fromApiProduct({
     id: "product-3", sku: "SKU3", status: "ACTIVE", name: "Kiềng tóm tắt",

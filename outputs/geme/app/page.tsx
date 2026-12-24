@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import { Suspense } from "react";
 import { HomeRailProducts } from "./components/home-rail-products";
 import { HomeSuggested } from "./components/home-suggested";
-import { HomeGemstoneDiscovery, HomeJournal, HomeQuickCategories, HomeShopByBudget } from "./components/home-experience";
+import { HomeGemstoneDiscovery, HomeJournal } from "./components/home-experience";
 import { HomeMotion } from "./components/home-motion";
 import { SiteHeader } from "./components/site-header";
 import { SiteFooter } from "./components/site-footer";
@@ -47,7 +47,7 @@ function BrandStrip() {
 
 function CategoryTiles({ images, jewelryHref }: { images: [string, string]; jewelryHref: string }) {
   return <section className="home-style-section content-width" id="danh-muc" aria-labelledby="home-style-title">
-    <h2 id="home-style-title">Chọn theo phong cách</h2>
+    <h2 id="home-style-title">Khám phá GEME</h2>
     <div className="home-style-grid">
       <a className="home-style-card" href={jewelryHref}>
         <span className="home-style-photo" data-geme-reveal><Image src={images[0]} alt="Trang sức bạc GEME" fill sizes="(max-width: 760px) 100vw, 50vw" /></span>
@@ -103,19 +103,7 @@ function HomeLifestyle({ categories, images }: { categories: StoreCategory[]; im
   </section>;
 }
 
-function HomeAssurances() {
-  const items = [
-    { title: "Đá quý tự nhiên", text: "Khám phá chất liệu và thông tin sản phẩm.", href: "/da-quy", icon: "diamond" },
-    { title: "Trang sức bạc", text: "Khám phá các thiết kế GEME.", href: "/san-pham", icon: "diamond" },
-    { title: "Chính sách bảo hành", text: "Xem thông tin bảo hành.", href: "/chinh-sach/bao-hanh", icon: "shield" },
-    { title: "Hỗ trợ sau mua", text: "Liên hệ để được hỗ trợ.", href: "/lien-he", icon: "chat" },
-  ] as const;
-  return <section className="home-assurances content-width" aria-label="Đảm bảo mua sắm">
-    {items.map(item => <a key={item.title} href={item.href}><Icon name={item.icon} /><span><strong>{item.title}</strong><small>{item.text}</small></span></a>)}
-  </section>;
-}
-
-function Footer() { return <SiteFooter />; }
+function Footer() { return <SiteFooter showLocationMap useCheckoutPaymentMethods />; }
 
 export default async function Home() {
   const [newestProducts, homeFavorites, promotionsResult, site, facets] = await Promise.all([
@@ -157,7 +145,6 @@ export default async function Home() {
       <div className="home-hero-photo"><Image src={heroBanner} alt="Bàn tay cầm mặt dây chuyền Opal GEME trên nền xám." fill sizes="(max-width: 767px) 100vw, 62vw" preload /></div>
     </section>
     <BrandStrip />
-    <HomeQuickCategories categories={facets.categories} />
     <CategoryTiles images={categoryTileImages} jewelryHref={jewelryHref} />
 
     <section className="home-products home-new-products content-width" id="san-pham">
@@ -166,9 +153,9 @@ export default async function Home() {
     </section>
 
     <HomeGreenEdit imageHref={jadeHref} images={greenEditImages} />
-    <HomeShopByBudget />
+    <Suspense fallback={null}><HomeGemstoneDiscovery categories={facets.categories} materials={facets.materials} /></Suspense>
 
-    {homeFavorites.data && (
+    {homeFavorites.data && homeFavorites.data.products.length > 0 && (
       <section className="home-products home-best-sellers content-width" aria-labelledby="home-featured-title">
         <div className="section-heading home-section-heading">
           <h2 id="home-featured-title">GEME gợi ý</h2>
@@ -177,14 +164,12 @@ export default async function Home() {
       </section>
     )}
 
-    <Suspense fallback={null}><HomeGemstoneDiscovery categories={facets.categories} materials={facets.materials} /></Suspense>
     <HomeLifestyle categories={facets.categories} images={lifestyleImages} />
     <section className="home-story content-width" id="ve-geme">
       <div className="home-story-copy"><h2 data-geme-reveal>Từ thiên nhiên, qua đôi tay.</h2><a href="/ve-geme">Khám phá câu chuyện GEME <Icon name="arrow" /></a></div>
       <div className="home-story-photo" data-geme-reveal><img src={storyBanner} alt="Nghệ nhân kiểm tra chiếc nhẫn Opal trong quá trình chế tác" loading="lazy" decoding="async" /></div>
     </section>
     <Suspense fallback={null}><HomeJournal /></Suspense>
-    <HomeAssurances />
     <Footer />
   </main>;
 }

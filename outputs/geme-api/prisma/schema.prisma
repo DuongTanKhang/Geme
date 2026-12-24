@@ -525,6 +525,8 @@ model Product {
   categoryId            String?                @map("category_id") @db.Uuid
   gemstoneTypeId        String?                @map("gemstone_type_id") @db.Uuid
   materialOptionId      String?                @map("material_option_id") @db.Uuid
+  metalMaterial         String?                @map("metal_material") @db.VarChar(80)
+  stoneShape            String?                @map("stone_shape") @db.VarChar(40)
   description           String?                @db.Text
   fullDescription       String?                @map("full_description") @db.Text
   coverVideoUrl         String?                @map("cover_video_url") @db.Text

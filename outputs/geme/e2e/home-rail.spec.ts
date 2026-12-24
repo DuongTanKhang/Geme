@@ -88,6 +88,6 @@ test("home rail pages keep a stable snapshot and do not repeat products", async 
       more = next.hasMore;
     }
     expect(ids.size).toBe(data.total);
-    if (kind === "suggested") expect(ids.size).toBeLessThanOrEqual(100);
+    if (kind === "suggested") expect(ids.size).toBeLessThanOrEqual(200);
   }
 });

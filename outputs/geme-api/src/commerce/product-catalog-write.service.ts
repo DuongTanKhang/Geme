@@ -10,6 +10,7 @@ import { includeProduct } from "./product-read-queries.js";
 import { bangleVariantIssue, enumValue, gemstoneSkuSuffix, isCaratPricing, isWeightBasedProduct, slugify, variantOptionKey } from "./commerce-helpers.js";
 import { usesPhysicalItemInventory } from "./physical-item-inventory.js";
 import { jewelryCategoryForSku } from "./jewelry-category-sku.js";
+import { normalizeProductMetadata } from "./product-metadata.js";
 
 type Input = Record<string, any>;
 type ProductCatalogWriteHooks = {
@@ -45,9 +46,13 @@ export class ProductCatalogWriteService {
     };
     const weightGrams = input.weightGrams === undefined || input.weightGrams === null || input.weightGrams === "" ? null : Number(input.weightGrams);
     if (weightGrams !== null && (!Number.isFinite(weightGrams) || weightGrams < 0)) throw new BadRequestException("Khối lượng sản phẩm phải là số không âm.");
+    let productMetadata: ReturnType<typeof normalizeProductMetadata>;
+    try { productMetadata = normalizeProductMetadata(input, kind); }
+    catch (error) { throw new BadRequestException(error instanceof Error ? error.message : "Thông tin trang sức không hợp lệ."); }
     return {
       sku, name, slug: slugify(input.slug || name), kind,
       categoryId, gemstoneTypeId: input.gemstoneTypeId || null, materialOptionId: input.materialOptionId || null,
+      ...productMetadata,
       description: input.description || null, fullDescription: input.fullDescription || null,
       ...(Object.prototype.hasOwnProperty.call(input, "coverVideoUrl") ? { coverVideoUrl: typeof input.coverVideoUrl === "string" ? input.coverVideoUrl.trim().slice(0, 2000) || null : null } : {}),
       technicalImageUrl: typeof input.technicalImageUrl === "string" ? input.technicalImageUrl.trim() || null : null,
@@ -351,6 +356,7 @@ export class ProductCatalogWriteService {
     const existingInput: Input = existingProduct ? {
       sku: existingProduct.sku, name: existingProduct.name, slug: existingProduct.slug, kind: existingProduct.kind,
       categoryId: existingProduct.categoryId, gemstoneTypeId: existingProduct.gemstoneTypeId, materialOptionId: existingProduct.materialOptionId,
+      metalMaterial: existingProduct.metalMaterial, stoneShape: existingProduct.stoneShape,
       description: existingProduct.description, fullDescription: existingProduct.fullDescription,
       coverVideoUrl: existingProduct.coverVideoUrl, technicalImageUrl: existingProduct.technicalImageUrl, technicalVideoUrl: existingProduct.technicalVideoUrl,
       weightGrams: existingProduct.weightGrams, lengthCm: existingProduct.lengthCm, widthCm: existingProduct.widthCm, heightCm: existingProduct.heightCm,
@@ -366,6 +372,12 @@ export class ProductCatalogWriteService {
       })),
     } : {};
     const effectiveInput: Input = { ...existingInput, ...input };
+    const requestedKind = input.kind ?? input.productType;
+    if (existingProduct && requestedKind !== undefined && String(requestedKind).toUpperCase() !== "JEWELRY" && requestedKind !== "Trang sức") {
+      for (const field of ["metalMaterial", "stoneShape"] as const) {
+        if (!Object.hasOwn(input, field)) effectiveInput[field] = null;
+      }
+    }
     if (existingProduct && Array.isArray(input.priceVariants)) {
       const submitted = input.priceVariants.filter((variant: unknown): variant is Input => Boolean(variant) && typeof variant === "object" && !Array.isArray(variant));
       const submittedByExistingId = new Map<string, Input>();
@@ -390,6 +402,7 @@ export class ProductCatalogWriteService {
       ["fullDescription", "fullDescription"], ["coverVideoUrl", "coverVideoUrl"], ["technicalImageUrl", "technicalImageUrl"],
       ["technicalVideoUrl", "technicalVideoUrl"], ["weightGrams", "weightGrams"], ["lengthCm", "lengthCm"],
       ["widthCm", "widthCm"], ["heightCm", "heightCm"], ["status", "status"], ["isNew", "isNew"],
+      ["metalMaterial", "metalMaterial"], ["stoneShape", "stoneShape"],
       ["isFeatured", "isFeatured"], ["isPremiumGemstone", "isPremiumGemstone"], ["price", "price"],
       ["originalPrice", "originalPrice"], ["seoTitle", "seoTitle"], ["seoDescription", "seoDescription"],
       ["kiotVietProductId", "kiotVietProductId"],

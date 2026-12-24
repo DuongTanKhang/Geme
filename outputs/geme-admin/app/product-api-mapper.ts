@@ -15,6 +15,7 @@ export function fromApiProduct(value: Row): AdminProduct {
     ["id", "sku", "quality", "shape", "beadSize", "carat", "gemstoneQuality", "price", "originalPrice", "stock", "imageUrls", "videoUrl"].every((key) => Object.hasOwn(item, key)));
   const detailsMissing: string[] = [];
   if (!Object.hasOwn(value, "fullDescription")) detailsMissing.push("mô tả chi tiết");
+  if (!Object.hasOwn(value, "metalMaterial") || !Object.hasOwn(value, "stoneShape")) detailsMissing.push("thông tin chất liệu kim loại và hình dáng đá");
   if (!Object.hasOwn(value, "technicalImageUrl") || !Object.hasOwn(value, "technicalVideoUrl")) detailsMissing.push("đường dẫn ảnh/video kỹ thuật");
   if (!Array.isArray(value.variants) || !hasFullVariants) {
     const incompleteSkus = Array.isArray(value.variants)
@@ -73,6 +74,8 @@ export function fromApiProduct(value: Row): AdminProduct {
     categoryId: String(value.categoryId || ""),
     categoryParentId: category?.parentId || undefined,
     materialOptionId: value.materialOptionId || undefined,
+    ...(Object.hasOwn(value, "metalMaterial") ? { metalMaterial: value.metalMaterial == null ? null : String(value.metalMaterial) } : {}),
+    ...(Object.hasOwn(value, "stoneShape") ? { stoneShape: value.stoneShape == null ? null : String(value.stoneShape) } : {}),
     gemstoneTypeId: gemstoneTypeId || undefined,
     categoryPricingMode: value.kind === "GEMSTONE" && category?.pricingMode === "QUALITY" ? "GEMSTONE_SIZE" : category?.pricingMode || "FIXED",
     subcategory: value.kind === "GEMSTONE" ? "" : value.sphereStoneType?.name || value.materialOption?.name || "",
@@ -114,6 +117,8 @@ export function toApiProduct(value: AdminProduct, publish?: boolean) {
     categoryId: gemstone ? value.gemstoneTypeId || value.categoryId : value.categoryId,
     gemstoneTypeId: gemstone ? value.gemstoneTypeId || value.categoryId : null,
     materialOptionId: value.materialOptionId || null,
+    ...(Object.hasOwn(value, "metalMaterial") ? { metalMaterial: value.metalMaterial ?? null } : {}),
+    ...(Object.hasOwn(value, "stoneShape") ? { stoneShape: value.stoneShape ?? null } : {}),
     description: value.description || null,
     fullDescription: value.fullDescription || null,
     coverVideoUrl: value.coverVideoUrl || null,

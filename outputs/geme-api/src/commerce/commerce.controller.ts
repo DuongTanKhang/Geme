@@ -80,6 +80,7 @@ export class CommerceController {
     return this.commerce.products(publicQuery);
   }
 
+  @Get("admin/products/page") @admin("catalog.read") @Header("Cache-Control", "private, no-store") adminProductsPage(@Query() query: Record<string, string>) { return this.commerce.adminReads.products(query); }
   @Get("admin/products") @admin("catalog.read") adminProducts(@Query() query: Record<string, string>) { return this.commerce.products(query); }
   // Keep static paths before the `:id` matcher so "events" isn't parsed as a UUID.
   @Sse("products/events") productEvents() { return this.commerce.catalogEvents(); }
@@ -133,7 +134,7 @@ export class CommerceController {
 
     const contentFields = new Set(["name", "description", "fullDescription", "coverVideoUrl", "technicalImageUrl", "technicalVideoUrl", "gallery", "seoTitle", "seoDescription"]);
     const priceFields = new Set(["price", "originalPrice"]);
-    const fullFields = new Set(["sku", "kind", "categoryId", "gemstoneTypeId", "materialOptionId", "weightGrams", "lengthCm", "widthCm", "heightCm", "isNew", "isFeatured", "featured", "published"]);
+    const fullFields = new Set(["sku", "kind", "categoryId", "gemstoneTypeId", "materialOptionId", "metalMaterial", "stoneShape", "weightGrams", "lengthCm", "widthCm", "heightCm", "isNew", "isFeatured", "featured", "published"]);
     let usesContent = false;
     let usesPrice = false;
     let needsFullCatalog = false;
@@ -196,6 +197,9 @@ export class CommerceController {
   @Patch("notifications/read-all") @admin("dashboard.read") markAllNotificationsRead(@Req() request: AdminRequest) { return this.commerce.markAllAdminNotificationsRead(request.adminIdentity.id); }
   @Patch("notifications/:id/read") @admin("dashboard.read") markNotificationRead(@Req() request: AdminRequest, @Param("id") id: string) { return this.commerce.markAdminNotificationRead(id, request.adminIdentity.id); }
 
+  @Get("admin/customers/page") @admin("customers.read") @Header("Cache-Control", "private, no-store") adminCustomersPage(@Query() query: Record<string, string>) { return this.commerce.adminReads.customers(query); }
+  @Get("admin/customers/:id") @admin("customers.read") @Header("Cache-Control", "private, no-store") adminCustomer(@Param("id") id: string) { return this.commerce.adminReads.customer(id); }
+  @Get("admin/customers/:id/orders") @admin("customers.read") @Header("Cache-Control", "private, no-store") customerOrders(@Param("id") id: string, @Query() query: Record<string, string>) { return this.commerce.adminReads.orders({ ...query, customerId: id }); }
   @Get("customers") @admin("customers.read") customers(@Query() query: Record<string, string>) { return this.commerce.customers(query); }
   @Post("customers") @admin("customers.write") createCustomer(@Body() body: Record<string, any>) { return this.commerce.saveCustomer(body); }
   @Patch("customers/:id") @admin("customers.write") updateCustomer(@Param("id") id: string, @Body() body: Record<string, any>) { return this.commerce.saveCustomer(body, id); }
@@ -204,6 +208,7 @@ export class CommerceController {
   @Patch("loyalty/settings") @admin("customers.write") saveLoyaltySettings(@Req() request: AdminRequest, @Body() body: Record<string, unknown>) { return this.loyalty.saveSettings(body, request.adminIdentity); }
   @Post("loyalty/customers/:customerId/adjustment") @admin("customers.write") adjustLoyaltyPoints(@Req() request: AdminRequest, @Param("customerId") customerId: string, @Body() body: Record<string, unknown>) { return this.loyalty.adjustCustomer(customerId, body.points, body.note, request.adminIdentity); }
 
+  @Get("admin/orders/page") @admin("orders.read") @Header("Cache-Control", "private, no-store") adminOrdersPage(@Query() query: Record<string, string>) { return this.commerce.adminReads.orders(query); }
   @Get("orders") @admin("orders.read") orders(@Query() query: Record<string, string>) { return this.commerce.orders(query); }
   @Post("admin/pos/offline-device") @admin("orders.write") claimOfflinePosDevice(@Body("deviceId") deviceId: unknown) { return this.commerce.claimOfflinePosDevice(deviceId); }
   @Delete("admin/pos/offline-device") @admin("orders.write") releaseOfflinePosDevice() { return this.commerce.releaseOfflinePosDevice(); }

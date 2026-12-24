@@ -1,6 +1,7 @@
 "use client";
 
 import { JewelryDimensions } from "./jewelry-dimensions";
+import { JewelryProductMetadata } from "./jewelry-product-metadata";
 
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import type { AdminCategory } from "./categories-workspace";
@@ -39,6 +40,8 @@ export type AdminProduct = {
   categoryId?: string;
   categoryParentId?: string;
   materialOptionId?: string;
+  metalMaterial?: string | null;
+  stoneShape?: string | null;
   gemstoneTypeId?: string;
   categoryPricingMode?: "FIXED" | "QUALITY" | "QUALITY_AND_BEAD_SIZE" | "GEMSTONE_SIZE" | "GEMSTONE_CARAT" | "GEMSTONE_CARAT_AND_QUALITY";
   subcategory?: string;
@@ -199,6 +202,7 @@ export default function ProductsWorkspace({ products, categories: categoryRecord
   const [stoneGroups, setStoneGroups] = useState<AdminJewelryStoneGroup[]>([]);
   const [stoneGroupWorkspaceOpen, setStoneGroupWorkspaceOpen] = useState(false);
   const [savingStoneGroup, setSavingStoneGroup] = useState(false);
+  const [invalidDimensions, setInvalidDimensions] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     const nextKind = initialCatalogKind ?? (products.some((item) => item.productType === "Trang sức") ? "Trang sức" : "Đá quý");
@@ -377,13 +381,14 @@ export default function ProductsWorkspace({ products, categories: categoryRecord
     setActiveTab("basic");
     setImageIndex(0);
   };
-  const update = (key: keyof AdminProduct, value: string | number | boolean | string[] | ProductPriceVariant[] | undefined) => setDraft((old) => ({ ...old, [key]: value }));
-  const cancelChanges = () => setDraft({});
+  const update = (key: keyof AdminProduct, value: string | number | boolean | string[] | ProductPriceVariant[] | null | undefined) => setDraft((old) => ({ ...old, [key]: value }));
+  const cancelChanges = () => { setDraft({}); setInvalidDimensions({}); };
   const categoryTypeChanged = (value: "Trang sức" | "Đá quý" | "Vật phẩm") => {
     update("productType", value);
     update("category", "");
     update("categoryId", "");
     update("materialOptionId", "");
+    if (value !== "Trang sức") { update("metalMaterial", null); update("stoneShape", null); }
     update("gemstoneTypeId", "");
     update("categoryPricingMode", value === "Đá quý" ? "QUALITY" : "FIXED");
     update("subcategory", "");
@@ -401,12 +406,14 @@ export default function ProductsWorkspace({ products, categories: categoryRecord
     update("categoryPricingMode", type?.pricingMode ?? "GEMSTONE_SIZE");
   };
   const categoryChanged = (categoryId: string) => {
+    setInvalidDimensions({});
     const record = productCategories.find((item) => item.id === categoryId);
     if (product?.productType === "Đá quý") { gemstoneTypeChanged(categoryId); return; }
     const mode = record?.pricingMode ?? "FIXED";
     update("categoryId", record?.id ?? "");
     update("category", record?.name ?? "");
     update("materialOptionId", "");
+    update("stoneShape", null);
     update("subcategory", "");
     update("categoryPricingMode", mode);
     update("qualityGrades", qualityPricing(mode) ? (product?.qualityGrades?.length ? product.qualityGrades : ["A", "AA", "AAA"]) : []);
@@ -463,6 +470,11 @@ export default function ProductsWorkspace({ products, categories: categoryRecord
   };
   const save = async () => {
     if (!product || saving || uploadingImages || uploadingCoverVideo || uploadingTechnicalImage || uploadingTechnicalVideo || Object.values(uploadingVariantMedia).some(Boolean)) return;
+    if (Object.values(invalidDimensions).some(Boolean)) {
+      onNotify("Kiểm tra lại kích thước: giá trị phải lớn hơn 0 và đúng độ chính xác hiển thị.");
+      setActiveTab("basic");
+      return;
+    }
     const hasNewLabelDraft = Object.prototype.hasOwnProperty.call(draft, "isNew") || Object.prototype.hasOwnProperty.call(draft, "newUntil");
     const contentDraft = { ...draft };
     delete contentDraft.isNew;
@@ -770,12 +782,13 @@ export default function ProductsWorkspace({ products, categories: categoryRecord
         <label className="product-field"><span>Tên sản phẩm <b>*</b></span><input value={product.name} disabled={!canEditContent} onChange={(event) => update("name", event.target.value)} /></label>
         <div className="product-basic-classification">
           <div className="product-field-grid product-catalog-grid"><label className="product-field"><span>Nhóm sản phẩm <b>*</b></span><select disabled={!canFullCatalog} value={product.productType ?? "Trang sức"} onChange={(event) => categoryTypeChanged(event.target.value as "Trang sức" | "Đá quý" | "Vật phẩm")}><option>Trang sức</option><option>Vật phẩm</option><option>Đá quý</option></select></label><label className="product-field"><span>{isGemstone ? "Loại đá / danh mục cấp 2" : "Danh mục sản phẩm"} <b>*</b></span><select disabled={!canFullCatalog} value={isGemstone ? product.gemstoneTypeId ?? product.categoryId ?? "" : product.categoryId ?? selectedCategory?.id ?? ""} onChange={(event) => categoryChanged(event.target.value)}><option value="">{isGemstone ? "Chọn loại đá" : "Chọn danh mục"}</option>{productCategories.map((category) => {const parent = categoryRecords.find((item) => item.id === category.parentId);return <option key={category.id} value={category.id}>{!isGemstone && parent && parent.id !== productRoot?.id ? parent.name + " / " + category.name : category.name}</option>;})}</select></label></div>
-          {isGemstone ? <div className="product-category-guidance" role="note"><span className="product-category-guidance-icon" aria-hidden="true">◇</span><div className="product-category-guidance-copy"><strong>Quản lý theo danh mục đá</strong><span>Dạng cắt, kích thước hoặc carat/chất lượng được cấu hình trong tab <b>Biến thể &amp; Giá</b>.</span></div></div> : <label className="product-field product-material-field"><span>Đá gắn / Chất liệu</span><select disabled={!canFullCatalog} value={product.materialOptionId ?? ""} onChange={(event) => { const option = materials.find((item) => item.id === event.target.value); update("materialOptionId", option?.id ?? ""); update("subcategory", option?.name ?? ""); }}><option value="">Chọn đá gắn hoặc chất liệu</option>{materialOptions.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}</select></label>}
+          {isGemstone ? <div className="product-category-guidance" role="note"><span className="product-category-guidance-icon" aria-hidden="true">◇</span><div className="product-category-guidance-copy"><strong>Quản lý theo danh mục đá</strong><span>Dạng cắt, kích thước hoặc carat/chất lượng được cấu hình trong tab <b>Biến thể &amp; Giá</b>.</span></div></div> : <label className="product-field product-material-field"><span>Đá gắn / Chất liệu</span><select disabled={!canFullCatalog} value={product.materialOptionId ?? ""} onChange={(event) => { const option = materials.find((item) => item.id === event.target.value); update("materialOptionId", option?.id ?? ""); update("subcategory", option?.name ?? ""); if (!option) { update("stoneShape", null); setInvalidDimensions({}); } }}><option value="">Chọn đá gắn hoặc chất liệu</option>{materialOptions.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}</select></label>}
         </div>
+        {product.productType === "Trang sức" && <JewelryProductMetadata metalMaterial={product.metalMaterial} stoneShape={product.stoneShape} hasStone={Boolean(product.materialOptionId)} disabled={!canFullCatalog} onChange={(field, value) => update(field, value)}/>}
         {!isGemstone && <section className="new-arrivals-product-metadata" aria-label="Dữ liệu New Arrivals"><div className="product-field"><span>Nhóm đá chính</span><select disabled={!canFullCatalog || savingStoneGroup} value={product.jewelryStoneGroupId ?? ""} onChange={async (event) => { setSavingStoneGroup(true); try { await onAssignProductGroup(product, event.target.value || null); onNotify("Đã cập nhật nhóm đá chính cho sản phẩm."); } catch (error) { onNotify(error instanceof Error ? error.message : "Không cập nhật được nhóm đá."); } finally { setSavingStoneGroup(false); } }}><option value="">Chưa gán trực tiếp · dùng mapping đã xác nhận</option>{stoneGroups.filter((group) => group.active || group.id === product.jewelryStoneGroupId).map((group) => <option key={group.id} value={group.id}>{group.name}{group.active ? "" : " (tạm dừng)"}</option>)}</select><small>{product.jewelryStoneGroup?.name ? `Đang gán trực tiếp: ${product.jewelryStoneGroup.name}` : "Chưa xác định nhóm đá chính; hệ thống chỉ dùng mapping đã quản lý."}</small></div><div className="product-field"><span>Ngày đăng lần đầu</span><div className="new-arrivals-readonly-date">{product.firstPublishedAt ? new Intl.DateTimeFormat("vi-VN", { dateStyle: "medium", timeStyle: "short", timeZone: "Asia/Ho_Chi_Minh" }).format(new Date(product.firstPublishedAt)) : product.publicationHistoryKnown ? "Chưa đăng lần nào" : "Chưa xác định · dữ liệu lịch sử cũ"}</div></div></section>}
         {isGemstone && canPublish && <div className="product-new-flag"><div><strong>Hàng cao cấp</strong><small>Website luôn hiển thị “Liên hệ” và không nhận đặt hàng trực tiếp. Giá lưu nội bộ không bị thay đổi.</small></div><label className="product-switch"><input type="checkbox" checked={Boolean(product.isPremiumGemstone)} onChange={(event) => update("isPremiumGemstone", event.target.checked)}/><span/><small>{product.isPremiumGemstone ? "Đang gắn nhãn" : "Chưa gắn nhãn"}</small></label></div>}
         <label className="product-field"><span>Khối lượng</span><div className="price-input"><input disabled={!canFullCatalog} aria-label="Khối lượng (gram)" type="number" min="0" step="0.01" value={product.weightGrams ?? ""} onChange={(event) => update("weightGrams", event.target.value === "" ? undefined : Number(event.target.value))}/><i>g</i></div></label>
-        {product.productType === "Trang sức" ? <JewelryDimensions widthCm={product.widthCm} lengthCm={product.lengthCm} onChange={update} disabled={!canFullCatalog}/> : <div className="product-field"><span>Kích thước (dài × rộng × cao, cm)</span><div className="product-dimension-fields"><input disabled={!canFullCatalog} aria-label="Dài (cm)" type="number" min="0" step="0.01" value={product.lengthCm ?? ""} onChange={(event) => update("lengthCm", event.target.value === "" ? undefined : Number(event.target.value))}/><b>×</b><input disabled={!canFullCatalog} aria-label="Rộng (cm)" type="number" min="0" step="0.01" value={product.widthCm ?? ""} onChange={(event) => update("widthCm", event.target.value === "" ? undefined : Number(event.target.value))}/><b>×</b><input disabled={!canFullCatalog} aria-label="Cao (cm)" type="number" min="0" step="0.01" value={product.heightCm ?? ""} onChange={(event) => update("heightCm", event.target.value === "" ? undefined : Number(event.target.value))}/></div></div>}
+        {product.productType === "Trang sức" ? <JewelryDimensions widthCm={product.widthCm} lengthCm={product.lengthCm} onChange={update} disabled={!canFullCatalog} unit="mm" onValidationChange={(key, valid) => setInvalidDimensions((current) => ({ ...current, [key]: !valid }))}/> : <div className="product-field"><span>Kích thước (dài × rộng × cao, cm)</span><div className="product-dimension-fields"><input disabled={!canFullCatalog} aria-label="Dài (cm)" type="number" min="0" step="0.01" value={product.lengthCm ?? ""} onChange={(event) => update("lengthCm", event.target.value === "" ? undefined : Number(event.target.value))}/><b>×</b><input disabled={!canFullCatalog} aria-label="Rộng (cm)" type="number" min="0" step="0.01" value={product.widthCm ?? ""} onChange={(event) => update("widthCm", event.target.value === "" ? undefined : Number(event.target.value))}/><b>×</b><input disabled={!canFullCatalog} aria-label="Cao (cm)" type="number" min="0" step="0.01" value={product.heightCm ?? ""} onChange={(event) => update("heightCm", event.target.value === "" ? undefined : Number(event.target.value))}/></div></div>}
         <label className="product-field"><span>Mô tả ngắn</span><textarea disabled={!canEditContent} rows={2} maxLength={160} value={product.description ?? ""} onChange={(event) => update("description", event.target.value)}/><small className="field-counter">{(product.description ?? "").length}/160</small></label>
         <div className="product-field"><span>Mô tả chi tiết</span><div className="rich-toolbar"><button type="button"><b>B</b></button><button type="button"><i>I</i></button><button type="button"><u>U</u></button><button type="button">☷</button><button type="button">☰</button><button type="button">↔</button><button type="button">↗</button><button type="button"><Icon name="image"/></button><button type="button">ⓘ</button></div><textarea disabled={!canEditContent} className="detail-description" rows={4} maxLength={1000} value={product.fullDescription ?? ""} onChange={(event) => update("fullDescription", event.target.value)}/><small className="field-counter">{(product.fullDescription ?? "").length}/1000</small></div>
         <div className="product-section-caption">Giá bán</div>{product.sphereItems?.length ? <div className="variant-price-note"><b>Giá cha: 0 ₫.</b> Giá, khối lượng và ảnh được quản lý riêng theo từng món trong Hồ sơ giá.</div> : <>{product.isPremiumGemstone && <div className="variant-price-note">Website luôn hiển thị “Liên hệ”; giá trong hồ sơ Admin được giữ làm dữ liệu nội bộ và không hiện cho khách.</div>}{product.priceVariants?.length || usesQualityPricing ? <div className="variant-price-note">Giá bán được nhập cho từng biến thể trong tab <b>Biến thể &amp; Giá</b>. Các lựa chọn và số lượng chỉ được tạo/cập nhật tại Quản lý tồn kho.</div> : <div className="product-field-grid price-stock-grid"><label className="product-field"><span>Giá bán <b>*</b></span><div className="price-input"><input disabled={!canEditPrice} type="text" inputMode="numeric" value={product.price || ""} onChange={(event) => update("price", parsePriceInput(event.target.value))}/><i>₫</i></div></label><label className="product-field"><span>Giá gốc</span><div className="price-input"><input disabled={!canEditPrice} type="text" inputMode="numeric" value={product.originalPrice || ""} onChange={(event) => update("originalPrice", parsePriceInput(event.target.value))}/><i>₫</i></div></label></div>}{!product.priceVariants?.length && !usesQualityPricing && <small className="inventory-management-hint">Số lượng tồn kho được quản lý riêng trong mục Quản lý tồn kho.</small>}</>}
