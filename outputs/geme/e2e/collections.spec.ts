@@ -20,7 +20,9 @@ test("published editorial blocks, detail and sitemap use isolated collection fix
   }
   expect((await request.get("/collections/bo-suu-tap-an-e2e")).status()).toBe(404);
   expect((await request.get("/collections/khong-ton-tai-e2e")).status()).toBe(404);
-  const sitemap = await (await request.get("/sitemap.xml")).text();
+  const index = await (await request.get("/sitemap.xml")).text();
+  expect(index).toContain("/sitemap-collections.xml");
+  const sitemap = await (await request.get("/sitemap-collections.xml")).text();
   expect(sitemap).toContain("/collections/bo-suu-tap-e2e");
   expect(sitemap).not.toContain("/collections/bo-suu-tap-an-e2e");
 });

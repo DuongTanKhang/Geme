@@ -37,5 +37,5 @@ export default async function CollectionDetail({params,searchParams}: Props) {
       <label>Danh mục <select name="category" defaultValue={q.category || ""}><option value="">Tất cả</option>{facets.categories.filter(c=>c.usage==="PRODUCT_CATEGORY").map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label></>}
       <button type="submit">Áp dụng</button>
     </form>}
-    <CollectionRenderer view={view} promotions={promotions} query={query.toString()}/><SiteFooter/></>;
+    <CollectionRenderer view={view} promotions={promotions} query={query.toString()} lookContext={{kind:"collection",slug}}/><SiteFooter/></>;
 }

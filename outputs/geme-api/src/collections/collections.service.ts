@@ -4,7 +4,7 @@ import { PrismaService } from "../prisma/prisma.service.js";
 import { CatalogReadService } from "../commerce/catalog-read.service.js";
 import type { AdminIdentity } from "../admin-auth/admin-auth.service.js";
 import type { Prisma } from "../generated/prisma/client.js";
-import { validateDocument, validatePublish, uuid, type CollectionDocument, type ProductSource, type Rules, type Sort, type Target } from "./collection-contract.js";
+import { normalizeLookRotation, validateDocument, validatePublish, uuid, type CollectionDocument, type ProductSource, type Rules, type Sort, type Target } from "./collection-contract.js";
 
 type Tx = Prisma.TransactionClient;
 const json = (value: unknown) => value as Prisma.InputJsonValue;
@@ -161,7 +161,7 @@ export class CollectionsService {
     return this.db.$transaction(async tx => {
       const row = await tx.collectionLanding.findUniqueOrThrow({ where: { key: "collections" } });
       if (row.draftVersion !== v) throw conflict();
-      const d = check(row.draft, true); const error=validatePublish(d); if(error) throw new BadRequestException(error); await this.references(tx, d);
+      const d = check(row.draft, true); const error=validatePublish(d,true); if(error) throw new BadRequestException(error); await this.references(tx, d);
       const next = (row.publishedVersion || 0) + 1;
       const changed = await tx.collectionLanding.updateMany({ where: { key: "collections", draftVersion: v }, data: { publishedVersion: next, draftVersion: { increment: 1 } } });
       if (!changed.count) throw conflict();
@@ -330,6 +330,65 @@ export class CollectionsService {
     const byId = new Map(products.map(p=>[p.id,p]));
     return { products: result.ids.flatMap(id=>byId.has(id)?[byId.get(id)!]:[]), total: result.total, page, pageSize: 24 };
   }
+  private async lookIds(d: CollectionDocument, scope: string, source: ProductSource, all: boolean, offset: number, inStock=false) {
+    const size=24;
+    if (source.mode==="manual") {
+      const rows=source.productIds.length ? await this.db.product.findMany({
+        where:{id:{in:source.productIds},status:"ACTIVE",AND:[await this.catalog.storefrontProductVisibilityWhere(), ...(inStock?[{stock:{gt:0}}]:[])]}, select:{id:true}
+      }) : [];
+      const visible=new Set(rows.map(r=>r.id));
+      const ids=[...new Set(source.productIds)].filter(id=>visible.has(id));
+      return {ids:ids.slice(offset,offset+size),total:ids.length};
+    }
+    let selected:CollectionDocument;
+    if(source.mode==="current-collection") {
+      if(scope==="landing") return {ids:[],total:0};
+      selected=d;
+    } else {
+      try { const row=await this.published(source.collectionId); selected=doc(row.revisions[0].snapshot); }
+      catch(e) { if(e instanceof NotFoundException) return {ids:[],total:0}; throw e; }
+    }
+    const limit=all ? size : Math.min(size,Math.max(0,source.limit-offset));
+    const result=await this.memberIds(selected,source.sort,limit,offset,inStock);
+    const total=all ? result.total : Math.min(result.total,source.limit);
+    return {ids:offset>=total ? [] : result.ids.slice(0,total-offset),total};
+  }
+  private async lookPage(d:CollectionDocument, scope:string, revision:number, blockId:string, offsetInput:unknown) {
+    const offset=Number(offsetInput);
+    if(!uuid(blockId) || !Number.isSafeInteger(offset) || offset<0 || offset>2_000_000_000) throw new BadRequestException("Trang sản phẩm không hợp lệ.");
+    const block=d.layout.blocks.find(b=>b.id===blockId && b.enabled);
+    if(!block || (block.type!=="shop-the-look" && block.type!=="collection-feature") || !block.config.rotation ||
+      (block.type==="collection-feature" && !block.config.showProducts)) throw new NotFoundException();
+    const result=await this.lookIds(d,scope,block.config.source,normalizeLookRotation(block.config.rotation).allProducts,offset,
+      block.type==="collection-feature" && block.config.inStock);
+    const products=await this.catalog.publicListingsByIds(result.ids);
+    const visible=new Set(products.map(p=>p.id));
+    const ids=result.ids.filter(id=>visible.has(id));
+    const nextOffset=offset+result.ids.length;
+    return {ids,products,total:result.total,nextOffset,hasMore:nextOffset<result.total && result.ids.length>0,revision};
+  }
+  async publicLookPage(slug:string|null, blockId:string, revisionInput:unknown, offset:unknown) {
+    let d:CollectionDocument, scope:string, revision:number;
+    if(slug===null) {
+      const landing=await this.db.collectionLanding.findUnique({where:{key:"collections"},select:{publishedVersion:true}});
+      if(!landing?.publishedVersion) throw new NotFoundException();
+      const rev=await this.db.collectionLandingRevision.findUnique({where:{key_version:{key:"collections",version:landing.publishedVersion}}});
+      if(!rev) throw new NotFoundException();
+      d=doc(rev.snapshot); scope="landing"; revision=rev.version;
+    } else {
+      if(!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length>160) throw new NotFoundException();
+      const row=await this.published(undefined,slug);
+      d=doc(row.revisions[0].snapshot); scope=row.id; revision=row.publishedVersion!;
+    }
+    if(Number(revisionInput)!==revision) throw new ConflictException("Phiên bản bộ sưu tập đã thay đổi.");
+    return this.lookPage(d,scope,revision,blockId,offset);
+  }
+  async previewLookPage(token:unknown, blockId:string, offset:unknown) {
+    if(typeof token!=="string" || !/^[A-Za-z0-9_-]{43}$/.test(token)) throw new NotFoundException();
+    const row=await this.db.collectionPreview.findUnique({where:{tokenHash:hash(token)}});
+    if(!row || row.expiresAt<=new Date()) throw new NotFoundException();
+    return this.lookPage(doc(row.snapshot),row.scope,0,blockId,offset);
+  }
   private async resolve(d: CollectionDocument, scope: string, preview: boolean, revision: number, page = 1, sortOverride?: Sort, filters?: Pick<Rules,"kind"|"categoryId">) {
     const collectionIds = new Set<string>(), countIds = new Set<string>();
     const target = (t?: Target) => { if (t?.kind === "collection") collectionIds.add(t.id); };
@@ -345,6 +404,7 @@ export class CollectionsService {
     const needed = new Set<string>();
     const blockProducts: Record<string,string[]> = {};
     const blockPages: Record<string,{page:number; total:number; pageSize:number}> = {};
+    const lookPools:Record<string,{total:number;loadedCount:number;pageSize:number;hasMore:boolean}> = {};
     const sources = new Map<string, Promise<string[]>>();
     const sourceIds = async (source: ProductSource, limit: number, inStock: boolean): Promise<string[]> => {
       const key = JSON.stringify([source,limit,inStock]);
@@ -364,7 +424,12 @@ export class CollectionsService {
     };
     await Promise.all(d.layout.blocks.filter(b=>b.enabled).map(async b=>{
       const c=b.config;
-      if ("source" in c) {
+      if ((b.type==="shop-the-look" || (b.type==="collection-feature" && b.config.showProducts)) && b.config.rotation) {
+        const result=await this.lookIds(d,scope,b.config.source,normalizeLookRotation(b.config.rotation).allProducts,0,
+          b.type==="collection-feature" && b.config.inStock);
+        blockProducts[b.id]=result.ids; result.ids.forEach(id=>needed.add(id));
+        lookPools[b.id]={total:result.total,loadedCount:result.ids.length,pageSize:24,hasMore:result.ids.length<result.total};
+      } else if ("source" in c) {
         let ids: string[];
         if (c.source.mode === "current-collection" && scope !== "landing" && !preview) {
           const limit = Math.min("limit" in c ? c.limit : 4, c.source.limit);
@@ -380,6 +445,6 @@ export class CollectionsService {
     }));
     const products = await this.catalog.publicListingsByIds([...needed]);
     const productsById = Object.fromEntries(products.map(p=>[p.id,p]));
-    return { schemaVersion: 1, revision, scope, preview, document: { ...d, membership: { mode: "manual", productIds: [], rules: {} } }, collectionsById: Object.fromEntries(byCollection), productsById, blockProducts, blockPages };
+    return { schemaVersion: 1, revision, scope, preview, document: { ...d, membership: { mode: "manual", productIds: [], rules: {} } }, collectionsById: Object.fromEntries(byCollection), productsById, blockProducts, blockPages, lookPools };
   }
 }

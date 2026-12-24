@@ -10,5 +10,5 @@ export const metadata = { robots: { index: false, follow: false } };
 export default async function CollectionPreview({params}: {params:Promise<{token:string}>}) {
   const {token}=await params; if (!/^[A-Za-z0-9_-]{43}$/.test(token)) notFound();
   const [view,{promotions}]=await Promise.all([collectionView("/preview/"+token),getStorePromotions()]); if (!view) notFound();
-  return <CollectionPreviewBridge><SiteHeader activePage="collections"/><CollectionRenderer view={view} promotions={promotions}/><SiteFooter/></CollectionPreviewBridge>;
+  return <CollectionPreviewBridge><SiteHeader activePage="collections"/><CollectionRenderer view={view} promotions={promotions} lookContext={{kind:"preview",token}}/><SiteFooter/></CollectionPreviewBridge>;
 }

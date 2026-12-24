@@ -68,8 +68,8 @@ function stop(code) {
   for (const child of children) child.kill();
   process.exit(code);
 }
-function launch(args, cwd) {
-  const child = spawn(process.execPath, args, { cwd, env, stdio: "ignore", windowsHide: true });
+function launch(args, cwd, extraEnv = {}) {
+  const child = spawn(process.execPath, args, { cwd, env:{...env,...extraEnv}, stdio: "ignore", windowsHide: true });
   children.push(child);
   child.on("error", () => stop(1));
   child.on("exit", () => stop(1));
@@ -87,3 +87,13 @@ for (let attempt = 0; attempt < 120; attempt++) {
 }
 if (!ready) stop(1);
 launch([path.join(store, "node_modules/next/dist/bin/next"), "start", "--hostname", "127.0.0.1", "--port", "3411"], store);
+if(process.env.RUN_LOOK_ADMIN_E2E==="1") {
+  if(process.env.RUN_LOOK_E2E!=="1") throw new Error("Look fixtures required.");
+  const admin=path.join(root,"geme-admin");
+  const previewEnv={NODE_ENV:"development",NEXT_DIST_DIR:".next-look-dev",
+    COLLECTION_PREVIEW_FRAME_ORIGINS:"http://localhost:3412",
+    NEXT_PUBLIC_COLLECTION_ADMIN_ORIGINS:"http://localhost:3412",
+    NEXT_PUBLIC_GEME_STOREFRONT_URL:"http://127.0.0.1:3413"};
+  launch([path.join(store,"node_modules/next/dist/bin/next"),"dev","--hostname","127.0.0.1","--port","3413"],store,previewEnv);
+  launch([path.join(admin,"node_modules/next/dist/bin/next"),"dev","--hostname","127.0.0.1","--port","3412"],admin,previewEnv);
+}

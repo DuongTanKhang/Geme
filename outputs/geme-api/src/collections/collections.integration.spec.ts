@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { PrismaClient } from "../generated/prisma/client.js";
 import { BadRequestException, ConflictException, NotFoundException } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { CatalogReadService } from "../commerce/catalog-read.service.js";
@@ -79,6 +81,115 @@ test("collection drafts, published snapshots, references and live catalog stay s
     await db.collection.deleteMany({where:{id:{in:collections}}});
     await db.auditLog.deleteMany({where:{adminId:user.id}});
     await db.product.deleteMany({where:{id:{in:products}}});
+    await db.adminUser.delete({where:{id:user.id}});
+    await db.$disconnect();
+  }
+});
+
+test("shop-the-look publishes paged public membership and protects draft previews", {skip:!enabled}, async()=>{
+  const db=new PrismaService();await db.$connect();
+  const catalog=new CatalogReadService(db);
+  const service=new CollectionsService(db,catalog);
+  const suffix=randomUUID();
+  const user=await db.adminUser.create({data:{email:suffix+"@example.invalid",passwordHash:"test-only",displayName:"Look test",role:"ADMIN"}});
+  const actor={id:user.id,email:user.email,displayName:user.displayName,role:"ADMIN",correlationId:suffix} as AdminIdentity;
+  const productIds=Array.from({length:103},()=>randomUUID());
+  const collectionIds:string[]=[];
+  try {
+    await db.product.createMany({data:productIds.map((id,i)=>({
+      id,sku:"LOOK-"+suffix.slice(0,8)+"-"+i,slug:"look-"+suffix+"-"+i,name:"Look "+i,
+      kind:"JEWELRY",status:i===101?"HIDDEN":i===102?"DRAFT":"ACTIVE",
+      price:100000+i,stock:i===100?0:2
+    }))});
+    const source=emptyDocument();source.name="Source";source.slug="source-"+suffix;
+    source.includeSoldOut=false;source.membership.productIds=productIds;
+    const heading=createBlock("page-heading",randomUUID());
+    if(heading.type!=="page-heading")throw new Error("Unexpected block");
+    heading.config.title="Source";source.layout.blocks=[heading];
+    let sourceRow=await service.create(source,actor);collectionIds.push(sourceRow.id);
+    sourceRow=await service.publish(sourceRow.id,sourceRow.draftVersion,actor);
+    const d=emptyDocument();d.name="Look";d.slug="look-"+suffix;d.membership.productIds=productIds;
+    d.includeSoldOut=false;
+    const look=createBlock("shop-the-look",randomUUID());
+    if(look.type!=="shop-the-look")throw new Error("Unexpected block");
+    look.config.media={desktopUrl:"/image.webp",alt:"Look",fit:"cover",focusX:50,focusY:50,aspect:"landscape"};
+    look.config.source={mode:"current-collection",sort:"curated",limit:10};
+    const manual=structuredClone(look);manual.id=randomUUID();manual.anchor="manual";
+    manual.config.source={mode:"manual",productIds:[...productIds.slice(0,10),productIds[101],productIds[102]]};
+    const other=structuredClone(look);other.id=randomUUID();other.anchor="other";
+    other.config.source={mode:"collection",collectionId:sourceRow.id,sort:"curated",limit:25};
+    other.config.rotation!.allProducts=true;
+    const feature=createBlock("collection-feature",randomUUID());
+    if(feature.type!=="collection-feature")throw new Error("Unexpected block");
+    feature.config.media=look.config.media;
+    feature.config.source={mode:"manual",productIds:productIds.slice(0,40)};
+    feature.config.productSurface={background:{mode:"solid",hex:"#F7F6F2",opacity:100}};
+    feature.appearance.customSurface={background:{mode:"solid",hex:"#123F36",opacity:100}};
+    d.layout.blocks=[look,manual,other,feature];
+    let row=await service.create(d,actor);collectionIds.push(row.id);
+    await assert.rejects(()=>service.publicLookPage(d.slug,look.id,1,0),NotFoundException);
+    row=await service.publish(row.id,row.draftVersion,actor);
+    const view=await service.publicDetail(d.slug);
+    assert.equal(view.lookPools[look.id].total,10);
+    assert.equal(view.blockProducts[look.id].length,10);
+    assert.deepEqual(view.blockProducts[manual.id],productIds.slice(0,10));
+    assert.equal(view.lookPools[other.id].total,100);
+    assert.equal(view.blockProducts[other.id].length,24);
+    assert.equal(view.lookPools[feature.id].total,40);
+    assert.equal(view.blockProducts[feature.id].length,24);
+    const featurePage=await service.publicLookPage(d.slug,feature.id,1,24);
+    assert.deepEqual(featurePage.ids,productIds.slice(24,40));
+    const collected:string[]=[];
+    for(let offset=0;offset<100;offset+=24) {
+      const page=await service.publicLookPage(d.slug,other.id,1,offset);
+      assert.equal(page.total,100);assert.ok(page.products.length<=24);
+      assert.equal(page.hasMore,offset+24<100);collected.push(...page.ids);
+    }
+    assert.deepEqual(collected,productIds.slice(0,100));
+    const measured=new PrismaClient({adapter:new PrismaPg({connectionString:process.env.DATABASE_URL!}),log:[{emit:"event",level:"query"}]});
+    let queries=0;measured.$on("query",()=>{queries++;});
+    try {
+      const measuredDb=measured as unknown as PrismaService;
+      const reader=new CollectionsService(measuredDb,new CatalogReadService(measuredDb));
+      const samples=[];
+      for(const offset of [0,24,96]) {
+        queries=0;
+        const page=await reader.publicLookPage(d.slug,other.id,1,offset);
+        samples.push({offset,cards:page.products.length,queries,bytes:Buffer.byteLength(JSON.stringify(page))});
+        assert.ok(queries<=20,"Unexpected query fan-out: "+queries);
+      }
+      queries=0;
+      const featurePage=await reader.publicLookPage(d.slug,feature.id,1,24);
+      console.log("Feature isolated query/payload metrics",JSON.stringify({offset:24,cards:featurePage.products.length,queries,bytes:Buffer.byteLength(JSON.stringify(featurePage))}));
+      assert.ok(queries<=20,"Unexpected feature query fan-out: "+queries);
+      console.log("Shop-the-look isolated query/payload metrics",JSON.stringify(samples));
+    } finally { await measured.$disconnect(); }
+    await assert.rejects(()=>service.publicLookPage(d.slug,randomUUID(),1,0),NotFoundException);
+    await assert.rejects(()=>service.publicLookPage(d.slug,other.id,2,0),ConflictException);
+    await assert.rejects(()=>service.publicLookPage(d.slug,other.id,1,-1),BadRequestException);
+    const changed=structuredClone(d);
+    if(changed.layout.blocks[0].type!=="shop-the-look")throw new Error("Unexpected block");
+    changed.layout.blocks[0].config.rotation!.visibleCount=2;
+    const saved=await service.save(row.id,changed,row.draftVersion,actor);
+    const preview=await service.preview(changed,row.id);
+    assert.equal((await service.previewLookPage(preview.token,other.id,24)).ids.length,24);
+    await assert.rejects(()=>service.previewLookPage("bad",other.id,0),NotFoundException);
+    const hash=createHash("sha256").update(preview.token).digest("hex");
+    await db.collectionPreview.update({where:{tokenHash:hash},data:{expiresAt:new Date(0)}});
+    await assert.rejects(()=>service.previewLookPage(preview.token,other.id,0),NotFoundException);
+    const published=await service.publish(row.id,saved.draftVersion,actor);
+    const restored=await service.restore(row.id,1,published.draftVersion,actor);
+    const republished=await service.publish(row.id,restored.draftVersion,actor);
+    assert.equal(republished.publishedVersion,3);
+    await assert.rejects(()=>service.publicLookPage(d.slug,other.id,1,0),ConflictException);
+    await db.product.update({where:{id:productIds[0]},data:{status:"HIDDEN"}});
+    const fresh=await service.publicDetail(d.slug);
+    assert.ok(!(productIds[0] in fresh.productsById));
+  } finally {
+    await db.collectionPreview.deleteMany({where:{scope:{in:collectionIds}}});
+    await db.collection.deleteMany({where:{id:{in:collectionIds}}});
+    await db.auditLog.deleteMany({where:{adminId:user.id}});
+    await db.product.deleteMany({where:{id:{in:productIds}}});
     await db.adminUser.delete({where:{id:user.id}});
     await db.$disconnect();
   }

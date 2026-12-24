@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
-import { blockTypes, createBlock, type LayoutBlock, type BlockType, type Media, type Target, type Cta, type ProductSource } from "./collection-contract";
+import { blockTypes, createBlock, defaultLookRotation, normalizeLookRotation, type LookRotation, type LayoutBlock, type BlockType, type Media, type Target, type Cta, type ProductSource, type SurfaceStyle } from "./collection-contract";
+import { SurfaceEditor } from "./collection-color-editor";
 import { ReferencePicker } from "./collection-picker";
 import { uploadProductImage, uploadProductVideo } from "./product-images";
 
@@ -58,16 +59,21 @@ function CtaEditor({value,onChange}: {value?:Cta;onChange:(v:Cta|undefined)=>voi
     <TargetEditor value={value?.target} onChange={target=>onChange(target?{label:value?.label || "Khám phá",target}:undefined)}/>
   </details>;
 }
-function SourceEditor({value,onChange}: {value:ProductSource;onChange:(v:ProductSource)=>void}) {
-  return <div className="cs-fields"><Select label="Nguồn sản phẩm" value={value.mode} options={[["manual","Chọn thủ công"],["collection","Bộ sưu tập"],["current-collection","Bộ sưu tập hiện tại"]]} onChange={m=>onChange(m==="manual"?{mode:"manual",productIds:[]}:m==="collection"?{mode:"collection",collectionId:"",sort:"curated",limit:4}:{mode:"current-collection",sort:"curated",limit:24})}/>
-    {value.mode==="manual" ? <ReferencePicker kind="product" value={value.productIds} onChange={productIds=>onChange({...value,productIds})}/> : <>
+function SourceEditor({value,onChange,look=false,all=false,landing=false}: {value:ProductSource;onChange:(v:ProductSource)=>void;look?:boolean;all?:boolean;landing?:boolean}) {
+  const options:Array<[string,string]>=[["manual","Chọn thủ công"],["collection","Bộ sưu tập"]];
+  if(!landing || value.mode==="current-collection") options.push(["current-collection","Bộ sưu tập hiện tại"]);
+  return <div className="cs-fields"><Select label="Nguồn sản phẩm" value={value.mode} options={options} onChange={m=>onChange(m==="manual"?{mode:"manual",productIds:[]}:m==="collection"?{mode:"collection",collectionId:"",sort:"curated",limit:look?10:4}:{mode:"current-collection",sort:"curated",limit:look?10:24})}/>
+    {landing && value.mode==="current-collection" && <p role="alert">Trang tổng hợp không có bộ sưu tập hiện tại. Hãy chọn nguồn khác.</p>}
+    {value.mode==="manual" ? <><ReferencePicker kind="product" value={value.productIds} max={look?1000:24} onChange={productIds=>onChange({...value,productIds})}/>{look && <small>Đã chọn {value.productIds.length} sản phẩm</small>}</> : <>
       {value.mode==="collection" && <ReferencePicker kind="collection" value={value.collectionId?[value.collectionId]:[]} max={1} label="Chọn bộ sưu tập" onChange={ids=>onChange({...value,collectionId:ids[0] || ""})}/>}
       <Select label="Sắp xếp" value={value.sort} options={[["curated","Thứ tự tuyển chọn"],["newest","Mới nhất"],["price-asc","Giá tăng"],["price-desc","Giá giảm"]]} onChange={sort=>onChange({...value,sort:sort as typeof value.sort})}/>
-      <Select label="Giới hạn" value={value.limit} options={Array.from({length:24},(_,i)=>i+1)} onChange={limit=>onChange({...value,limit:Number(limit)})}/>
+      {look ? !all && <label className="cs-field">Tổng sản phẩm luân phiên
+        <input type="number" min={1} max={1000} value={value.limit} onChange={e=>{const n=Number(e.target.value);if(Number.isInteger(n)&&n>=1&&n<=1000)onChange({...value,limit:n});}}/>
+      </label> : <Select label="Giới hạn" value={value.limit} options={Array.from({length:24},(_,i)=>i+1)} onChange={limit=>onChange({...value,limit:Number(limit)})}/>}
     </>}
   </div>;
 }
-export function BlockInspector({block,onChange,onDuplicate,onDelete,onMove}: {block:LayoutBlock;onChange:(b:LayoutBlock)=>void;onDuplicate:()=>void;onDelete:()=>void;onMove:(n:number)=>void}) {
+export function BlockInspector({block,onChange,onDuplicate,onDelete,onMove,landing=false}: {block:LayoutBlock;onChange:(b:LayoutBlock)=>void;onDuplicate:()=>void;onDelete:()=>void;onMove:(n:number)=>void;landing?:boolean}) {
   const c=block.config as unknown as Record<string,unknown>;
   const config=(patch:Record<string,unknown>)=>onChange({...block,config:{...c,...patch}} as LayoutBlock);
   const appearance=(key:string,value:string)=>onChange({...block,appearance:{...block.appearance,[key]:value}});
@@ -75,11 +81,19 @@ export function BlockInspector({block,onChange,onDuplicate,onDelete,onMove}: {bl
   const select=(key:string,label:string,options:Array<string|number|[string|number,string]>,numeric=false)=><Select key={key} label={label} value={String(c[key] ?? "")} options={options} onChange={v=>config({[key]:numeric?Number(v):v})}/>;
   const toggle=(key:string,label:string)=><Toggle key={key} label={label} value={Boolean(c[key])} onChange={v=>config({[key]:v})}/>;
   const [tab,setTab]=useState<"content"|"appearance">("content");
+  const look=block.type==="shop-the-look" || block.type==="collection-feature" ? normalizeLookRotation(block.config.rotation) : null;
+  const rotating=block.type==="shop-the-look" || block.type==="collection-feature";
+  const rotationEnabled=rotating && Boolean(c.rotation);
+  const updateLook=(patch:Partial<LookRotation>)=>config({rotation:{...look,...patch}});
   const changeType=(type:BlockType)=>{
     const next=createBlock(type,block.id), nc=next.config as unknown as Record<string,unknown>;
     for(const key of ["eyebrow","title","description","media","source"]) {
       const accepts=key in nc || (key==="media" && ["collection-banner","collection-feature","shop-the-look","product-spotlight","image-text"].includes(type)) || (key!=="media" && key!=="source" && type!=="divider");
       if(key in c && accepts) nc[key]=c[key];
+    }
+    if(type!=="shop-the-look" && type!=="collection-feature" && nc.source && typeof nc.source==="object") {
+      const source=nc.source as ProductSource;
+      nc.source=source.mode==="manual" ? {...source,productIds:source.productIds.slice(0,24)} : {...source,limit:Math.min(24,source.limit)};
     }
     onChange({...next,enabled:block.enabled,visibility:block.visibility,anchor:block.anchor,appearance:block.appearance});
   };
@@ -96,17 +110,33 @@ export function BlockInspector({block,onChange,onDuplicate,onDelete,onMove}: {bl
         <MediaEditor label="Ảnh nền phụ" value={c.texture as Media|undefined} onChange={texture=>config({texture})}/>
         <CtaEditor value={c.cta as Cta|undefined} onChange={cta=>config({cta})}/>
       </>}
-      {block.type==="collection-feature" && <>{toggle("showBanner","Hiện banner")}{toggle("showProducts","Hiện sản phẩm")}{select("layout","Bố cục sản phẩm",[["grid","Lưới"],["rail","Dải ngang"]])}</>}
+      {block.type==="collection-feature" && <>{toggle("showBanner","Hiện banner")}{toggle("showProducts","Hiện sản phẩm")}
+        {text("productTitle","Tiêu đề khu sản phẩm")}{text("productDescription","Mô tả khu sản phẩm",true)}
+        {block.config.grid.desktop>4 && <p role="alert">Lưới cũ có hơn 4 cột. Khối chỉ hiển thị tối đa 4 sản phẩm. <button type="button" onClick={()=>config({grid:{...block.config.grid,desktop:4}})}>Chỉnh về 4</button></p>}
+      </>}
       {["collection-grid","related-collections"].includes(block.type) && <ReferencePicker kind="collection" value={(c.collectionIds || []) as string[]} max={100} label="Chọn bộ sưu tập" onChange={collectionIds=>config({collectionIds})}/>}
       {block.type==="collection-grid" && <>{select("desktop","Cột desktop",[2,3,4],true)}{select("mobile","Cột mobile",[1,2],true)}
         {select("variant","Kiểu lưới",[["grid","Đều"],["editorial","Bất đối xứng"],["compact","Gọn"]])}
         {toggle("showName","Hiện tên")}{toggle("showDescription","Hiện mô tả")}{toggle("showCount","Hiện số sản phẩm")}{toggle("showArrow","Hiện mũi tên")}</>}
-      {"source" in c && <SourceEditor value={c.source as ProductSource} onChange={source=>config({source})}/>}
-      {["product-grid","product-rail","collection-feature"].includes(block.type) && <>
+      {"source" in c && <SourceEditor value={c.source as ProductSource} look={rotating && (block.type==="collection-feature" || rotationEnabled)} all={look?.allProducts} landing={landing && rotating} onChange={source=>config({source})}/>}
+      {rotating && <div className="cs-fields"><h4>Bố cục & chuyển sản phẩm</h4>
+        {!rotationEnabled ? <><small>Khối cũ đang hiển thị tĩnh.</small><button type="button" onClick={()=>config({rotation:{...defaultLookRotation}})}>Bật cấu hình chuyển sản phẩm</button></> : <>
+          {(c.source as ProductSource).mode!=="manual" && <Toggle label="Dùng toàn bộ sản phẩm trong bộ sưu tập" value={Boolean(look?.allProducts)} onChange={allProducts=>updateLook({allProducts})}/>}
+          <Select label="Số ô sản phẩm hiển thị" value={look!.visibleCount} options={[1,2,3,4]} onChange={v=>updateLook({visibleCount:Number(v) as LookRotation["visibleCount"]})}/>
+          <Toggle label="Tự động chuyển sản phẩm" value={look!.autoplay} onChange={autoplay=>updateLook({autoplay})}/>
+          <label className="cs-field">Thời gian chuyển<select disabled={!look!.autoplay} value={look!.intervalSec} onChange={e=>updateLook({intervalSec:Number(e.target.value) as LookRotation["intervalSec"]})}>{[5,7,10,15].map(n=><option key={n} value={n}>{n} giây</option>)}</select></label>
+          <Select label="Hiệu ứng" value={look!.transition} options={[["fade","Mờ dần"],["none","Không hiệu ứng"]]} onChange={transition=>updateLook({transition:transition as LookRotation["transition"]})}/>
+          <small>{look!.visibleCount} ô hiển thị · {(c.source as ProductSource).mode==="manual" ? (c.source as Extract<ProductSource,{mode:"manual"}>).productIds.length : look!.allProducts ? "Toàn bộ" : "Tối đa "+(c.source as Extract<ProductSource,{limit:number}>).limit} sản phẩm luân phiên · đổi nhóm sau mỗi {look!.intervalSec} giây khi bật tự động. Chỉ hiển thị sản phẩm hợp lệ.</small>
+        </>}
+      </div>}
+      {["product-grid","product-rail"].includes(block.type) && <>
         {select("limit","Số sản phẩm",Array.from({length:24},(_,i)=>i+1),true)}
         {(["desktop","tablet","mobile","aspect"] as const).map(k=>{const grid=c.grid as Record<string,string|number>;const opts=k==="desktop"?[2,3,4,5,6]:k==="tablet"?[2,3,4]:k==="mobile"?[1,2]:["square","portrait","landscape"];return <Select key={k} label={"Lưới · "+k} value={grid[k]} options={opts} onChange={v=>config({grid:{...grid,[k]:k==="aspect"?v:Number(v)}})}/>;})}
         {toggle("inStock","Chỉ sản phẩm còn hàng")}{toggle("showPrice","Hiện giá")}{toggle("showWishlist","Hiện yêu thích")}{toggle("showQuickAdd","Hiện thêm giỏ")}{toggle("showViewAll","Hiện xem tất cả")}{text("viewAllLabel","Nhãn xem tất cả")}
       </>}
+      {block.type==="collection-feature" && <div className="cs-fields">
+        {toggle("inStock","Chỉ sản phẩm còn hàng")}{toggle("showPrice","Hiện giá")}{toggle("showWishlist","Hiện yêu thích")}{toggle("showQuickAdd","Hiện thêm giỏ")}{toggle("showViewAll","Hiện xem tất cả")}{text("viewAllLabel","Nhãn xem tất cả")}
+      </div>}
       {["shop-the-look","image-text","product-spotlight"].includes(block.type) && <>
         <MediaEditor label="Ảnh phong cách" value={c.media as Media|undefined} onChange={media=>config({media})}/>
         {select("side","Vị trí ảnh",[["left","Trái"],["right","Phải"]])}
@@ -133,7 +163,9 @@ export function BlockInspector({block,onChange,onDuplicate,onDelete,onMove}: {bl
       {block.type==="divider" && <>{select("spacing","Khoảng cách",["none","xs","sm","md","lg","xl"])}{toggle("line","Hiện đường kẻ")}</>}
     </div> : <div className="cs-fields">
       <Select label="Thiết bị" value={block.visibility} options={[["all","Tất cả"],["desktop","Desktop"],["mobile","Mobile"]]} onChange={v=>onChange({...block,visibility:v as LayoutBlock["visibility"]})}/>
-      {([["theme",["paper","white","soft-sage","warm-neutral","emerald","charcoal"]],["width",["container","wide","full"]],["top",["none","xs","sm","md","lg","xl"]],["bottom",["none","xs","sm","md","lg","xl"]],["gap",["none","xs","sm","md","lg","xl"]],["align",["left","center","right"]],["scale",["small","normal","large","display"]]] as const).map(([key,options])=><Select key={key} label={{theme:"Nền",width:"Chiều rộng",top:"Khoảng trên",bottom:"Khoảng dưới",gap:"Khoảng cách",align:"Căn chữ",scale:"Cỡ tiêu đề"}[key]} value={block.appearance[key]} options={[...options]} onChange={v=>appearance(key,v)}/>)}
+      <SurfaceEditor label={block.type==="collection-feature"?"Màu banner": "Màu nền"} value={block.appearance.customSurface} theme={block.appearance.theme} onChange={customSurface=>onChange({...block,appearance:{...block.appearance,customSurface}})}/>
+      {block.type==="collection-feature" && <SurfaceEditor label="Màu khu sản phẩm" value={block.config.productSurface} theme="paper" onChange={(productSurface:SurfaceStyle|undefined)=>config({productSurface})}/>}
+      {([["width",["container","wide","full"]],["top",["none","xs","sm","md","lg","xl"]],["bottom",["none","xs","sm","md","lg","xl"]],["gap",["none","xs","sm","md","lg","xl"]],["align",["left","center","right"]],["scale",["small","normal","large","display"]]] as const).map(([key,options])=><Select key={key} label={{width:"Chiều rộng",top:"Khoảng trên",bottom:"Khoảng dưới",gap:"Khoảng cách",align:"Căn chữ",scale:"Cỡ tiêu đề"}[key]} value={block.appearance[key]} options={[...options]} onChange={v=>appearance(key,v)}/>)}
       <Toggle label="Hiển thị khối" value={block.enabled} onChange={enabled=>onChange({...block,enabled})}/>
     </div>}
     <div className="cs-actions"><button onClick={()=>onMove(-1)}>↑ Lên</button><button onClick={()=>onMove(1)}>↓ Xuống</button><button onClick={onDuplicate}>Nhân bản</button><button className="cs-danger" onClick={onDelete}>Xóa</button></div>

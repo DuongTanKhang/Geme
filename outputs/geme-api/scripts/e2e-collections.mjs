@@ -16,7 +16,7 @@ export async function seedCollectionFixtures(db, databaseUrl) {
   const heading = createBlock("page-heading", randomUUID()); heading.config.title = detail.name;
   const grid = createBlock("product-grid", randomUUID()); grid.config.source = { mode: "current-collection", sort: "curated", limit: 24 };
   detail.layout.blocks = [heading, grid];
-  await db.collection.create({ data: { id: collectionId, slug: detail.slug, draft: detail, status: "PUBLISHED", publishedVersion: 1,
+  await db.collection.create({ data: { id: collectionId, slug: detail.slug, draft: detail, status: "PUBLISHED", publishedVersion: 1, publishedAt: new Date(),
     products: { create: { productId, sortOrder: 0 } }, revisions: { create: { version: 1, snapshot: detail } } } });
   await db.collection.create({ data: { slug: "bo-suu-tap-an-e2e", draft: { ...detail, slug: "bo-suu-tap-an-e2e" }, status: "HIDDEN" } });
 
@@ -39,4 +39,45 @@ export async function seedCollectionFixtures(db, databaseUrl) {
   if (error) throw new Error(error);
   await db.collectionLanding.update({ where: { key: "collections" }, data: { draft: landing, publishedVersion: 1,
     revisions: { create: { version: 1, snapshot: landing } } } });
+  if (process.env.RUN_LOOK_E2E === "1") await seedLookFixtures(db);
+}
+
+async function seedLookFixtures(db) {
+  const media={desktopUrl:"/images/home/geme/01-hero-opal.webp",alt:"Ảnh thử nghiệm",fit:"cover",focusX:50,focusY:50,aspect:"landscape"};
+  const ids=Array.from({length:100},(_,i)=>"10000000-0000-4000-8000-"+String(i+1).padStart(12,"0"));
+  await db.product.createMany({data:ids.map((id,i)=>({
+    id,sku:"LOOK-E2E-"+i,slug:"look-e2e-"+i,name:"Sản phẩm phong cách "+(i+1),
+    kind:"JEWELRY",status:"ACTIVE",price:100000+i*1000,stock:5
+  }))});
+  await db.productImage.createMany({data:ids.map(productId=>({
+    productId,url:"/images/home/geme/01-hero-opal.webp",alt:"Ảnh thử nghiệm",isPrimary:true,sortOrder:0
+  }))});
+  const d=emptyDocument();d.name="Shop the look E2E";d.slug="shop-the-look-e2e";
+  d.membership.productIds=ids;
+  const look=createBlock("shop-the-look", "20000000-0000-4000-8000-000000000001");
+  look.config.title="Phong cách mỗi ngày";look.config.description="Bộ sản phẩm thử nghiệm";
+  look.config.media={desktopUrl:"/images/home/geme/01-hero-opal.webp",alt:"Ảnh phong cách",fit:"cover",focusX:50,focusY:50,aspect:"landscape"};
+  look.config.source={mode:"manual",productIds:ids.slice(0,10)};
+  look.config.hotspots=[{productId:ids[0],x:50,y:50}];
+  const all=structuredClone(look);all.id="20000000-0000-4000-8000-000000000002";all.anchor="all-look";
+  all.config.title="Toàn bộ sản phẩm";all.config.source={mode:"current-collection",sort:"curated",limit:100};
+  all.config.rotation.allProducts=true;all.config.side="right";
+  d.layout.blocks=[look,all];
+  const error=validateDocument(d)||validatePublish(d);if(error)throw new Error(error);
+  await db.collection.create({data:{slug:d.slug,draft:d,status:"PUBLISHED",publishedVersion:1,publishedAt:new Date(),
+    products:{create:ids.map((productId,sortOrder)=>({productId,sortOrder}))},
+    revisions:{create:{version:1,snapshot:d}}}});
+  const premium=emptyDocument();premium.name="Collection Studio E2E";premium.slug="collection-studio-e2e";
+  premium.membership.productIds=ids;
+  const banner=createBlock("collection-banner","30000000-0000-4000-8000-000000000001");
+  banner.config={...banner.config,title:"Khởi đầu mới",description:"THE TẾT EDIT",media};
+  const feature=createBlock("collection-feature","30000000-0000-4000-8000-000000000002");
+  feature.config={...feature.config,title:"The Green Edit",media,source:{mode:"manual",productIds:ids.slice(0,40)},
+    rotation:{visibleCount:4,autoplay:true,intervalSec:7,transition:"fade",allProducts:false},productTitle:"Sắc xanh tuyển chọn"};
+  feature.appearance.theme="emerald";
+  premium.layout.blocks=[banner,feature];
+  const premiumError=validateDocument(premium)||validatePublish(premium);if(premiumError)throw new Error(premiumError);
+  await db.collection.create({data:{slug:premium.slug,draft:premium,status:"PUBLISHED",publishedVersion:1,publishedAt:new Date(),
+    products:{create:ids.map((productId,sortOrder)=>({productId,sortOrder}))},
+    revisions:{create:{version:1,snapshot:premium}}}});
 }

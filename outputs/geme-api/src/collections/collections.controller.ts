@@ -47,6 +47,18 @@ export class CollectionsController {
   menu() { return this.service.publicMenu(); }
   @Get("collections/public/landing") @Header("Cache-Control","no-store")
   publicLanding() { return this.service.publicLanding(); }
+  @Get("collections/public/landing-look/:blockId") @Header("Cache-Control","no-store")
+  landingLook(@Param("blockId") id:string, @Query("revision") revision:string, @Query("offset") offset:string) {
+    return this.service.publicLookPage(null,id,revision,offset);
+  }
+  @Get("collections/public/:slug/looks/:blockId") @Header("Cache-Control","no-store")
+  detailLook(@Param("slug") slug:string, @Param("blockId") id:string, @Query("revision") revision:string, @Query("offset") offset:string) {
+    return this.service.publicLookPage(slug,id,revision,offset);
+  }
+  @Post("collections/public/preview/looks/:blockId") @Header("Cache-Control","private, no-store") @Header("X-Robots-Tag","noindex, nofollow")
+  previewLook(@Param("blockId") id:string, @Body() body:{token?:unknown;offset?:unknown}) {
+    return this.service.previewLookPage(body.token,id,body.offset);
+  }
   @Get("collections/public/preview/:token") @Header("Cache-Control","private, no-store") @Header("X-Robots-Tag","noindex, nofollow")
   previewRead(@Param("token") token: string) { return this.service.previewRead(token); }
   @Get("collections/public") @Header("Cache-Control","no-store")

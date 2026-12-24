@@ -11,5 +11,5 @@ export const metadata: Metadata = { title: "Collections", description: "Khám ph
 export default async function CollectionsPage() {
   const [view,{promotions}]=await Promise.all([collectionView("/landing"),getStorePromotions()]);
   if (!view) notFound();
-  return <><SiteHeader activePage="collections"/><CollectionRenderer view={view} promotions={promotions}/><SiteFooter/></>;
+  return <><SiteHeader activePage="collections"/><CollectionRenderer view={view} promotions={promotions} lookContext={{kind:"landing"}}/><SiteFooter/></>;
 }

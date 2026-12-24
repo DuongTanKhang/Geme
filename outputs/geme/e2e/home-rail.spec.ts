@@ -11,18 +11,16 @@ test("home marquees move continuously and respect interaction and reduced motion
     await track.evaluate(element => element.scrollIntoView({ block: "center" }));
     await page.mouse.move(0, 0);
     await expect.poll(() => track.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
-    const samples: number[] = [];
+    const samples: Array<{left:number;time:number}> = [];
     for (let i = 0; i < 4; i++) {
-      samples.push(await track.evaluate(element => element.scrollLeft));
+      samples.push(await track.evaluate(element => ({left:element.scrollLeft,time:performance.now()})));
       await page.waitForTimeout(1000);
     }
-    for (let i = 1; i < samples.length; i++) {
-      expect(samples[i - 1] - samples[i]).toBeGreaterThan(25);
-      expect(samples[i - 1] - samples[i]).toBeLessThan(50);
-    }
-    expect((samples[0] - samples[3]) / 3).toBeGreaterThan(35);
-    expect((samples[0] - samples[3]) / 3).toBeLessThan(45);
-    console.log(`${label} desktop px/s`, samples.slice(1).map((value, i) => samples[i] - value));
+    const speeds=samples.slice(1).map((value,i)=>(samples[i].left-value.left)*1000/(value.time-samples[i].time));
+    for (const speed of speeds) { expect(speed).toBeGreaterThan(25); expect(speed).toBeLessThan(50); }
+    const average=(samples[0].left-samples[3].left)*1000/(samples[3].time-samples[0].time);
+    expect(average).toBeGreaterThan(35);expect(average).toBeLessThan(45);
+    console.log(`${label} desktop px/s`, speeds);
     await track.hover({ position: { x: 30, y: 30 } });
     const stopped = await track.evaluate(element => element.scrollLeft);
     await page.waitForTimeout(500);
@@ -47,14 +45,24 @@ test.describe("mobile home rails", () => {
       const track = page.getByRole("region", { name: label }).locator("[data-product-rail]");
       await track.scrollIntoViewIfNeeded();
       await expect.poll(() => track.evaluate(el => el.scrollLeft)).toBeGreaterThan(0);
-      const samples = [] as number[];
+      // Bringing the rail into view can trigger the manual-scroll cooldown.
+      // Start measuring only after autoplay has actually resumed.
+      await expect.poll(async () => {
+        const before = await track.evaluate(el => el.scrollLeft);
+        await page.waitForTimeout(600);
+        return before - await track.evaluate(el => el.scrollLeft);
+      }, { timeout: 12000 }).toBeGreaterThan(10);
+      const samples:Array<{left:number;time:number}> = [];
       for (let i = 0; i < 4; i++) {
-        samples.push(await track.evaluate(el => el.scrollLeft));
+        samples.push(await track.evaluate(el => ({left:el.scrollLeft,time:performance.now()})));
         await page.waitForTimeout(1000);
       }
-      const speeds = samples.slice(1).map((value, i) => samples[i] - value);
+      const speeds = samples.slice(1).map((value, i) => (samples[i].left-value.left)*1000/(value.time-samples[i].time));
       console.log(`${label} mobile px/s`, speeds);
-      for (const speed of speeds) { expect(speed).toBeGreaterThan(27); expect(speed).toBeLessThan(37); }
+      for (const speed of speeds) { expect(speed).toBeGreaterThan(20); expect(speed).toBeLessThan(43); }
+      const average = (samples[0].left - samples[3].left) * 1000 / (samples[3].time - samples[0].time);
+      expect(average).toBeGreaterThan(27);
+      expect(average).toBeLessThan(37);
       await track.dispatchEvent("pointerdown", { pointerType: "touch" });
       const paused = await track.evaluate(el => el.scrollLeft);
       await page.waitForTimeout(300);

@@ -10,7 +10,25 @@ export type Sort = "curated"|"newest"|"price-asc"|"price-desc";
 export type Rules = { kind?: "JEWELRY"|"GEMSTONE"|"OTHER"; categoryId?: string; stoneId?: string; isNew?: boolean; inStock?: boolean };
 export type Membership = { mode: "manual"|"rules"|"hybrid"; productIds: string[]; rules: Rules };
 export type ProductSource = { mode: "manual"; productIds: string[] } | { mode: "collection"; collectionId: string; sort: Sort; limit: number } | { mode: "current-collection"; sort: Sort; limit: number };
-export type Appearance = { theme: Theme; width: "container"|"wide"|"full"; top: Spacing; bottom: Spacing; gap: Spacing; align: "left"|"center"|"right"; scale: "small"|"normal"|"large"|"display" };
+export type LookVisibleCount = 1 | 2 | 3 | 4;
+export type LookInterval = 5 | 7 | 10 | 15;
+export type HexColor = string;
+export type ColorStop = { hex: HexColor; opacity: number; position: number };
+export type BackgroundStyle =
+  | { mode: "preset"; theme: Theme }
+  | { mode: "solid"; hex: HexColor; opacity: number }
+  | { mode: "gradient"; angle: number; stops: ColorStop[] };
+export type SurfaceStyle = { background: BackgroundStyle; textColor?: "auto" | HexColor; ctaColor?: "auto" | HexColor };
+export const themeColors: Record<Theme,string> = { paper:"#F7F6F2", white:"#FFFFFF", "soft-sage":"#E4ECE5", "warm-neutral":"#EBE7DF", emerald:"#123F36", charcoal:"#2F2C27" };
+export const hexColor = (v:unknown): v is string => typeof v==="string" && /^#[0-9a-f]{6}$/i.test(v);
+export type RotationConfig = { visibleCount: LookVisibleCount; autoplay: boolean; intervalSec: LookInterval; transition: "fade" | "none"; allProducts: boolean };
+export type LookRotation = RotationConfig;
+export const defaultLookRotation: LookRotation = { visibleCount: 4, autoplay: true, intervalSec: 7, transition: "fade", allProducts: false };
+// Existing snapshots stay static until an editor opts into rotation.
+export function normalizeLookRotation(value?: LookRotation): LookRotation {
+  return value ? { ...defaultLookRotation, ...value } : { ...defaultLookRotation, autoplay: false };
+}
+export type Appearance = { theme: Theme; width: "container"|"wide"|"full"; top: Spacing; bottom: Spacing; gap: Spacing; align: "left"|"center"|"right"; scale: "small"|"normal"|"large"|"display"; customSurface?: SurfaceStyle };
 export type Grid = { desktop: 2|3|4|5|6; tablet: 2|3|4; mobile: 1|2; aspect: "square"|"portrait"|"landscape" };
 type Copy = { eyebrow?: string; title?: string; description?: string };
 type Banner = Copy & { media?: Media; texture?: Media; variant: "image-right"|"image-left"|"full-image"|"centered"; cta?: Cta };
@@ -19,9 +37,9 @@ export type BlockConfig = {
   "page-heading": Copy; "rich-text": Copy;
   "collection-grid": Copy & { collectionIds: string[]; desktop: 2|3|4; mobile: 1|2; variant: "grid"|"editorial"|"compact"; showName: boolean; showDescription: boolean; showCount: boolean; showArrow: boolean };
   "collection-banner": Banner;
-  "collection-feature": Banner & Products & { showBanner: boolean; showProducts: boolean; layout: "grid"|"rail" };
+  "collection-feature": Banner & Products & { showBanner: boolean; showProducts: boolean; layout: "grid"|"rail"; productTitle?: string; productDescription?: string; rotation?: RotationConfig; productSurface?: SurfaceStyle };
   "product-grid": Products; "product-rail": Products;
-  "shop-the-look": Copy & { media?: Media; source: ProductSource; side: "left"|"right"; hotspots: Array<{ productId: string; x: number; y: number }> };
+  "shop-the-look": Copy & { media?: Media; source: ProductSource; side: "left"|"right"; hotspots: Array<{ productId: string; x: number; y: number }>; rotation?: LookRotation };
   "product-spotlight": Copy & { productId: string; media?: Media; side: "left"|"right"; ctaLabel?: string };
   "image-text": Copy & { media?: Media; side: "left"|"right"; cta?: Cta };
   "editorial-mosaic": Copy & { items: Array<{ media: Media; target?: Target }> };
@@ -41,9 +59,9 @@ export function createBlock(type: BlockType, id: string): LayoutBlock {
     "page-heading": { title: "" }, "rich-text": { description: "" },
     "collection-grid": { collectionIds: [], desktop: 4, mobile: 2, variant: "grid", showName: true, showDescription: true, showCount: false, showArrow: true },
     "collection-banner": { variant: "image-right" },
-    "collection-feature": { ...p, variant: "image-right", showBanner: true, showProducts: true, layout: "grid" },
+    "collection-feature": { ...p, variant: "image-right", showBanner: true, showProducts: true, layout: "grid", rotation: { ...defaultLookRotation } },
     "product-grid": p, "product-rail": p,
-    "shop-the-look": { source: p.source, side: "left", hotspots: [] },
+    "shop-the-look": { source: p.source, side: "left", hotspots: [], rotation: { ...defaultLookRotation } },
     "product-spotlight": { productId: "", side: "left" },
     "image-text": { side: "left" }, "editorial-mosaic": { items: [] },
     "video": { url: "", autoplay: false }, "divider": { spacing: "md", line: true },
@@ -69,18 +87,83 @@ const spacing = ["none","xs","sm","md","lg","xl"];
 const media = (v: unknown) => object(v) && keys(v,["desktopUrl","mobileUrl","alt","fit","focusX","focusY","aspect","mobileAspect"]) && safeMediaUrl(v.desktopUrl) && (!v.mobileUrl || safeMediaUrl(v.mobileUrl)) && str(v.alt,300) && one(v.fit,["cover","contain"]) && integer(v.focusX,0,100) && integer(v.focusY,0,100) && one(v.aspect,["wide","landscape","square","portrait"]) && (!v.mobileAspect || one(v.mobileAspect,["wide","landscape","square","portrait"]));
 const target = (v: unknown) => object(v) && (v.kind === "internal" ? keys(v,["kind","href"]) && safeInternal(v.href) : keys(v,["kind","id"]) && one(v.kind,["collection","product"]) && uuid(v.id));
 const cta = (v: unknown) => object(v) && keys(v,["label","target"]) && str(v.label,100) && target(v.target);
-const source = (v: unknown) => object(v) && (v.mode === "manual" ? keys(v,["mode","productIds"]) && ids(v.productIds,24) : keys(v,v.mode==="collection"?["mode","collectionId","sort","limit"]:["mode","sort","limit"]) && one(v.mode,["collection","current-collection"]) && (v.mode !== "collection" || uuid(v.collectionId)) && one(v.sort,["curated","newest","price-asc","price-desc"]) && integer(v.limit,1,24));
+const source = (v: unknown, max = 24) => object(v) && (v.mode === "manual" ? keys(v,["mode","productIds"]) && ids(v.productIds,max) : keys(v,v.mode==="collection"?["mode","collectionId","sort","limit"]:["mode","sort","limit"]) && one(v.mode,["collection","current-collection"]) && (v.mode !== "collection" || uuid(v.collectionId)) && one(v.sort,["curated","newest","price-asc","price-desc"]) && integer(v.limit,1,max));
+const rotation = (v: unknown) => object(v) && keys(v,["visibleCount","autoplay","intervalSec","transition","allProducts"]) &&
+  one(v.visibleCount,[1,2,3,4]) && typeof v.autoplay === "boolean" && one(v.intervalSec,[5,7,10,15]) &&
+  one(v.transition,["fade","none"]) && typeof v.allProducts === "boolean";
 const grid = (v: unknown) => object(v) && keys(v,["desktop","tablet","mobile","aspect"]) && one(v.desktop,[2,3,4,5,6]) && one(v.tablet,[2,3,4]) && one(v.mobile,[1,2]) && one(v.aspect,["square","portrait","landscape"]);
 const products = (v: Record<string, unknown>) => source(v.source) && grid(v.grid) && integer(v.limit,1,24) && ["inStock","showPrice","showWishlist","showQuickAdd","showViewAll"].every(k => typeof v[k] === "boolean") && (v.viewAllLabel === undefined || str(v.viewAllLabel,100));
 const banner = (v: Record<string, unknown>) => (!v.media || media(v.media)) && (!v.texture || media(v.texture)) && one(v.variant,["image-right","image-left","full-image","centered"]) && (!v.cta || cta(v.cta));
 const copy = (v: Record<string, unknown>) => ["eyebrow","title","description"].every(k => v[k] === undefined || str(v[k]));
-const appearance = (v: unknown) => object(v) && keys(v,["theme","width","top","bottom","gap","align","scale"]) && one(v.theme,["paper","white","soft-sage","warm-neutral","emerald","charcoal"]) && one(v.width,["container","wide","full"]) && [v.top,v.bottom,v.gap].every(x=>one(x,spacing)) && one(v.align,["left","center","right"]) && one(v.scale,["small","normal","large","display"]);
+const surface = (v:unknown):boolean => {
+  if(!object(v) || !keys(v,["background","textColor","ctaColor"]) ||
+    ![v.textColor,v.ctaColor].every(c=>c===undefined || c==="auto" || hexColor(c)) || !object(v.background)) return false;
+  const b=v.background;
+  const percent=(n:unknown)=>integer(n,0,100);
+  if(b.mode==="preset") return keys(b,["mode","theme"]) && one(b.theme,Object.keys(themeColors));
+  if(b.mode==="solid") return keys(b,["mode","hex","opacity"]) && hexColor(b.hex) && percent(b.opacity);
+  if(b.mode!=="gradient" || !keys(b,["mode","angle","stops"]) || !integer(b.angle,0,359) ||
+    !Array.isArray(b.stops) || b.stops.length<2 || b.stops.length>3) return false;
+  let previous=-1;
+  return b.stops.every(s=>{if(!object(s) || !keys(s,["hex","opacity","position"]) || !hexColor(s.hex) ||
+    !percent(s.opacity) || !percent(s.position) || Number(s.position)<previous) return false;
+    previous=Number(s.position);return true;});
+};
+type RGB = [number,number,number];
+const rgb = (hex:string):RGB => [1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)) as RGB;
+const mix = (a:RGB,b:RGB,t:number):RGB => a.map((v,i)=>v*t+b[i]*(1-t)) as RGB;
+const luminance = (c:RGB) => {
+  const v=c.map(n=>{const x=n/255;return x<=0.04045 ? x/12.92 : ((x+0.055)/1.055)**2.4;});
+  return .2126*v[0]+.7152*v[1]+.0722*v[2];
+};
+export function colorContrast(a:RGB,b:RGB) {
+  const x=luminance(a),y=luminance(b);
+  return (Math.max(x,y)+.05)/(Math.min(x,y)+.05);
+}
+const rgba = (c:RGB,alpha:number) => `rgba(${c.join(",")},${alpha})`;
+// CSS is generated exclusively from validated colors and numeric values.
+export function resolveSurface(value:SurfaceStyle|undefined,theme:Theme="paper") {
+  const safe=value && surface(value) ? value : undefined;
+  const bg=safe?.background || {mode:"preset" as const,theme};
+  const base=rgb(themeColors.paper);
+  const stops=bg.mode==="gradient" ? bg.stops.map(s=>({color:rgb(s.hex),alpha:s.opacity/100,position:s.position})) :
+    [{color:rgb(bg.mode==="solid"?bg.hex:themeColors[bg.theme]),alpha:bg.mode==="solid"?bg.opacity/100:1,position:0}];
+  const samples:RGB[]=[];
+  for(let i=0;i<stops.length;i++) {
+    const s=stops[i], color=mix(s.color,base,s.alpha);samples.push(color);
+    if(i+1<stops.length) {
+      const n=stops[i+1],next=mix(n.color,base,n.alpha);
+      for(const t of [.25,.5,.75]) samples.push(mix(color,next,t));
+    }
+  }
+  const worst=(color:RGB, backgrounds:RGB[])=>Math.min(...backgrounds.map(b=>colorContrast(color,b)));
+  const dark=rgb("#123F36"),light=rgb("#FFFFFF");
+  const explicit=safe?.textColor && safe.textColor!=="auto" ? safe.textColor : undefined;
+  let foreground=explicit || (worst(dark,samples)>=worst(light,samples)?"#123F36":"#FFFFFF");
+  let scrim: {color:RGB;alpha:number}|undefined;
+  let effective=samples;
+  if(!explicit && worst(rgb(foreground),samples)<4.5) {
+    const overlay=foreground==="#FFFFFF" ? rgb("#000000") : rgb("#FFFFFF");
+    for(let a=.1;a<=.95;a+=.05) {
+      const adjusted=samples.map(s=>mix(overlay,s,a));
+      if(worst(rgb(foreground),adjusted)>=4.5) {scrim={color:overlay,alpha:a};effective=adjusted;break;}
+    }
+  }
+  const cta=safe?.ctaColor && safe.ctaColor!=="auto" ? safe.ctaColor : foreground;
+  const colorCss=(s:typeof stops[number])=>rgba(s.color,s.alpha);
+  const background=bg.mode==="gradient" ?
+    `linear-gradient(${bg.angle}deg,${stops.map(s=>colorCss(s)+" "+s.position+"%").join(",")})` : colorCss(stops[0]);
+  const css=scrim ? `linear-gradient(${rgba(scrim.color,scrim.alpha)},${rgba(scrim.color,scrim.alpha)}),${background}` : background;
+  const contrast=Math.min(worst(rgb(foreground),effective),worst(rgb(cta),effective));
+  return {background:css,foreground,cta,contrast,needsReview:contrast<4.5,scrim:Boolean(scrim)};
+}
+const appearance = (v: unknown) => object(v) && keys(v,["theme","width","top","bottom","gap","align","scale","customSurface"]) && (v.customSurface===undefined || surface(v.customSurface)) && one(v.theme,["paper","white","soft-sage","warm-neutral","emerald","charcoal"]) && one(v.width,["container","wide","full"]) && [v.top,v.bottom,v.gap].every(x=>one(x,spacing)) && one(v.align,["left","center","right"]) && one(v.scale,["small","normal","large","display"]);
 const productKeys=["source","grid","limit","inStock","showPrice","showWishlist","showQuickAdd","showViewAll","viewAllLabel"];
 const bannerKeys=["media","texture","variant","cta"];
 const configKeys: Record<BlockType,readonly string[]>={
   "page-heading":[],"rich-text":[],"collection-grid":["collectionIds","desktop","mobile","variant","showName","showDescription","showCount","showArrow"],
-  "collection-banner":bannerKeys,"collection-feature":[...bannerKeys,...productKeys,"showBanner","showProducts","layout"],
-  "product-grid":productKeys,"product-rail":productKeys,"shop-the-look":["media","source","side","hotspots"],
+  "collection-banner":bannerKeys,"collection-feature":[...bannerKeys,...productKeys,"showBanner","showProducts","layout","rotation","productTitle","productDescription","productSurface"],
+  "product-grid":productKeys,"product-rail":productKeys,"shop-the-look":["media","source","side","hotspots","rotation"],
   "product-spotlight":["productId","media","side","ctaLabel"],"image-text":["media","side","cta"],
   "editorial-mosaic":["items"],"video":["url","poster","autoplay","cta"],"divider":["spacing","line"],"related-collections":["collectionIds"]
 };
@@ -98,9 +181,15 @@ export function validateLayout(value: unknown): string | null {
     switch (b.type as BlockType) {
       case "collection-grid": ok = ids(c.collectionIds,100) && one(c.desktop,[2,3,4]) && one(c.mobile,[1,2]) && one(c.variant,["grid","editorial","compact"]) && ["showName","showDescription","showCount","showArrow"].every(k=>typeof c[k]==="boolean"); break;
       case "collection-banner": ok = banner(c); break;
-      case "collection-feature": ok = banner(c) && products(c) && typeof c.showBanner === "boolean" && typeof c.showProducts === "boolean" && one(c.layout,["grid","rail"]); break;
+      case "collection-feature": ok = banner(c) && (c.rotation===undefined ? products(c) :
+        rotation(c.rotation) && source(c.source,1000) && grid(c.grid) && integer(c.limit,1,24) &&
+        ["inStock","showPrice","showWishlist","showQuickAdd","showViewAll"].every(k=>typeof c[k]==="boolean") &&
+        (c.viewAllLabel===undefined || str(c.viewAllLabel,100))) &&
+        (c.productTitle===undefined || str(c.productTitle,180)) && (c.productDescription===undefined || str(c.productDescription,4000)) &&
+        (c.productSurface===undefined || surface(c.productSurface)) &&
+        typeof c.showBanner === "boolean" && typeof c.showProducts === "boolean" && one(c.layout,["grid","rail"]); break;
       case "product-grid": case "product-rail": ok = products(c); break;
-      case "shop-the-look": ok = (!c.media || media(c.media)) && source(c.source) && one(c.side,["left","right"]) && Array.isArray(c.hotspots) && c.hotspots.length <= 4 && c.hotspots.every(h=>object(h)&&keys(h,["productId","x","y"])&&uuid(h.productId)&&integer(h.x,0,100)&&integer(h.y,0,100)); break;
+      case "shop-the-look": ok = (!c.media || media(c.media)) && (c.rotation === undefined || rotation(c.rotation)) && source(c.source,c.rotation === undefined ? 24 : 1000) && one(c.side,["left","right"]) && Array.isArray(c.hotspots) && c.hotspots.length <= 4 && c.hotspots.every(h=>object(h)&&keys(h,["productId","x","y"])&&uuid(h.productId)&&integer(h.x,0,100)&&integer(h.y,0,100)); break;
       case "product-spotlight": ok = (c.productId === "" || uuid(c.productId)) && (!c.media || media(c.media)) && one(c.side,["left","right"]) && (!c.ctaLabel || str(c.ctaLabel,100)); break;
       case "image-text": ok = (!c.media || media(c.media)) && one(c.side,["left","right"]) && (!c.cta || cta(c.cta)); break;
       case "editorial-mosaic": ok = Array.isArray(c.items) && c.items.length <= 4 && c.items.every(i=>object(i)&&keys(i,["media","target"])&&media(i.media)&&(!i.target||target(i.target))); break;
@@ -125,10 +214,15 @@ export function validateDocument(v: unknown, landing = false): string | null {
 }
 
 // A draft can be incomplete. Publishing must leave a usable public layout.
-export function validatePublish(d: CollectionDocument): string | null {
+export function validatePublish(d: CollectionDocument, landing = false): string | null {
   if (!d.layout.blocks.some(b=>b.enabled)) return "Hãy bật ít nhất một khối trước khi đăng.";
   for (const b of d.layout.blocks.filter(b=>b.enabled)) {
     const c=b.config;
+    if(b.appearance.customSurface && resolveSurface(b.appearance.customSurface,b.appearance.theme).needsReview)
+      return "Màu chữ hoặc CTA chưa đủ tương phản. Hãy dùng màu tự động hoặc chỉnh màu nền.";
+    if(b.type==="collection-feature" && b.config.productSurface && resolveSurface(b.config.productSurface,"paper").needsReview)
+      return "Màu khu sản phẩm chưa đủ tương phản. Hãy dùng màu tự động hoặc chỉnh màu nền.";
+    if (landing && (b.type === "shop-the-look" || b.type === "collection-feature") && b.config.source.mode === "current-collection") return "Trang tổng hợp không có bộ sưu tập hiện tại. Hãy chọn nguồn khác cho khối ảnh phong cách.";
     if (b.type==="page-heading" && !b.config.title?.trim()) return "Tiêu đề trang còn trống.";
     if (b.type==="rich-text" && !b.config.description?.trim()) return "Khối văn bản còn trống.";
     if ((b.type==="collection-grid" || b.type==="related-collections") && !b.config.collectionIds.length) return "Hãy chọn bộ sưu tập cho khối liên quan.";

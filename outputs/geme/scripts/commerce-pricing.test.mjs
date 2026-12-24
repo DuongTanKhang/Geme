@@ -74,30 +74,20 @@ test("carat-priced variant schema uses the same discounted price as product deta
   assert.equal(schema.hasVariant[0].offers.price, displayed.salePrice);
 });
 
-test("sitemap includes current product and published article rows returned by the API", async () => {
-  const oldApiUrl = process.env.GEME_API_BASE_URL;
-  const oldFetch = globalThis.fetch;
-  process.env.GEME_API_BASE_URL = "http://fixture.invalid/api/v1";
-  globalThis.fetch = async (input) => {
-    const url = new URL(String(input));
-    if (url.pathname.endsWith("/collections/public/menu-status")) return Response.json({ available: true });
-    if (url.pathname.endsWith("/collections/public")) return Response.json({ items: [{ slug: "bo-suu-tap-thu" }], nextPage: null });
-    const rows = url.pathname.endsWith("/products")
-      ? [{ slug: "nhan-emerald-moi", updatedAt: "2026-10-20T10:00:00.000Z" }]
-      : [{ slug: "cach-chon-da-opal", publishedAt: "2026-10-19T10:00:00.000Z" }];
-    return new Response(JSON.stringify(rows), { status: 200, headers: { "Content-Type": "application/json" } });
+test("sitemap includes current product and published article rows", async () => {
+  const { createSitemapService } = await import("../app/lib/sitemap-service.ts");
+  const rows = {
+    products: [{ slug: "nhan-emerald-moi", updatedAt: "2026-10-20T10:00:00.000Z" }],
+    blog: [{ slug: "cach-chon-da-opal", publishedAt: "2026-10-19T10:00:00.000Z" }],
+    collections: [{ slug: "bo-suu-tap-thu" }],
   };
-  try {
-    const { default: buildSitemap } = await import("../app/sitemap.ts");
-    const entries = await buildSitemap();
-    const urls = entries.map((entry) => entry.url);
-    assert.ok(urls.includes("https://geme.vn/san-pham/nhan-emerald-moi"));
-    assert.ok(urls.includes("https://geme.vn/blog/cach-chon-da-opal"));
-    assert.ok(urls.includes("https://geme.vn/collections"));
-    assert.ok(urls.includes("https://geme.vn/collections/bo-suu-tap-thu"));
-  } finally {
-    globalThis.fetch = oldFetch;
-    if (oldApiUrl === undefined) delete process.env.GEME_API_BASE_URL;
-    else process.env.GEME_API_BASE_URL = oldApiUrl;
-  }
+  const service = createSitemapService({
+    manifest: async () => ({ products: 1, blog: 1, collections: 1, publishedPolicies: [] }),
+    collectionLanding: async () => true,
+    items: async (group, limit, offset) => rows[group].slice(offset, offset + limit),
+  });
+  const xml = (await Promise.all(["sitemap-products.xml","sitemap-blog.xml","sitemap-collections.xml"]
+    .map(async file => (await service.response(file)).text()))).join("");
+  for (const path of ["/san-pham/nhan-emerald-moi","/blog/cach-chon-da-opal","/collections","/collections/bo-suu-tap-thu"])
+    assert.ok(xml.includes("https://geme.vn" + path));
 });

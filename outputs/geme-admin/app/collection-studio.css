@@ -100,3 +100,16 @@
   .cs-canvas iframe { min-height:300px; height:55vh; }
   .cs-frame-box { min-height:300px; height:55vh; }
 }
+.cs-root .cs-surface-editor { display:flex; flex-direction:column; gap:10px; padding:12px; border:1px solid #dce5df; border-radius:10px; min-width:0; }
+.cs-surface-editor legend { padding:0 5px; font-weight:700; }
+.cs-palette { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:6px; }
+.cs-root .cs-palette button { display:flex; align-items:center; gap:6px; padding:6px; font-size:12px; text-align:left; min-width:0; }
+.cs-palette button i { display:block; width:22px; height:22px; flex:none; border:1px solid #a7b5ac; border-radius:4px; }
+.cs-palette button[aria-pressed=true] { outline:2px solid #42775f; outline-offset:1px; }
+.cs-color-picker { display:flex; flex-direction:column; gap:8px; min-width:0; }
+.cs-sv-plane { position:relative; height:135px; border-radius:6px; touch-action:none; cursor:crosshair; background-image:linear-gradient(to top,#000,transparent),linear-gradient(to right,#fff,transparent); }
+.cs-sv-plane span { position:absolute; width:13px; height:13px; border:2px solid white; box-shadow:0 0 0 1px #333; border-radius:50%; transform:translate(-50%,-50%); pointer-events:none; }
+.cs-sv-plane:focus-visible { outline:2px solid #42775f; outline-offset:3px; }
+.cs-surface-sample { min-height:42px; border:1px solid #bac7bf; border-radius:6px; padding:10px; font-size:13px; }
+.cs-surface-editor .cs-details { min-width:0; }
+.cs-surface-editor input[type=range] { width:100%; }

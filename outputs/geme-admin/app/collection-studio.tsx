@@ -97,14 +97,16 @@ export default function CollectionStudio({permissions,notify}:Props) {
     }catch(e){setError(e instanceof Error?e.message:"Không mở được bộ sưu tập.");}finally{setBusy(false);}
   };
   const back=()=>{if(dirty&&!window.confirm("Bỏ các thay đổi chưa lưu?"))return;setScreen("list");setRevisions(null);setError("");};
+  const previewDocumentKey=JSON.stringify(document);
+  const previewDocument=useMemo(()=>JSON.parse(previewDocumentKey) as CollectionDocument,[previewDocumentKey]);
   useEffect(()=>{
     if(screen!=="edit"||tab!=="layout"||validation||!writable){setPreview("");return;}
     const c=new AbortController();const timer=setTimeout(()=>{
       setPreviewError("");
-      studioRequest<{token:string}>("/preview","POST",{scope:scope==="landing"?"landing":row?.id || "new",document},c.signal)
+      studioRequest<{token:string}>("/preview","POST",{scope:scope==="landing"?"landing":row?.id || "new",document:previewDocument},c.signal)
         .then(r=>setPreview(origin()+"/collections-preview/"+r.token)).catch(e=>{if(!c.signal.aborted)setPreviewError(e.message);});
     },900);return()=>{clearTimeout(timer);c.abort();};
-  },[screen,tab,validation,writable,scope,row?.id,document]);
+  },[screen,tab,validation,writable,scope,row?.id,previewDocument]);
   const update=(patch:Partial<CollectionDocument>)=>setDocument(d=>({...d,...patch}));
   const blocks=document.layout.blocks;
   const sendSelection=useCallback(()=>{
@@ -135,7 +137,7 @@ export default function CollectionStudio({permissions,notify}:Props) {
   const saveClick=()=>void run(async()=>{if(await save())notify("Đã lưu bản nháp.");});
   const publish=()=>void run(async()=>{
     if(dirty){setError("Hãy lưu bản nháp trước khi đăng.");return;}
-    const invalid=validatePublish(document);if(invalid){setError(invalid);return;}
+    const invalid=validatePublish(document,scope==="landing");if(invalid){setError(invalid);return;}
     if(!row || !window.confirm("Đăng phiên bản bản nháp hiện tại lên website?"))return;
     const r=await studioRequest<Row>((scope==="landing"?"/landing":"/"+row.id)+"/publish","POST",{version:row.draftVersion});
     setRow(r);setBaseline(JSON.stringify(r.draft));notify("Đã đăng phiên bản mới.");
@@ -221,7 +223,7 @@ export default function CollectionStudio({permissions,notify}:Props) {
         <button onClick={()=>setDevice("mobile")} className={device==="mobile"?"active":""}>Mobile</button>{preview&&<a href={preview} target="_blank" rel="noreferrer">Mở tab</a>}</div></header>
         {previewError?<p role="alert">{previewError}</p>:preview?<PreviewFrame url={preview} device={device} frame={frame} onLoad={sendSelection}/>:<p className="cs-muted">{validation || "Đang chuẩn bị xem trước…"}</p>}
       </section>
-      {selectedBlock?<BlockInspector key={selectedBlock.id} block={selectedBlock} onChange={b=>setBlocks(blocks.map(x=>x.id===b.id?b:x))}
+      {selectedBlock?<BlockInspector key={selectedBlock.id} block={selectedBlock} landing={scope==="landing"} onChange={b=>setBlocks(blocks.map(x=>x.id===b.id?b:x))}
         onMove={moveSelected} onDelete={()=>{if(window.confirm("Xóa khối này?")){setBlocks(blocks.filter(b=>b.id!==selected));setSelected(null);}}}
         onDuplicate={()=>{if(blocks.length>=100)return;const b=structuredClone(selectedBlock);b.id=id();delete b.anchor;const next=[...blocks];next.splice(next.findIndex(x=>x.id===selected)+1,0,b);setBlocks(next);setSelected(b.id);}}/>:<aside className="cs-panel">Chọn một khối để chỉnh sửa.</aside>}
     </div>}

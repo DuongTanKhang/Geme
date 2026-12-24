@@ -28,7 +28,7 @@ export function CollectionPreviewBridge({ children }: { children: ReactNode }) {
 export function CollectionPreviewGuard({ children }: { children: ReactNode }) {
   return <div onClickCapture={e=>{
     const target=e.target as Element;
-    if (target.closest(".collection-rail-controls button")) return;
+    if (target.closest(".collection-rail-controls button") || target.closest(".collection-look-rotation .collection-look-controls button[data-rotation-control]")) return;
     if (target.closest("a,button,form")) { e.preventDefault(); e.stopPropagation(); }
   }} onSubmitCapture={e=>e.preventDefault()}>{children}</div>;
 }
