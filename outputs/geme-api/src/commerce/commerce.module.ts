@@ -16,7 +16,8 @@ import { InventoryReadService } from "./inventory-read.service.js";
 import { CatalogReadService } from "./catalog-read.service.js";
 import { CatalogManagementService } from "./catalog-management.service.js";
 import { ProductReviewsService } from "./product-reviews.service.js";
+import { SitemapController } from "./sitemap.controller.js";
 
-@Module({ imports: [Pos365Module, MediaModule], controllers: [CommerceController, NewArrivalsController, OperationsController], providers: [AdminGlobalSearchService, CommerceService, CustomerPoliciesService, InventoryReadService, CatalogReadService, CatalogManagementService, NewArrivalsService, OperationsService, SePayBankAccountService, LoyaltyService, ProductReviewsService, OptionalAegisCustomerGuard], exports: [CommerceService, NewArrivalsService, InventoryReadService, CatalogReadService, SePayBankAccountService, LoyaltyService] })
+@Module({ imports: [Pos365Module, MediaModule], controllers: [CommerceController, NewArrivalsController, OperationsController, SitemapController], providers: [AdminGlobalSearchService, CommerceService, CustomerPoliciesService, InventoryReadService, CatalogReadService, CatalogManagementService, NewArrivalsService, OperationsService, SePayBankAccountService, LoyaltyService, ProductReviewsService, OptionalAegisCustomerGuard], exports: [CommerceService, NewArrivalsService, InventoryReadService, CatalogReadService, SePayBankAccountService, LoyaltyService] })
 export class CommerceModule {}
 

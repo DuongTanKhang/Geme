@@ -74,6 +74,9 @@ export async function SiteFooter({ variant = "default", showLocationMap = true, 
       <div className="footer-connect" id="lien-he"><strong>KẾT NỐI VỚI GEME</strong>{socialLinks.length > 0 && <div className="socials">
         {socialLinks.map((item, index) => <a key={"social-" + index} href={item.href} aria-label={item.label} target="_blank" rel="noreferrer"><FooterSocialIcon label={item.label} /></a>)}
       </div>}{variant !== "journal" && <form className="newsletter"><input type="email" placeholder="Nhập email của bạn" aria-label="Email nhận tin" /><button aria-label="Đăng ký nhận tin" type="button">→</button></form>}<div className="footer-payments" aria-label="Phương thức thanh toán">{paymentMethods.map((item, index) => <span key={`${item}-${index}`}>{item}</span>)}</div>
+        <a className="footer-dmca-badge" href="https://www.dmca.com/Protection/Status.aspx?id=7da20f75-2bb1-4877-b900-3cb3b6ed978b&refurl=https%3A%2F%2Fgeme.vn%2F" target="_blank" rel="noopener noreferrer">
+          <img src="https://images.dmca.com/Badges/dmca_protected_sml_120n.png?ID=7da20f75-2bb1-4877-b900-3cb3b6ed978b" alt="DMCA Protected" width="120" />
+        </a>
       </div>
     </div>
     {showLocationMap && map && <section className="footer-location content-width" aria-label="Bản đồ cửa hàng GEME">

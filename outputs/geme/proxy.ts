@@ -23,5 +23,5 @@ export function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!api(?:/|$)|_next/static|_next/image|media(?:/|$)|assets(?:/|$)|geme-assets(?:/|$)|geme-images(?:/|$)|images(?:/|$)|fonts(?:/|$)|favicon.ico|robots.txt|sitemap.xml).*)"],
+  matcher: ["/((?!api(?:/|$)|_next/static|_next/image|media(?:/|$)|assets(?:/|$)|geme-assets(?:/|$)|geme-images(?:/|$)|images(?:/|$)|fonts(?:/|$)|favicon.ico|robots.txt|sitemap\\.xml$|sitemap-.*\\.xml$).*)"],
 };

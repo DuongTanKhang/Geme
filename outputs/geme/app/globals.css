@@ -4238,6 +4238,8 @@ body > main.home-page#top > #danh-muc { width: min(1400px, calc(100% - clamp(64p
 .site-footer .footer-location-heading { gap: 10px; padding: 0; }
 .site-footer .footer-location iframe { width: 100%; height: 240px; border: 0; }
 .site-footer .footer-dmca-verification { color: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.site-footer .footer-dmca-badge { display: inline-flex; align-items: center; margin-top: 8px; line-height: 0; }
+.site-footer .footer-dmca-badge img { display: block; width: 120px; max-width: 100%; height: auto; }
 @media (max-width: 700px) {
   .site-footer .footer-location.content-width { grid-template-columns: 1fr; gap: 10px; width: calc(100% - 32px); }
   .site-footer .footer-location iframe { height: 180px; }

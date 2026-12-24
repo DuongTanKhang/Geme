@@ -649,7 +649,7 @@ export class CommerceService implements OnModuleInit, OnModuleDestroy {
     if (search) where.OR = [{ title: { contains: search, mode: "insensitive" } }, { summary: { contains: search, mode: "insensitive" } }, { content: { contains: search, mode: "insensitive" } }];
     if (query.category) where.category = query.category;
     const take = Math.min(Math.max(Number(query.limit) || 500, 1), 500);
-    const skip = Math.min(Math.max(Math.floor(Number(query.offset) || 0), 0), 1_000_000);
+    const skip = Math.min(Math.max(Math.floor(Number(query.offset) || 0), 0), query.view === "sitemap" ? 2_000_000_000 : 1_000_000);
     if (query.view === "storefront-journal") return Promise.all([
       this.prisma.blogPost.findMany({
         where,
@@ -676,7 +676,7 @@ export class CommerceService implements OnModuleInit, OnModuleDestroy {
     if (query.view === "sitemap") return this.prisma.blogPost.findMany({
       where,
       select: { slug: true, createdAt: true, updatedAt: true, publishedAt: true },
-      orderBy: [{ publishedAt: "desc" }, { createdAt: "desc" }, { id: "asc" }], take, skip,
+      orderBy: [{ slug: "asc" }, { id: "asc" }], take, skip,
     });
     if (query.view === "storefront-list") return this.prisma.blogPost.findMany({
       where,

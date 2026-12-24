@@ -763,7 +763,16 @@ export async function getStoreBlogPosts(limit = 500, offset = 0) {
 
 export async function getStoreSitemapBlogPosts(limit = 500, offset = 0) {
   const params = new URLSearchParams({ view: "sitemap", limit: String(Math.max(1, Math.min(500, Math.floor(limit)))), offset: String(Math.max(0, Math.floor(offset))) });
-  return await readApi<StoreSitemapEntry[]>(`/blog?${params.toString()}`);
+  return await readApi<StoreSitemapEntry[]>(`/blog?${params.toString()}`, { revalidateSeconds: 0 });
+}
+
+export type StoreSitemapManifest = { products: number; blog: number; collections: number; publishedPolicies: string[] };
+export async function getStoreSitemapManifest() {
+  return readApi<StoreSitemapManifest>("/sitemap/manifest", { revalidateSeconds: 0 });
+}
+export async function getStoreSitemapCollections(limit: number, offset: number) {
+  const params = new URLSearchParams({ limit: String(limit), offset: String(offset) });
+  return readApi<StoreSitemapEntry[]>(`/sitemap/collections?${params.toString()}`, { revalidateSeconds: 0 });
 }
 
 export async function getStoreBlogJournalPage(options: { limit?: number; offset?: number; search?: string; category?: string } = {}) {

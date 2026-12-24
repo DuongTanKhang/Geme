@@ -375,9 +375,9 @@ export class CatalogReadService {
     const orderBy = [{ isNew: "desc" as const }, { createdAt: "desc" as const }, { id: "asc" as const }];
     const productLimit = query.all === "true" ? 5000 : 500;
     const take = Math.min(Math.max(Number(query.limit) || productLimit, 1), productLimit);
-    const skip = Math.min(Math.max(Math.floor(Number(query.offset) || 0), 0), 1_000_000);
+    const skip = Math.min(Math.max(Math.floor(Number(query.offset) || 0), 0), query.view === "sitemap" ? 2_000_000_000 : 1_000_000);
     if (query.view === "sitemap") {
-      const loadSitemapEntries = () => this.prisma.product.findMany({ where, select: { slug: true, createdAt: true, updatedAt: true }, orderBy, take, skip });
+      const loadSitemapEntries = () => this.prisma.product.findMany({ where, select: { slug: true, createdAt: true, updatedAt: true }, orderBy: [{ slug: "asc" }, { id: "asc" }], take, skip });
       if (query.all === "true" || search) return loadSitemapEntries();
       const cacheKey = JSON.stringify(Object.entries(query).sort(([left], [right]) => left.localeCompare(right)));
       return this.cachedPublicProductRead(cacheKey, loadSitemapEntries);
