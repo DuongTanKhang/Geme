@@ -46,7 +46,7 @@ function variantLabel(variant: StoreProduct["variants"][number]) {
     .join(" · ") || variant.sku || "Phiên bản sản phẩm";
 }
 
-export function StoreProductCard({ product, promotions, compact = false, priority = false, rail = false, buffer = false, virtualIndex }: { product: StoreProduct; promotions: StorePromotion[]; compact?: boolean; priority?: boolean; rail?: boolean; buffer?: boolean; virtualIndex?: number }) {
+export function StoreProductCard({ product, promotions, compact = false, priority = false, rail = false, buffer = false, virtualIndex, display }: { product: StoreProduct; promotions: StorePromotion[]; compact?: boolean; priority?: boolean; rail?: boolean; buffer?: boolean; virtualIndex?: number; display?: { showPrice: boolean; showWishlist: boolean; showQuickAdd: boolean } }) {
   const { favoriteIds, toggleFavorite } = useWishlist();
   const [favoriteError, setFavoriteError] = useState("");
   const [cartPickerOpen, setCartPickerOpen] = useState(false);
@@ -155,7 +155,7 @@ export function StoreProductCard({ product, promotions, compact = false, priorit
     setCartPickerOpen((open) => !open);
   };
   return <article className={className} key={product.id} data-virtual-index={virtualIndex} aria-hidden={buffer || undefined} inert={buffer || undefined}>
-    <button className={`product-favorite-button${isFavorite ? " is-favorite" : ""}`} type="button" aria-label={isFavorite ? `Bỏ ${product.name} khỏi yêu thích` : `Lưu ${product.name} vào yêu thích`} aria-pressed={isFavorite} onClick={async (event) => {
+    {display?.showWishlist !== false && <button className={`product-favorite-button${isFavorite ? " is-favorite" : ""}`} type="button" aria-label={isFavorite ? `Bỏ ${product.name} khỏi yêu thích` : `Lưu ${product.name} vào yêu thích`} aria-pressed={isFavorite} onClick={async (event) => {
       event.preventDefault();
       event.stopPropagation();
       setFavoriteError("");
@@ -163,10 +163,10 @@ export function StoreProductCard({ product, promotions, compact = false, priorit
       catch (error) { setFavoriteError(error instanceof Error ? error.message : "Không cập nhật được yêu thích."); }
     }}>
       <svg viewBox="0 0 24 24" fill={isFavorite ? "currentColor" : "none"} aria-hidden="true"><path d="M20.8 8.8c0 5-8.8 10.3-8.8 10.3S3.2 13.8 3.2 8.8A4.5 4.5 0 0 1 12 6.5a4.5 4.5 0 0 1 8.8 2.3Z" /></svg>
-    </button>
-    <button className={`product-cart-button${isInCart ? " is-in-cart" : ""}`} type="button" aria-label={product.isPremiumGemstone ? `Liên hệ để mua ${product.name}` : soldOut ? `${product.name} hiện hết hàng` : isInCart ? `Bỏ ${product.name} khỏi giỏ hàng` : `Thêm ${product.name} vào giỏ hàng`} title={product.isPremiumGemstone ? "Liên hệ GEME để được tư vấn" : soldOut && !isInCart ? "Sản phẩm đang hết hàng" : isInCart ? "Bỏ khỏi giỏ hàng" : "Thêm vào giỏ hàng"} aria-pressed={isInCart} aria-expanded={cartPickerOpen} aria-haspopup={product.hasWeightItems || product.variants.length > 1 ? "listbox" : undefined} disabled={(soldOut && !isInCart) || product.isPremiumGemstone} onClick={(event) => { event.preventDefault(); event.stopPropagation(); openCartAction(); }}>
+    </button>}
+    {display?.showQuickAdd !== false && <button className={`product-cart-button${isInCart ? " is-in-cart" : ""}`} type="button" aria-label={product.isPremiumGemstone ? `Liên hệ để mua ${product.name}` : soldOut ? `${product.name} hiện hết hàng` : isInCart ? `Bỏ ${product.name} khỏi giỏ hàng` : `Thêm ${product.name} vào giỏ hàng`} title={product.isPremiumGemstone ? "Liên hệ GEME để được tư vấn" : soldOut && !isInCart ? "Sản phẩm đang hết hàng" : isInCart ? "Bỏ khỏi giỏ hàng" : "Thêm vào giỏ hàng"} aria-pressed={isInCart} aria-expanded={cartPickerOpen} aria-haspopup={product.hasWeightItems || product.variants.length > 1 ? "listbox" : undefined} disabled={(soldOut && !isInCart) || product.isPremiumGemstone} onClick={(event) => { event.preventDefault(); event.stopPropagation(); openCartAction(); }}>
       <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4.5 8h15l1 12h-17l1-12Z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>
-    </button>
+    </button>}
     {cartPickerOpen && <div className="product-card-cart-picker" role="group" aria-label={`Chọn phiên bản ${product.name}`}>
       <strong>{product.hasWeightItems ? "Chọn quả cầu theo khối lượng" : "Chọn phiên bản"}</strong>
       {product.hasWeightItems && availableSphereItems.map((item) => <button type="button" aria-label={`${item.weightKg} kg · ${formatStorePrice(item.price)}`} key={item.id} onClick={(event) => { event.preventDefault(); event.stopPropagation(); addToCart(undefined, item); }}>
@@ -189,12 +189,12 @@ export function StoreProductCard({ product, promotions, compact = false, priorit
     <div className={compact ? "product-meta" : "catalog-product-meta"}>
       <div>
         <Link href={`/san-pham/${encodeURIComponent(product.slug)}`} prefetch={rail ? false : undefined} className={nameClass}>{product.name}</Link>
-        <div className={`store-product-prices${hasDiscount ? " has-promotion" : ""}`}>
+        {display?.showPrice !== false && <div className={`store-product-prices${hasDiscount ? " has-promotion" : ""}`}>
           {hasDiscount && <span className="store-product-discount">−{new Intl.NumberFormat("vi-VN", { maximumFractionDigits: 2 }).format(discountPercent)}%</span>}
           <strong className={compact ? "product-price" : undefined}>{salePrice ? `${product.hasWeightItems ? "Từ " : ""}${formatStorePrice(salePrice)}` : "Liên hệ"}</strong>
           {hasDiscount && <del>{formatStorePrice(originalPrice)}</del>}
           {promotionPeriod && <small className="store-product-promotion-period">{promotionPeriod}</small>}
-        </div>
+        </div>}
       </div>
     </div>
   </article>;

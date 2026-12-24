@@ -11,6 +11,13 @@ export function contentSecurityPolicy(nonce: string, env: Record<string, string 
     connect.add(url.origin);
   }
   if (development) { connect.add("http:"); connect.add("ws:"); }
+  const previewOrigins = new Set(["https://geme.vn"]);
+  for (const value of [env.NEXT_PUBLIC_GEME_STOREFRONT_URL, ...(development ? ["http://localhost:3000","http://127.0.0.1:3000"] : [])]) {
+    if (!value) continue;
+    const url = new URL(value);
+    if (url.username || url.password || (url.protocol !== "https:" && !(development && url.protocol === "http:" && ["localhost","127.0.0.1"].includes(url.hostname)))) throw new Error("Invalid collection preview origin");
+    previewOrigins.add(url.origin);
+  }
   return [
     "default-src 'self'",
     "base-uri 'none'",
@@ -25,7 +32,7 @@ export function contentSecurityPolicy(nonce: string, env: Record<string, string 
     "img-src 'self' https: data: blob:" + (development ? " http:" : ""),
     "media-src 'self' https: data: blob:" + (development ? " http:" : ""),
     "connect-src " + [...connect, "https://maps.vietmap.vn"].join(" "),
-    "frame-src 'self' blob: https://www.google.com https://ads.openai.com",
+    "frame-src 'self' blob: https://www.google.com https://ads.openai.com " + [...previewOrigins].join(" "),
     "worker-src 'self' blob:",
   ].join("; ");
 }

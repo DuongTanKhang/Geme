@@ -80,6 +80,8 @@ test("sitemap includes current product and published article rows returned by th
   process.env.GEME_API_BASE_URL = "http://fixture.invalid/api/v1";
   globalThis.fetch = async (input) => {
     const url = new URL(String(input));
+    if (url.pathname.endsWith("/collections/public/menu-status")) return Response.json({ available: true });
+    if (url.pathname.endsWith("/collections/public")) return Response.json({ items: [{ slug: "bo-suu-tap-thu" }], nextPage: null });
     const rows = url.pathname.endsWith("/products")
       ? [{ slug: "nhan-emerald-moi", updatedAt: "2026-10-20T10:00:00.000Z" }]
       : [{ slug: "cach-chon-da-opal", publishedAt: "2026-10-19T10:00:00.000Z" }];
@@ -91,6 +93,8 @@ test("sitemap includes current product and published article rows returned by th
     const urls = entries.map((entry) => entry.url);
     assert.ok(urls.includes("https://geme.vn/san-pham/nhan-emerald-moi"));
     assert.ok(urls.includes("https://geme.vn/blog/cach-chon-da-opal"));
+    assert.ok(urls.includes("https://geme.vn/collections"));
+    assert.ok(urls.includes("https://geme.vn/collections/bo-suu-tap-thu"));
   } finally {
     globalThis.fetch = oldFetch;
     if (oldApiUrl === undefined) delete process.env.GEME_API_BASE_URL;

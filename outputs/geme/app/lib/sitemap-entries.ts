@@ -2,9 +2,13 @@ import { absoluteSiteUrl, validDate } from "./seo.ts";
 
 type SitemapItem = { slug: string; createdAt?: string; updatedAt?: string; publishedAt?: string | null };
 
-export function buildStoreSitemap(products: SitemapItem[], posts: SitemapItem[]) {
+export function buildStoreSitemap(products: SitemapItem[], posts: SitemapItem[], collections: SitemapItem[] = [], landing = false) {
   const staticPaths = ["/", "/san-pham", "/da-quy", "/new-arrivals", "/blog", "/ve-geme", "/lien-he"];
   const entries: Array<{ url: string; lastModified?: Date }> = staticPaths.map((path) => ({ url: absoluteSiteUrl(path) }));
+  if (landing) entries.push({ url: absoluteSiteUrl("/collections") });
+  for (const collection of collections) {
+    if (collection.slug?.trim()) entries.push({ url: absoluteSiteUrl("/collections/" + encodeURIComponent(collection.slug.trim())) });
+  }
   for (const product of products) {
     if (product.slug?.trim()) entries.push({
       url: absoluteSiteUrl(`/san-pham/${encodeURIComponent(product.slug.trim())}`),

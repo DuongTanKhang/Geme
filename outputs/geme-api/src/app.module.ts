@@ -18,8 +18,9 @@ import { GmailModule } from "./gmail/gmail.module.js";
 import { MarketingModule } from "./marketing/marketing.module.js";
 import { WarrantyModule } from "./warranty/warranty.module.js";
 import { AdsReportingModule } from "./ads-reporting/ads-reporting.module.js";
+import { CollectionsModule } from "./collections/collections.module.js";
 
 @Module({
-  imports: [ConfigModule.forRoot({ isGlobal: true }), RequestRateLimitModule, PrismaModule, AdminAuthModule, AdminCalendarModule, MarketingModule, AdsReportingModule, WarrantyModule, GmailModule, SocialModule, ShopeeModule, ContactModule, SePayModule, HealthModule, MaterialsModule, CommerceModule, AccountModule, Pos365Module, ViettelPostModule],
+  imports: [ConfigModule.forRoot({ isGlobal: true }), RequestRateLimitModule, PrismaModule, AdminAuthModule, AdminCalendarModule, MarketingModule, AdsReportingModule, WarrantyModule, GmailModule, SocialModule, ShopeeModule, ContactModule, SePayModule, HealthModule, MaterialsModule, CommerceModule, CollectionsModule, AccountModule, Pos365Module, ViettelPostModule],
 })
 export class AppModule {}

@@ -64,11 +64,12 @@ async function readFavorites() {
   return Array.isArray(values) ? values.map((item) => mapFavoriteProduct(item as Record<string, any>)) : [];
 }
 
-export function WishlistProvider({ children }: { children: ReactNode }) {
+export function WishlistProvider({ children, preview = false }: { children: ReactNode; preview?: boolean }) {
   const [favorites, setFavorites] = useState<StoreProduct[]>([]);
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
+    if (preview) return;
     let alive = true;
     const load = async () => {
       try {
@@ -101,9 +102,10 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
     };
     void load();
     return () => { alive = false; };
-  }, []);
+  }, [preview]);
 
   const toggleFavorite = useCallback(async (product: StoreProduct) => {
+    if (preview) return;
     const saved = favorites.some((item) => item.id === product.id);
     const method = saved ? "DELETE" : "POST";
     const response = await fetch("/api/account/favorites", {
@@ -124,7 +126,7 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
     setFavorites((current) => saved
       ? current.filter((item) => item.id !== product.id)
       : current.some((item) => item.id === product.id) ? current : [product, ...current]);
-  }, [favorites]);
+  }, [favorites, preview]);
 
   const favoriteIds = useMemo(() => new Set(favorites.map((product) => product.id)), [favorites]);
   const value = useMemo(() => ({ favorites, favoriteIds, ready, toggleFavorite }), [favorites, favoriteIds, ready, toggleFavorite]);

@@ -1,5 +1,5 @@
 /** CSP for server-rendered storefront HTML. */
-export function contentSecurityPolicy(nonce: string, env: Record<string, string | undefined> = process.env) {
+export function contentSecurityPolicy(nonce: string, env: Record<string, string | undefined> = process.env, preview = false) {
   if (!/^[a-zA-Z0-9+/=_-]{20,}$/.test(nonce)) throw new Error("Invalid CSP nonce");
   const development = env.NODE_ENV !== "production";
   const connect = new Set(["'self'", "blob:"]);
@@ -11,11 +11,20 @@ export function contentSecurityPolicy(nonce: string, env: Record<string, string 
     connect.add(url.origin);
   }
   if (development) { connect.add("http:"); connect.add("ws:"); }
+  const frameOrigins = new Set(["'self'"]);
+  if (preview) {
+    for (const value of ["https://geme.vn", ...(env.COLLECTION_PREVIEW_FRAME_ORIGINS || "").split(","), ...(development ? ["http://localhost:3001","http://127.0.0.1:3001"] : [])]) {
+      if (!value.trim()) continue;
+      const u = new URL(value.trim());
+      if ((u.protocol !== "https:" && !(development && u.protocol === "http:" && ["localhost","127.0.0.1"].includes(u.hostname))) || u.username || u.password) throw new Error("Invalid preview origin");
+      frameOrigins.add(u.origin);
+    }
+  }
   return [
     "default-src 'self'",
     "base-uri 'none'",
     "object-src 'none'",
-    "frame-ancestors 'none'",
+    preview ? "frame-ancestors " + [...frameOrigins].join(" ") : "frame-ancestors 'none'",
     "form-action 'self'",
     "script-src 'self' 'nonce-" + nonce + "' 'strict-dynamic' https://unpkg.com https://www.googletagmanager.com https://bzrcdn.openai.com" + (development ? " 'unsafe-eval'" : ""),
     "script-src-attr 'none'",

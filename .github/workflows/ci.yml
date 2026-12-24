@@ -44,6 +44,9 @@ jobs:
       - run: pnpm db:generate
       - run: pnpm build
       - run: pnpm test
+      - run: node ../../scripts/sync-collection-contract.mjs --check
+      - run: pnpm exec tsx --test src/collections/collection-contract.spec.ts
+      - run: pnpm exec tsx --test src/collections/collections-permissions.spec.ts
       - run: pnpm exec tsx --test src/commerce/catalog-visibility.spec.ts
       - run: pnpm exec tsx --test src/queue/redis-connection.spec.ts
       - run: pnpm test:security
@@ -89,6 +92,7 @@ jobs:
       - run: pnpm db:generate
       - run: pnpm exec prisma migrate deploy
       - run: pnpm test:integration
+      - run: pnpm exec tsx --test src/collections/collections.integration.spec.ts
       - run: pnpm exec tsx --test src/commerce/catalog-page-query.integration.spec.ts
       - run: PGPASSWORD=geme createdb -h localhost -U geme geme_home_favorites_test
       - run: pnpm exec prisma migrate deploy

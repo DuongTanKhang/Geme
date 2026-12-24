@@ -1,6 +1,7 @@
 import type { MetadataRoute } from "next";
 import { getStoreSitemapBlogPosts, getStoreSitemapProducts, requireStoreApi } from "./lib/store-api.ts";
 import { buildStoreSitemap } from "./lib/sitemap-entries.ts";
+import { collectionFetch, type CollectionSummary } from "./lib/collections-api.ts";
 
 export const dynamic = "force-dynamic";
 const PAGE_SIZE = 500;
@@ -28,7 +29,18 @@ async function allPublishedArticles() {
   throw new Error("Sitemap bài viết đã chạm giới hạn 50.000 URL; cần chia thành nhiều sitemap trước khi có thêm bài viết.");
 }
 
+async function allPublishedCollections() {
+  const items: CollectionSummary[] = [];
+  for (let page=1; page<=500; page++) {
+    const result=await collectionFetch<{items:CollectionSummary[];nextPage:number|null}>("?page="+page);
+    if (!result) return items;
+    items.push(...result.items);
+    if (!result.nextPage) return items;
+  }
+  throw new Error("Sitemap bộ sưu tập vượt giới hạn 50.000 URL.");
+}
+
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const [products, posts] = await Promise.all([allPublicProducts(), allPublishedArticles()]);
-  return buildStoreSitemap(products, posts);
+  const [products, posts, collections, menu] = await Promise.all([allPublicProducts(), allPublishedArticles(), allPublishedCollections(), collectionFetch<{available:boolean}>("/menu-status")]);
+  return buildStoreSitemap(products, posts, collections, Boolean(menu?.available));
 }

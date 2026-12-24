@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { PrismaPg } from "@prisma/adapter-pg";
 import { hash } from "bcryptjs";
 import { PrismaClient } from "../dist/generated/prisma/client.js";
+import { seedCollectionFixtures } from "./e2e-collections.mjs";
 
 // Never seed or start the application against a non-test database.
 const url = new URL(process.env.DATABASE_URL || "invalid:");
@@ -45,6 +46,7 @@ try {
   } });
   await db.adminUser.create({ data: { email: "admin@example.invalid", displayName: "E2E Admin", role: "SUPER_ADMIN", passwordHash: await hash("e2e-test-only-password", 10) } });
   await db.blogPost.create({ data: { slug: "cam-nang-da-quy", title: "Cẩm nang đá quý thử nghiệm", content: "Nội dung thử nghiệm.", status: "PUBLISHED", publishedAt: new Date() } });
+  await seedCollectionFixtures(db, url.href);
 } finally {
   await db.$disconnect();
 }

@@ -10,6 +10,7 @@ export const ADMIN_PERMISSION_CATALOG = [
   "catalog.products.read", "catalog.accessories.read",
   "catalog.read", "catalog.write", "catalog.content.write", "catalog.price.write", "catalog.publish", "catalog.delete",
   "content.read", "content.write",
+  "collections.read", "collections.write", "collections.publish", "collections.manage-layout", "collections.delete",
   "promotions.read", "promotions.write",
   "orders.read", "orders.write",
   "customers.read", "customers.write",
@@ -33,7 +34,7 @@ const allForAdmin = ADMIN_PERMISSION_CATALOG;
 export const ADMIN_PERMISSION_DEFAULTS: Record<string, readonly string[]> = {
   SUPER_ADMIN: ADMIN_PERMISSION_CATALOG,
   ADMIN: allForAdmin,
-  CONTENT_EDITOR: ["dashboard.read", "catalog.read", "catalog.content.write", "content.read", "content.write", "social.read", "social.draft"],
+  CONTENT_EDITOR: ["dashboard.read", "catalog.read", "catalog.content.write", "content.read", "content.write", "collections.read", "collections.write", "collections.manage-layout", "social.read", "social.draft"],
   STAFF: [],
 };
 
@@ -53,6 +54,7 @@ export const ADMIN_PAGE_ACCESS_CATALOG = [
   { id: "gmail", label: "Gmail", permissions: ["settings.manage"] },
   { id: "promotions", label: "Khuyến mãi", permissions: ["promotions.read", "promotions.write"] },
   { id: "posts", label: "Bài viết / Blog", permissions: ["content.read", "content.write"] },
+  { id: "collections", label: "Collection Studio", permissions: ["collections.read", "collections.write", "collections.publish", "collections.manage-layout", "collections.delete"] },
   { id: "social", label: "Mạng xã hội", permissions: ["social.read", "social.draft", "social.approve", "social.publish", "social.connect"] },
   { id: "shopee", label: "Shopee", permissions: ["integrations.read", "integrations.manage"] },
   { id: "inventory", label: "Quản lý tồn kho", permissions: ["inventory.read", "inventory.write"] },

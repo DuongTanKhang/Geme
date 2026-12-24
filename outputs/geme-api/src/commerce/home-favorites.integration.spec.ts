@@ -35,7 +35,7 @@ test("home favorites PostgreSQL contract", { skip: !enabled }, async t => {
       const a = await product("A"), b = await product("B"), c = await product("C");
       const d = await product("D"), e = await product("E");
       const hidden = await product("Hidden", 1, "HIDDEN"), soldOut = await product("Sold out", 0);
-      const variants = [];
+      const variants: Array<{ id: string }> = [];
       for (const key of ["1", "2"]) variants.push(await tx.productPriceVariant.create({
         data: { productId: a.id, optionKey: key, quality: key, sku: a.sku + key, price: 100, stock: 1 },
       }));

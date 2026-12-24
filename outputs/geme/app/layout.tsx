@@ -9,6 +9,7 @@ import { ChatgptMeasurement } from "./components/chatgpt-measurement";
 import { Ga4Consent } from "./components/ga4-consent";
 import { getPublicSiteUrl } from "./lib/seo";
 import "./globals.css";
+import "./collections.css";
 
 export const metadata: Metadata = {
   metadataBase: getPublicSiteUrl(),
@@ -28,16 +29,20 @@ export const metadata: Metadata = {
 
 export default async function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   await connection(); // Per-request CSP nonce; explicit data caches remain available.
-  const nonce = (await headers()).get("x-nonce") || undefined;
+  const requestHeaders = await headers();
+  const nonce = requestHeaders.get("x-nonce") || undefined;
+  const preview = requestHeaders.get("x-geme-collection-preview") === "1";
   return (
-    <html lang="vi">
+    <html lang="vi" suppressHydrationWarning>
       <body>
-        <CatalogLiveSync />
-        <StorefrontCacheLifecycle />
-        <MarketingTracker />
-        <ChatgptMeasurement nonce={nonce} />
-        <Ga4Consent measurementId={process.env.NEXT_PUBLIC_GA4_MEASUREMENT_ID || ""} nonce={nonce} />
-        <WishlistProvider>{children}</WishlistProvider>
+        {!preview && <>
+          <CatalogLiveSync />
+          <StorefrontCacheLifecycle />
+          <MarketingTracker />
+          <ChatgptMeasurement nonce={nonce} />
+          <Ga4Consent measurementId={process.env.NEXT_PUBLIC_GA4_MEASUREMENT_ID || ""} nonce={nonce} />
+        </>}
+        <WishlistProvider preview={preview}>{children}</WishlistProvider>
       </body>
     </html>
   );

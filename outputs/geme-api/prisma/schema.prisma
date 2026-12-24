@@ -516,7 +516,80 @@ model SphereStoneType {
   @@map("sphere_stone_types")
 }
 
+enum CollectionStatus {
+  DRAFT
+  PUBLISHED
+  HIDDEN
+  @@map("collection_status")
+}
+
+model Collection {
+  id               String @id @default(uuid()) @db.Uuid
+  slug             String @unique @db.VarChar(160)
+  draft            Json
+  status           CollectionStatus @default(DRAFT)
+  draftVersion     Int @default(1) @map("draft_version")
+  publishedVersion Int? @map("published_version")
+  publishedAt      DateTime? @map("published_at") @db.Timestamptz(3)
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  products         CollectionProduct[]
+  revisions        CollectionRevision[]
+  @@index([status, updatedAt])
+  @@map("collections")
+}
+
+model CollectionProduct {
+  collectionId String @map("collection_id") @db.Uuid
+  productId    String @map("product_id") @db.Uuid
+  sortOrder    Int @map("sort_order")
+  collection Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  @@id([collectionId, productId])
+  @@index([productId])
+  @@map("collection_products")
+}
+
+model CollectionRevision {
+  collectionId String @map("collection_id") @db.Uuid
+  version Int
+  snapshot Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  collection Collection @relation(fields: [collectionId], references: [id], onDelete: Cascade)
+  @@id([collectionId, version])
+  @@map("collection_revisions")
+}
+
+model CollectionLanding {
+  key String @id @db.VarChar(40)
+  draft Json
+  draftVersion Int @default(1) @map("draft_version")
+  publishedVersion Int? @map("published_version")
+  revisions CollectionLandingRevision[]
+  @@map("collection_landings")
+}
+
+model CollectionLandingRevision {
+  key String @db.VarChar(40)
+  version Int
+  snapshot Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  page CollectionLanding @relation(fields: [key], references: [key], onDelete: Cascade)
+  @@id([key, version])
+  @@map("collection_landing_revisions")
+}
+
+model CollectionPreview {
+  tokenHash String @id @map("token_hash") @db.VarChar(64)
+  scope String @db.VarChar(180)
+  snapshot Json
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(3)
+  @@index([expiresAt])
+  @@map("collection_previews")
+}
+
 model Product {
+  collectionMemberships CollectionProduct[]
   id                    String                 @id @default(uuid()) @db.Uuid
   sku                   String                 @unique @db.VarChar(64)
   name                  String                 @db.VarChar(180)

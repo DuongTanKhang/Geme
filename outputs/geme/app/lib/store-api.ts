@@ -398,7 +398,7 @@ export function getStoreJewelryCarouselBanners(settings: StoreSiteSettings) {
     .sort((a, b) => Number(a.position.match(/[1-5]$/)?.[0] || canonicalBannerPosition(a.position).match(/[1-5]$/)?.[0] || 0) - Number(b.position.match(/[1-5]$/)?.[0] || canonicalBannerPosition(b.position).match(/[1-5]$/)?.[0] || 0));
 }
 
-function asStoreProduct(value: any): StoreProduct {
+export function asStoreProduct(value: any): StoreProduct {
   const isPremiumGemstone = value.kind === "GEMSTONE" && Boolean(value.isPremiumGemstone);
   const images = Array.isArray(value.images)
     ? value.images

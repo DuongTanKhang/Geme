@@ -109,6 +109,16 @@ export class CatalogReadService {
     return mapStorefrontProducts(adjusted);
   }
 
+  async publicListingsByIds(ids: string[]) {
+    if (!ids.length) return [];
+    const visibility = await this.storefrontProductVisibilityWhere();
+    const records = await this.prisma.product.findMany({
+      where: { id: { in: ids }, status: "ACTIVE", AND: [visibility] },
+      select: selectStorefrontListing,
+    });
+    return this.mapStorefrontProductsWithOfflineReserve(records);
+  }
+
   async categories(publicOnly = false) {
     let records: any[];
     if (this.categoryCache && this.categoryCache.expiresAt > Date.now()) records = this.categoryCache.records;

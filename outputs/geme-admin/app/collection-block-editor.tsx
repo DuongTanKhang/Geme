@@ -1,0 +1,141 @@
+"use client";
+import { useState } from "react";
+import { blockTypes, createBlock, type LayoutBlock, type BlockType, type Media, type Target, type Cta, type ProductSource } from "./collection-contract";
+import { ReferencePicker } from "./collection-picker";
+import { uploadProductImage, uploadProductVideo } from "./product-images";
+
+export const blockLabels: Record<BlockType,string> = {
+  "page-heading":"Tiêu đề trang","rich-text":"Văn bản","collection-grid":"Lưới bộ sưu tập","collection-banner":"Banner bộ sưu tập",
+  "collection-feature":"Banner + sản phẩm","product-grid":"Lưới sản phẩm","product-rail":"Dải sản phẩm","shop-the-look":"Ảnh phong cách + sản phẩm",
+  "product-spotlight":"Sản phẩm chủ đạo","image-text":"Ảnh và văn bản","editorial-mosaic":"Ghép ảnh","video":"Video","divider":"Khoảng cách / đường kẻ","related-collections":"Bộ sưu tập liên quan"
+};
+const blankMedia = ():Media=>({desktopUrl:"",alt:"",fit:"cover",focusX:50,focusY:50,aspect:"landscape"});
+function Text({label,value,onChange,multiline=false}: {label:string;value:string;onChange:(v:string)=>void;multiline?:boolean}) {
+  return <label className="cs-field"><span>{label}</span>{multiline?<textarea value={value} onChange={e=>onChange(e.target.value)} rows={4}/>:<input value={value} onChange={e=>onChange(e.target.value)}/>}</label>;
+}
+function Select({label,value,options,onChange}: {label:string;value:string|number;options:Array<string|number|[string|number,string]>;onChange:(v:string)=>void}) {
+  return <label className="cs-field"><span>{label}</span><select value={value} onChange={e=>onChange(e.target.value)}>{options.map(o=>{const [v,n]=Array.isArray(o)?o:[o,String(o)];return <option key={v} value={v}>{n}</option>;})}</select></label>;
+}
+function Toggle({label,value,onChange}: {label:string;value:boolean;onChange:(v:boolean)=>void}) {
+  return <label className="cs-toggle"><input type="checkbox" checked={value} onChange={e=>onChange(e.target.checked)}/>{label}</label>;
+}
+function MediaEditor({label,value,onChange,video=false}: {label:string;value?:Media;onChange:(v:Media|undefined)=>void;video?:boolean}) {
+  const [error,setError]=useState(""), [busy,setBusy]=useState(false);
+  const m=value || blankMedia();
+  const update=(patch:Partial<Media>)=>onChange({...m,...patch});
+  const upload=async(file:File|undefined,mobile:boolean)=>{
+    if(!file)return;setBusy(true);setError("");
+    try { const url=await (video?uploadProductVideo:uploadProductImage)(file,file.name,label); update(mobile?{mobileUrl:url}:{desktopUrl:url}); }
+    catch(e){setError(e instanceof Error?e.message:"Không tải được tệp.");} finally{setBusy(false);}
+  };
+  return <details className="cs-details" open={Boolean(value)}><summary>{label}</summary>
+    {m.desktopUrl && !video && <img className="cs-media-preview" src={m.desktopUrl} alt={m.alt}/>}
+    <Text label="Đường dẫn desktop" value={m.desktopUrl} onChange={v=>update({desktopUrl:v})}/>
+    <label className="cs-field"><span>{busy?"Đang tải…":"Tải tệp"}</span><input type="file" accept={video?"video/mp4,video/webm":"image/*"} disabled={busy} onChange={e=>void upload(e.target.files?.[0],false)}/></label>
+    {!video && <>
+      <Text label="Đường dẫn mobile (tùy chọn)" value={m.mobileUrl || ""} onChange={v=>update({mobileUrl:v})}/>
+      <label className="cs-field"><span>Tải ảnh mobile</span><input type="file" accept="image/*" disabled={busy} onChange={e=>void upload(e.target.files?.[0],true)}/></label>
+      <Text label="Văn bản thay thế" value={m.alt} onChange={v=>update({alt:v})}/>
+      <Select label="Tỷ lệ desktop" value={m.aspect} options={["wide","landscape","square","portrait"]} onChange={v=>update({aspect:v as Media["aspect"]})}/>
+      <Select label="Tỷ lệ mobile" value={m.mobileAspect || m.aspect} options={["wide","landscape","square","portrait"]} onChange={v=>update({mobileAspect:v as Media["aspect"]})}/>
+      <Select label="Cách đặt ảnh" value={m.fit} options={[["cover","Phủ khung"],["contain","Vừa khung"]]} onChange={v=>update({fit:v as Media["fit"]})}/>
+      {(["focusX","focusY"] as const).map((k,i)=><label className="cs-field" key={k}><span>{i?"Điểm dọc":"Điểm ngang"} · {m[k]}%</span><input type="range" min="0" max="100" value={m[k]} onChange={e=>update({[k]:Number(e.target.value)})}/></label>)}
+    </>}
+    {error && <p role="alert">{error}</p>}
+    {value && <button type="button" onClick={()=>onChange(undefined)}>Bỏ media</button>}
+  </details>;
+}
+function TargetEditor({value,onChange}: {value?:Target;onChange:(v:Target|undefined)=>void}) {
+  const kind=value?.kind || "none";
+  return <div className="cs-fields"><Select label="Đích liên kết" value={kind} options={[["none","Không có"],["collection","Bộ sưu tập"],["product","Sản phẩm"],["internal","Đường dẫn nội bộ"]]} onChange={k=>onChange(k==="none"?undefined:k==="internal"?{kind:"internal",href:"/"}:{kind:k as "product"|"collection",id:""})}/>
+    {value?.kind==="internal" && <Text label="Đường dẫn" value={value.href} onChange={href=>onChange({...value,href})}/>}
+    {value && value.kind!=="internal" && <ReferencePicker kind={value.kind} value={value.id?[value.id]:[]} max={1} label="Chọn đích" onChange={ids=>onChange({...value,id:ids[0] || ""})}/>}
+  </div>;
+}
+function CtaEditor({value,onChange}: {value?:Cta;onChange:(v:Cta|undefined)=>void}) {
+  return <details className="cs-details"><summary>Nút liên kết</summary>
+    <Text label="Nhãn nút" value={value?.label || ""} onChange={label=>onChange({label,target:value?.target || {kind:"internal",href:"/"}})}/>
+    <TargetEditor value={value?.target} onChange={target=>onChange(target?{label:value?.label || "Khám phá",target}:undefined)}/>
+  </details>;
+}
+function SourceEditor({value,onChange}: {value:ProductSource;onChange:(v:ProductSource)=>void}) {
+  return <div className="cs-fields"><Select label="Nguồn sản phẩm" value={value.mode} options={[["manual","Chọn thủ công"],["collection","Bộ sưu tập"],["current-collection","Bộ sưu tập hiện tại"]]} onChange={m=>onChange(m==="manual"?{mode:"manual",productIds:[]}:m==="collection"?{mode:"collection",collectionId:"",sort:"curated",limit:4}:{mode:"current-collection",sort:"curated",limit:24})}/>
+    {value.mode==="manual" ? <ReferencePicker kind="product" value={value.productIds} onChange={productIds=>onChange({...value,productIds})}/> : <>
+      {value.mode==="collection" && <ReferencePicker kind="collection" value={value.collectionId?[value.collectionId]:[]} max={1} label="Chọn bộ sưu tập" onChange={ids=>onChange({...value,collectionId:ids[0] || ""})}/>}
+      <Select label="Sắp xếp" value={value.sort} options={[["curated","Thứ tự tuyển chọn"],["newest","Mới nhất"],["price-asc","Giá tăng"],["price-desc","Giá giảm"]]} onChange={sort=>onChange({...value,sort:sort as typeof value.sort})}/>
+      <Select label="Giới hạn" value={value.limit} options={Array.from({length:24},(_,i)=>i+1)} onChange={limit=>onChange({...value,limit:Number(limit)})}/>
+    </>}
+  </div>;
+}
+export function BlockInspector({block,onChange,onDuplicate,onDelete,onMove}: {block:LayoutBlock;onChange:(b:LayoutBlock)=>void;onDuplicate:()=>void;onDelete:()=>void;onMove:(n:number)=>void}) {
+  const c=block.config as unknown as Record<string,unknown>;
+  const config=(patch:Record<string,unknown>)=>onChange({...block,config:{...c,...patch}} as LayoutBlock);
+  const appearance=(key:string,value:string)=>onChange({...block,appearance:{...block.appearance,[key]:value}});
+  const text=(key:string,label:string,multi=false)=><Text key={key} label={label} value={String(c[key] || "")} onChange={v=>config({[key]:v})} multiline={multi}/>;
+  const select=(key:string,label:string,options:Array<string|number|[string|number,string]>,numeric=false)=><Select key={key} label={label} value={String(c[key] ?? "")} options={options} onChange={v=>config({[key]:numeric?Number(v):v})}/>;
+  const toggle=(key:string,label:string)=><Toggle key={key} label={label} value={Boolean(c[key])} onChange={v=>config({[key]:v})}/>;
+  const [tab,setTab]=useState<"content"|"appearance">("content");
+  const changeType=(type:BlockType)=>{
+    const next=createBlock(type,block.id), nc=next.config as unknown as Record<string,unknown>;
+    for(const key of ["eyebrow","title","description","media","source"]) {
+      const accepts=key in nc || (key==="media" && ["collection-banner","collection-feature","shop-the-look","product-spotlight","image-text"].includes(type)) || (key!=="media" && key!=="source" && type!=="divider");
+      if(key in c && accepts) nc[key]=c[key];
+    }
+    onChange({...next,enabled:block.enabled,visibility:block.visibility,anchor:block.anchor,appearance:block.appearance});
+  };
+  return <aside className="cs-inspector"><h3>Cài đặt khối</h3><p className="cs-muted">{blockLabels[block.type]}</p>
+    <div className="cs-tabs"><button className={tab==="content"?"active":""} onClick={()=>setTab("content")}>Nội dung</button><button className={tab==="appearance"?"active":""} onClick={()=>setTab("appearance")}>Hiển thị</button></div>
+    {tab==="content" ? <div className="cs-fields">
+      <Select label="Loại khối" value={block.type} options={blockTypes.map(t=>[t,blockLabels[t]])} onChange={v=>changeType(v as BlockType)}/>
+      {block.type!=="divider" && <>
+        {text("eyebrow","Nhãn nhỏ")}{text("title","Tiêu đề")}{text("description","Mô tả",true)}
+      </>}
+      {["collection-banner","collection-feature"].includes(block.type) && <>
+        {select("variant","Mẫu banner",[["image-right","Ảnh phải"],["image-left","Ảnh trái"],["full-image","Toàn chiều"],["centered","Căn giữa"]])}
+        <MediaEditor label="Ảnh banner" value={c.media as Media|undefined} onChange={media=>config({media})}/>
+        <MediaEditor label="Ảnh nền phụ" value={c.texture as Media|undefined} onChange={texture=>config({texture})}/>
+        <CtaEditor value={c.cta as Cta|undefined} onChange={cta=>config({cta})}/>
+      </>}
+      {block.type==="collection-feature" && <>{toggle("showBanner","Hiện banner")}{toggle("showProducts","Hiện sản phẩm")}{select("layout","Bố cục sản phẩm",[["grid","Lưới"],["rail","Dải ngang"]])}</>}
+      {["collection-grid","related-collections"].includes(block.type) && <ReferencePicker kind="collection" value={(c.collectionIds || []) as string[]} max={100} label="Chọn bộ sưu tập" onChange={collectionIds=>config({collectionIds})}/>}
+      {block.type==="collection-grid" && <>{select("desktop","Cột desktop",[2,3,4],true)}{select("mobile","Cột mobile",[1,2],true)}
+        {select("variant","Kiểu lưới",[["grid","Đều"],["editorial","Bất đối xứng"],["compact","Gọn"]])}
+        {toggle("showName","Hiện tên")}{toggle("showDescription","Hiện mô tả")}{toggle("showCount","Hiện số sản phẩm")}{toggle("showArrow","Hiện mũi tên")}</>}
+      {"source" in c && <SourceEditor value={c.source as ProductSource} onChange={source=>config({source})}/>}
+      {["product-grid","product-rail","collection-feature"].includes(block.type) && <>
+        {select("limit","Số sản phẩm",Array.from({length:24},(_,i)=>i+1),true)}
+        {(["desktop","tablet","mobile","aspect"] as const).map(k=>{const grid=c.grid as Record<string,string|number>;const opts=k==="desktop"?[2,3,4,5,6]:k==="tablet"?[2,3,4]:k==="mobile"?[1,2]:["square","portrait","landscape"];return <Select key={k} label={"Lưới · "+k} value={grid[k]} options={opts} onChange={v=>config({grid:{...grid,[k]:k==="aspect"?v:Number(v)}})}/>;})}
+        {toggle("inStock","Chỉ sản phẩm còn hàng")}{toggle("showPrice","Hiện giá")}{toggle("showWishlist","Hiện yêu thích")}{toggle("showQuickAdd","Hiện thêm giỏ")}{toggle("showViewAll","Hiện xem tất cả")}{text("viewAllLabel","Nhãn xem tất cả")}
+      </>}
+      {["shop-the-look","image-text","product-spotlight"].includes(block.type) && <>
+        <MediaEditor label="Ảnh phong cách" value={c.media as Media|undefined} onChange={media=>config({media})}/>
+        {select("side","Vị trí ảnh",[["left","Trái"],["right","Phải"]])}
+      </>}
+      {block.type==="product-spotlight" && <><ReferencePicker kind="product" max={1} value={c.productId?[String(c.productId)]:[]} onChange={ids=>config({productId:ids[0] || ""})}/>{text("ctaLabel","Nhãn nút")}</>}
+      {block.type==="image-text" && <CtaEditor value={c.cta as Cta|undefined} onChange={cta=>config({cta})}/>}
+      {block.type==="shop-the-look" && <details className="cs-details"><summary>Điểm tương tác trên ảnh</summary>
+        {((c.hotspots || []) as Array<{productId:string;x:number;y:number}>).map((h,i,all)=><div className="cs-fields" key={h.productId}>
+          <ReferencePicker kind="product" max={1} value={[h.productId]} onChange={ids=>config({hotspots:all.map((x,n)=>n===i?{...x,productId:ids[0] || ""}:x)})}/>
+          {(["x","y"] as const).map(k=><label key={k} className="cs-field">{k.toUpperCase()} · {h[k]}%<input type="range" min="0" max="100" value={h[k]} onChange={e=>config({hotspots:all.map((x,n)=>n===i?{...x,[k]:Number(e.target.value)}:x)})}/></label>)}
+          <button onClick={()=>config({hotspots:all.filter((_,n)=>n!==i)})}>Xóa điểm</button>
+        </div>)}
+        <ReferencePicker kind="product" max={1} label="Chọn sản phẩm cho điểm mới" value={[]} onChange={ids=>{const all=(c.hotspots || []) as unknown[];if(ids[0]&&all.length<4)config({hotspots:[...all,{productId:ids[0],x:50,y:50}]});}}/>
+      </details>}
+      {block.type==="editorial-mosaic" && <>{((c.items || []) as Array<{media:Media;target?:Target}>).map((item,i,all)=><div className="cs-fields" key={i}>
+        <MediaEditor label={"Ảnh "+(i+1)} value={item.media} onChange={media=>config({items:media?all.map((x,n)=>n===i?{...x,media}:x):all.filter((_,n)=>n!==i)})}/>
+        <TargetEditor value={item.target} onChange={target=>config({items:all.map((x,n)=>n===i?{...x,target}:x)})}/>
+      </div>)}<button disabled={((c.items || []) as unknown[]).length>=4} onClick={()=>config({items:[...((c.items || []) as unknown[]),{media:blankMedia()}]})}>＋ Thêm ảnh</button></>}
+      {block.type==="video" && <>{text("url","Đường dẫn video")}
+        <label className="cs-field">Tải video<input type="file" accept="video/mp4,video/webm" onChange={async e=>{const f=e.target.files?.[0];if(f){try{config({url:await uploadProductVideo(f,f.name,"Video bộ sưu tập")});}catch(err){alert(err instanceof Error?err.message:"Không tải được video.");}}}}/></label>
+        <MediaEditor label="Ảnh poster" value={c.poster as Media|undefined} onChange={poster=>config({poster})}/>
+        {toggle("autoplay","Tự phát khi xem") }<CtaEditor value={c.cta as Cta|undefined} onChange={cta=>config({cta})}/>
+      </>}
+      {block.type==="divider" && <>{select("spacing","Khoảng cách",["none","xs","sm","md","lg","xl"])}{toggle("line","Hiện đường kẻ")}</>}
+    </div> : <div className="cs-fields">
+      <Select label="Thiết bị" value={block.visibility} options={[["all","Tất cả"],["desktop","Desktop"],["mobile","Mobile"]]} onChange={v=>onChange({...block,visibility:v as LayoutBlock["visibility"]})}/>
+      {([["theme",["paper","white","soft-sage","warm-neutral","emerald","charcoal"]],["width",["container","wide","full"]],["top",["none","xs","sm","md","lg","xl"]],["bottom",["none","xs","sm","md","lg","xl"]],["gap",["none","xs","sm","md","lg","xl"]],["align",["left","center","right"]],["scale",["small","normal","large","display"]]] as const).map(([key,options])=><Select key={key} label={{theme:"Nền",width:"Chiều rộng",top:"Khoảng trên",bottom:"Khoảng dưới",gap:"Khoảng cách",align:"Căn chữ",scale:"Cỡ tiêu đề"}[key]} value={block.appearance[key]} options={[...options]} onChange={v=>appearance(key,v)}/>)}
+      <Toggle label="Hiển thị khối" value={block.enabled} onChange={enabled=>onChange({...block,enabled})}/>
+    </div>}
+    <div className="cs-actions"><button onClick={()=>onMove(-1)}>↑ Lên</button><button onClick={()=>onMove(1)}>↓ Xuống</button><button onClick={onDuplicate}>Nhân bản</button><button className="cs-danger" onClick={onDelete}>Xóa</button></div>
+  </aside>;
+}

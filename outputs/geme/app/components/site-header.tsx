@@ -327,7 +327,14 @@ function ProductSearchBox({ searchPlaceholder }: { searchPlaceholder: string }) 
   </form>;
 }
 
-export function SiteHeader({ searchPlaceholder = "Tìm kiếm sản phẩm...", activePage }: { searchPlaceholder?: string; activePage?: "blog" | "new-arrivals" | "gemstone" }) {
+export function SiteHeader({ searchPlaceholder = "Tìm kiếm sản phẩm...", activePage }: { searchPlaceholder?: string; activePage?: "blog" | "new-arrivals" | "gemstone" | "collections" }) {
+  const [collectionsAvailable, setCollectionsAvailable] = useState(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/collections/menu-status", { signal: controller.signal, cache: "no-store" })
+      .then(r=>r.json()).then(v=>setCollectionsAvailable(v.available === true)).catch(()=>{});
+    return ()=>controller.abort();
+  }, []);
   const { favorites } = useWishlist();
   const favoriteCount = favorites.length;
   const [shopMenuOpen, setShopMenuOpen] = useState(false);
@@ -502,7 +509,7 @@ export function SiteHeader({ searchPlaceholder = "Tìm kiếm sản phẩm...", 
       <nav className="header-left-nav" aria-label="Danh mục mua sắm">
         <button className={`header-nav-link header-shop-trigger${shopMenuOpen ? " is-active" : ""}`} type="button" aria-expanded={shopMenuOpen} aria-controls="geme-shop-menu" onMouseEnter={() => { if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) openMenu(true); }} onClick={() => { cancelMenuClose(); shopPinned.current = !shopPinned.current; setShopMenuOpen(shopPinned.current); }}>SHOP</button>
         <a className={`header-nav-link${activePage === "new-arrivals" ? " is-current" : ""}`} href="/new-arrivals" aria-current={activePage === "new-arrivals" ? "page" : undefined} onMouseEnter={() => openMenu(false)} onFocus={() => openMenu(false)} onClick={closeNavigation}>NEW ARRIVALS</a>
-        <span className="header-nav-link header-nav-placeholder" aria-disabled="true" title="Sắp ra mắt">COLLECTIONS</span>
+        {collectionsAvailable ? <a href="/collections" className={"header-nav-link" + (activePage === "collections" ? " is-active" : "")}>COLLECTIONS</a> : <span className="header-nav-link header-nav-placeholder" aria-disabled="true" title="Sắp ra mắt">COLLECTIONS</span>}
         <span className="header-nav-link header-nav-placeholder" aria-disabled="true" title="Sắp ra mắt">FEEDBACK</span>
       </nav>
       <a className="wordmark" href="/" aria-label="GEME trang chủ"><span className="sparkle">✦</span> GEME</a>
@@ -530,7 +537,7 @@ export function SiteHeader({ searchPlaceholder = "Tìm kiếm sản phẩm...", 
         <button className="mobile-shop-trigger" type="button" aria-expanded={shopMenuOpen} onClick={() => setShopMenuOpen((open) => !open)}>SHOP <span aria-hidden="true">{shopMenuOpen ? "−" : "+"}</span></button>
         {shopMenuOpen && <div className="mobile-shop-menu"><ShopCategoryMenu roots={rootCategories} categories={categories} compact editorialMedia={editorialMedia} menuOpen={shopMenuOpen} onNavigate={closeNavigation} /></div>}
         <a href="/new-arrivals" onClick={closeNavigation}>NEW ARRIVALS</a>
-        <span aria-disabled="true" title="Sắp ra mắt">COLLECTIONS <small>Sắp ra mắt</small></span>
+        {collectionsAvailable ? <a href="/collections" onClick={()=>setMobileOpen(false)}>COLLECTIONS</a> : <span aria-disabled="true" title="Sắp ra mắt">COLLECTIONS <small>Sắp ra mắt</small></span>}
         <span aria-disabled="true" title="Sắp ra mắt">FEEDBACK <small>Sắp ra mắt</small></span>
         <a href="/lien-he" onClick={closeNavigation}>CONTACT</a>
         <a href="/ve-geme" onClick={closeNavigation}>ABOUT US</a>
