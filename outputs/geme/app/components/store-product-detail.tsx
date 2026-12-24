@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import type { StoreCategory, StoreProduct, StorePromotion } from "../lib/store-api";
 import { formatStorePrice } from "../lib/store-format";
@@ -15,12 +15,43 @@ import { useGallerySwipe } from "./use-gallery-swipe";
 import { formatJewelryDimension, formatPhysicalDimensions, formatProductDetailMetadata } from "../lib/product-detail-metadata";
 
 type DetailTab = "description" | "reviews";
+type DetailPolicyLinkKey = "care" | "warranty" | "delivery" | "returns";
+
+const detailPolicyLinks = [
+  { key: "care", label: "Bảo quản trang sức", href: "/blog/cam-nang-da-quy" },
+  { key: "warranty", label: "Chính sách bảo hành", href: "/chinh-sach/bao-hanh" },
+  { key: "delivery", label: "Giao hàng và thanh toán", href: "/chinh-sach/mua-hang" },
+  { key: "returns", label: "Đổi trả và hoàn tiền", href: "/chinh-sach/doi-tra" },
+] as const;
 
 const variantKey = (variant: NonNullable<StoreProduct["variants"]>[number]) => `${variant.shape ?? ""}::${variant.quality}::${variant.beadSize ?? ""}::${variant.carat ?? ""}::${variant.gemstoneQuality ?? ""}`;
 const bangleShapeName = (shape?: string | null) => ({ ROUND: "Tròn", OVAL: "Oval", SQUARE: "Vuông" } as Record<string, string>)[String(shape || "").toUpperCase()] || "";
 
 function HeartIcon({ filled = false }: { filled?: boolean }) {
   return <svg viewBox="0 0 24 24" fill={filled ? "currentColor" : "none"} aria-hidden="true"><path d="M20.8 8.8c0 5-8.8 10.3-8.8 10.3S3.2 13.8 3.2 8.8A4.5 4.5 0 0 1 12 6.5a4.5 4.5 0 0 1 8.8 2.3Z" /></svg>;
+}
+
+function PolicyIcon({ kind }: { kind: DetailPolicyLinkKey }) {
+  return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">
+    {kind === "care" && <>
+      <path d="m12 3 7 4v8l-7 6-7-6V7l7-4Z" />
+      <path d="m5 7 7 4 7-4M12 11v10M8.5 5l7 4" />
+    </>}
+    {kind === "warranty" && <>
+      <path d="M12 3 19 6v5c0 4.6-3 8.1-7 10-4-1.9-7-5.4-7-10V6l7-3Z" />
+      <path d="m9 12 2 2 4-4" />
+    </>}
+    {kind === "delivery" && <>
+      <path d="M3 6h11v11H3zM14 10h4l3 3v4h-7z" />
+      <circle cx="7" cy="18" r="1.6" />
+      <circle cx="18" cy="18" r="1.6" />
+    </>}
+    {kind === "returns" && <>
+      <path d="M8 7H4V3" />
+      <path d="M4 7a8 8 0 1 1-1 8" />
+      <path d="M12 8v4l3 2" />
+    </>}
+  </svg>;
 }
 
 function RelatedProductCard({ product }: { product: StoreProduct }) {
@@ -76,10 +107,9 @@ export function StoreProductDetail({
   const [failedImages, setFailedImages] = useState<Set<string>>(() => new Set());
   const detailGalleryRef = useRef<HTMLDivElement>(null);
   const detailMainImageRef = useRef<HTMLDivElement>(null);
+  const technicalVideoRef = useRef<HTMLVideoElement>(null);
   const [detailImageRatio, setDetailImageRatio] = useState(1.067);
   const [activeTab, setActiveTab] = useState<DetailTab>("description");
-  const [openPolicy, setOpenPolicy] = useState<string | null>(null);
-  const policyAccordionId = useId();
   const [selectedVariantKey, setSelectedVariantKey] = useState(() => {
     const first = availableVariants[0];
     return first ? variantKey(first) : "";
@@ -176,10 +206,21 @@ export function StoreProductDetail({
   const averageRating = reviewCount
     ? (product.reviews!.reduce((total, review) => total + review.rating, 0) / reviewCount).toFixed(1)
     : null;
-  const detailDescription = product.fullDescription || product.description;
-  const technicalImage = product.technicalImageUrl || images[1]?.url;
-  const technicalVideo = product.technicalVideoUrl;
-  const hasTechnicalMedia = Boolean(technicalVideo || technicalImage);
+  const detailDescriptionText = product.fullDescription?.trim() || "";
+  const technicalImage = product.technicalImageUrl?.trim() || "";
+  const technicalVideo = product.technicalVideoUrl?.trim() || "";
+  const displayTechnicalImage = technicalImage && !failedImages.has(technicalImage) ? technicalImage : "";
+  const displayTechnicalVideo = technicalVideo && !failedImages.has(technicalVideo) ? technicalVideo : "";
+  const hasDescription = Boolean(detailDescriptionText);
+  const hasTechnicalMedia = Boolean(displayTechnicalVideo || displayTechnicalImage);
+  const detailLayout = hasDescription
+    ? hasTechnicalMedia ? "full" : "copy-specs"
+    : hasTechnicalMedia ? "media-specs" : "specs-only";
+  useEffect(() => {
+    if (displayTechnicalVideo && technicalVideoRef.current?.error) {
+      setFailedImages(previous => new Set(previous).add(displayTechnicalVideo));
+    }
+  }, [displayTechnicalVideo, activeTab]);
   const beadSizes = [...new Set(productVariants.map((variant) => variant.beadSize).filter((size): size is string => Boolean(size)))];
   const qualityNames = [...new Set(productVariants.map((variant) => variant.quality))];
   const sizeOnlyVariants = normalizedCategoryPath.includes("vong tay") || normalizedCategoryPath.includes("lac tay")
@@ -229,7 +270,6 @@ export function StoreProductDetail({
   const categoryName = categoryTrail[categoryTrail.length - 1]?.name || product.category?.name;
   const jewelryDimension = product.kind === "JEWELRY" ? formatJewelryDimension(product.widthCm, product.lengthCm) : null;
   const detailMeta = formatProductDetailMetadata({ kind: product.kind, metalMaterial: product.metalMaterial, stoneName: material, stoneShape: product.stoneShape, jewelryDimension: jewelryDimension?.value });
-  const detailDescriptionText = detailDescription?.trim() || "";
   const detailSpecs: Array<[string, string]> = [["Mã sản phẩm", selectedVariant?.sku || product.sku]];
   if (product.kind === "JEWELRY" && product.metalMaterial) detailSpecs.push(["Chất liệu kim loại", product.metalMaterial]);
   if (material) detailSpecs.push([product.kind === "GEMSTONE" ? "Loại đá" : "Đá chủ", material]);
@@ -423,26 +463,19 @@ export function StoreProductDetail({
         </div>
 
         {activeTab === "description" && <>
-          <div className={`detail-description-grid${hasTechnicalMedia ? "" : " detail-description-grid--no-image"}${detailDescriptionText ? "" : " detail-description-grid--no-copy"}`} role="tabpanel">
-            {detailDescriptionText && <div className="detail-description-copy"><h2>Chi tiết thiết kế</h2><p className="detail-full-description">{detailDescriptionText}</p></div>}
-            {technicalVideo ? <video className="detail-story-image detail-story-video" src={technicalVideo} controls playsInline preload="metadata" aria-label={`${product.name} — video kỹ thuật`} /> : technicalImage && <ProductPhoto className="detail-story-image" url={technicalImage} alt={`${product.name} — ảnh kỹ thuật`} sizes="(max-width: 760px) 90vw, 35vw" />}
-            <div className="detail-specs"><h3>THÔNG SỐ KỸ THUẬT</h3><table><tbody>{detailSpecs.map(([label, value]) => <tr key={label}><th>{label}</th><td>{value}</td></tr>)}</tbody></table></div>
+          <div className="detail-description-grid" data-layout={detailLayout} role="tabpanel">
+            {hasDescription && <div className="detail-description-copy"><h2>Chi tiết thiết kế</h2><p className="detail-full-description">{detailDescriptionText}</p></div>}
+            {hasTechnicalMedia && <div className="detail-technical-media">
+              {displayTechnicalVideo ? <video ref={technicalVideoRef} className="detail-story-image detail-story-video" src={displayTechnicalVideo} controls playsInline preload="metadata" aria-label={`${product.name} - video kỹ thuật`} onError={() => setFailedImages(previous => new Set(previous).add(displayTechnicalVideo))} /> : <ProductPhoto className="detail-story-image" url={displayTechnicalImage} alt={`${product.name} - ảnh kỹ thuật`} sizes="(max-width: 680px) 90vw, 360px" onError={() => setFailedImages(previous => new Set(previous).add(displayTechnicalImage))} />}
+            </div>}
+            <div className="detail-specs"><h3>THÔNG SỐ KỸ THUẬT</h3><table><tbody>{detailSpecs.map(([label, value]) => <tr key={label}><th scope="row">{label}</th><td>{value}</td></tr>)}</tbody></table></div>
           </div>
-          <div className="detail-policy-accordions" aria-label="Thông tin hỗ trợ">
-            {[
-              { key: "care", title: "Bảo quản trang sức", content: <>Để được hướng dẫn phù hợp với chất liệu và loại đá của sản phẩm, <a href="/lien-he">liên hệ GEME</a>.</> },
-              { key: "warranty", title: "Chính sách bảo hành", content: <>Xem <a href="/chinh-sach/bao-hanh">chính sách bảo hành của GEME</a>.</> },
-              { key: "delivery", title: "Giao hàng và thanh toán", content: <>Xem <a href="/chinh-sach/mua-hang">chính sách mua hàng, giao hàng và thanh toán</a>.</> },
-              { key: "returns", title: "Đổi trả và hoàn tiền", content: <>Xem <a href="/chinh-sach/doi-tra">chính sách đổi trả của GEME</a>.</> },
-            ].map((item) => {
-              const expanded = openPolicy === item.key;
-              const panelId = `${policyAccordionId}-${item.key}`;
-              return <section className="detail-policy-item" key={item.key}>
-                <h3><button type="button" aria-expanded={expanded} aria-controls={panelId} onClick={() => setOpenPolicy(expanded ? null : item.key)}>{item.title}<span aria-hidden="true">{expanded ? "−" : "+"}</span></button></h3>
-                <div className="detail-policy-panel" id={panelId} hidden={!expanded}>{item.content}</div>
-              </section>;
-            })}
-          </div>
+          <nav className="detail-policy-links" aria-label="Thông tin hỗ trợ sản phẩm">
+            {detailPolicyLinks.map(item => <Link key={item.key} href={item.href} className="detail-policy-link">
+              <PolicyIcon kind={item.key} />
+              <span>{item.label}</span>
+            </Link>)}
+          </nav>
         </>}
 
         {activeTab === "reviews" && <div className="detail-review-panel" role="tabpanel">
