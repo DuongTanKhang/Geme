@@ -28,14 +28,12 @@ export function CollectionPreviewBridge({ children }: { children: ReactNode }) {
 export function CollectionPreviewGuard({ children }: { children: ReactNode }) {
   return <div onClickCapture={e=>{
     const target=e.target as Element;
-    if (target.closest(".collection-rail-controls button") || target.closest(".collection-look-rotation .collection-look-controls button[data-rotation-control]")) return;
+    if (target.closest(".collection-look-retry")) return;
     if (target.closest("a,button,form")) { e.preventDefault(); e.stopPropagation(); }
   }} onSubmitCapture={e=>e.preventDefault()}>{children}</div>;
 }
 export function CollectionRail({ children }: { children: ReactNode }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const move = (direction: number) => { const el=ref.current; if (el) el.scrollBy({left:direction*(el.firstElementChild?.getBoundingClientRect().width || 250),behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"auto":"smooth"}); };
-  return <div className="collection-rail-wrap"><div className="collection-rail" ref={ref}>{children}</div><div className="collection-rail-controls"><button type="button" onClick={()=>move(-1)} aria-label="Sản phẩm trước">‹</button><button type="button" onClick={()=>move(1)} aria-label="Sản phẩm tiếp">›</button></div></div>;
+  return <div className="collection-rail-wrap"><div className="collection-rail" tabIndex={0} aria-label="Danh sách sản phẩm">{children}</div></div>;
 }
 export function CollectionVideo({url,poster,autoplay}: {url:string;poster?:string;autoplay:boolean}) {
   const ref=useRef<HTMLVideoElement>(null);

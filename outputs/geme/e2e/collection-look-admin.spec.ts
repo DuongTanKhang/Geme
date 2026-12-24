@@ -30,8 +30,7 @@ test("Admin saves rotation and previews the same block on desktop and mobile",as
   await expect(look.locator(".product-card")).toHaveCount(4,{timeout:120_000});
   await page.getByRole("button",{name:"Mobile",exact:true}).click();
   await expect(look.locator(".product-card")).toHaveCount(4);
-  await look.getByRole("button",{name:"Nhóm sản phẩm sau"}).click();
-  await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 5");
+  await expect(look.locator(".collection-look-controls")).toHaveCount(0);
   await page.reload();
   await openEditor(page);
   await expect(page.getByLabel("Nguồn sản phẩm")).toHaveValue("current-collection");
