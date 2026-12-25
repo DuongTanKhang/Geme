@@ -23,7 +23,7 @@ export function contentSecurityPolicy(nonce: string, env: Record<string, string 
     "base-uri 'none'",
     "object-src 'none'",
     "frame-ancestors 'none'",
-    "form-action 'self'",
+    "form-action 'self' " + [...previewOrigins].join(" "),
     "script-src 'self' 'nonce-" + nonce + "' 'strict-dynamic' https://unpkg.com" + (development ? " 'unsafe-eval'" : ""),
     "script-src-attr 'none'",
     // React uses inline style attributes for gallery sizing and editing previews.

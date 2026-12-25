@@ -72,7 +72,8 @@ function Banner({ config: c, view, appearance }: { config: Extract<LayoutBlock,{
 function Block({ block:b, view, promotions, query, lookContext }: { block: LayoutBlock; view: CollectionView; promotions: StorePromotion[]; query:string; lookContext?:LookContext }) {
   const pageHref=(page:number)=>{const params=new URLSearchParams(query);params.set("page",String(page));return "?"+params.toString();};
   const products=(view.blockProducts[b.id] || []).flatMap(id=>view.productsById[id] ? [view.productsById[id]] : []);
-  const cards=(display?: {showPrice:boolean;showWishlist:boolean;showQuickAdd:boolean})=>products.map(p=><StoreProductCard key={p.id} product={p} promotions={promotions} compact display={display}/>);
+  const privateDisplay=(display?: {showPrice:boolean;showWishlist:boolean;showQuickAdd:boolean}) => view.privateMode&&!view.preview ? {showPrice:display?.showPrice!==false,showWishlist:false,showQuickAdd:false} : display;
+  const cards=(display?: {showPrice:boolean;showWishlist:boolean;showQuickAdd:boolean})=>products.map(p=><StoreProductCard key={p.id} product={p} promotions={promotions} compact display={privateDisplay(display)}/>);
   const collectionTiles=(ids: string[], opts?: {showName?:boolean;showDescription?:boolean;showArrow?:boolean;showCount?:boolean})=>ids.flatMap(id=>{
     const c=view.collectionsById[id]; if (!c) return [];
     return [<a className="collection-tile" href={"/collections/"+encodeURIComponent(c.slug)} key={id}>
@@ -100,7 +101,7 @@ function Block({ block:b, view, promotions, query, lookContext }: { block: Layou
         {c.showProducts && hasProducts(b,view) && <div className="collection-feature-shelf" style={surfaceVars(c.productSurface,"paper",true)}>
           <CollectionLookRotation key={b.id+":"+view.revision+":"+(lookContext?.kind==="preview"?lookContext.token:JSON.stringify(c.source))+":"+(view.lookPools?.[b.id]?.total ?? products.length)+":"+products.map(p=>p.id).join(",")}
             variant="feature" blockId={b.id} revision={view.revision} context={lookContext} rotation={rotation}
-            initialProducts={products} pool={view.lookPools?.[b.id]} promotions={promotions} display={c}
+            initialProducts={products} pool={view.lookPools?.[b.id]} promotions={promotions} display={privateDisplay(c)}
             heading={(c.productTitle || c.productDescription) ? <Copy config={{title:c.productTitle,description:c.productDescription}}/> : undefined}/>
         </div>}
       </div>;
@@ -125,7 +126,7 @@ function Block({ block:b, view, promotions, query, lookContext }: { block: Layou
       <div className="collection-look-content"><Copy config={c}/>
         <CollectionLookRotation key={b.id+":"+view.revision+":"+(lookContext?.kind==="preview"?lookContext.token:JSON.stringify(c.source))+":"+(view.lookPools?.[b.id]?.total ?? products.length)+":"+products.map(p=>p.id).join(",")}
           blockId={b.id} revision={view.revision} context={lookContext} rotation={c.rotation}
-          initialProducts={products} pool={view.lookPools?.[b.id]} promotions={promotions}/>
+          initialProducts={products} pool={view.lookPools?.[b.id]} promotions={promotions} display={privateDisplay()}/>
       </div>
     </div>; }
     case "product-spotlight": { const c=b.config, p=products[0]; if (!p) return null;

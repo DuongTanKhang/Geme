@@ -31,7 +31,7 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
   await connection(); // Per-request CSP nonce; explicit data caches remain available.
   const requestHeaders = await headers();
   const nonce = requestHeaders.get("x-nonce") || undefined;
-  const preview = requestHeaders.get("x-geme-collection-preview") === "1";
+  const preview = requestHeaders.get("x-geme-collection-preview") === "1" || requestHeaders.get("x-geme-private-preview") === "1";
   return (
     <html lang="vi" suppressHydrationWarning>
       <body>

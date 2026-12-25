@@ -1,4 +1,5 @@
 import { normalizeApiBaseUrl } from "../../lib/api-base";
+import { previewSessionHeaders } from "../../lib/private-preview";
 import { uuid } from "../../lib/collection-contract";
 import { asStoreProduct } from "../../lib/store-api";
 
@@ -22,12 +23,13 @@ export async function POST(request:Request) {
   if(context.kind==="preview") {
     if(typeof context.token!=="string" || !/^[A-Za-z0-9_-]{43}$/.test(context.token)) return fail(400);
     path="/collections/public/preview/looks/"+blockId;
-    options={...options,method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({token:context.token,offset})};
+    options={...options,method:"POST",headers:{"Content-Type":"application/json",...await previewSessionHeaders()},body:JSON.stringify({token:context.token,offset})};
   } else {
     const slug=context.kind==="landing" ? "landing" : context.kind==="collection" && typeof context.slug==="string" &&
       /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(context.slug) && context.slug.length<=160 ? context.slug : null;
     if(!slug) return fail(400);
     const endpoint=context.kind==="landing" ? "/collections/public/landing-look/"+blockId : "/collections/public/"+slug+"/looks/"+blockId;
+    options={...options,headers:await previewSessionHeaders()};
     path=endpoint+"?"+new URLSearchParams({offset:String(offset),revision:String(revision)});
   }
   try {

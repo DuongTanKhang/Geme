@@ -25,7 +25,7 @@
     "blog:migrate-images": "tsx scripts/migrate-blog-images.ts",
     "media:migrate-r2": "tsx scripts/migrate-media-assets-to-r2.ts",
     "data:backfill-first-published": "tsx scripts/backfill-first-published.ts",
-    "test:security": "tsx --test src/security/*.spec.ts"
+    "test:security": "tsx --test src/security/*.spec.ts src/private-preview/private-preview.spec.ts"
   },
   "dependencies": {
     "@nestjs/common": "^11.1.0",

@@ -1,6 +1,7 @@
 import { BadRequestException, Controller, Get, Header, Query } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { CatalogReadService } from "./catalog-read.service.js";
+import { readVisibility } from "../private-preview/preview-features.js";
 import { CUSTOMER_POLICY_DEFAULTS } from "./policy-defaults.js";
 
 @Controller("sitemap")
@@ -13,7 +14,7 @@ export class SitemapController {
     const [products, blog, collections, policies] = await Promise.all([
       this.db.product.count({ where: { status: "ACTIVE", AND: [visibility] } }),
       this.db.blogPost.count({ where: { status: "PUBLISHED" } }),
-      this.db.collection.count({ where: { status: "PUBLISHED", publishedVersion: { not: null }, publishedAt: { not: null } } }),
+      (await readVisibility(this.db, "collections")) !== "public" ? Promise.resolve(0) : this.db.collection.count({ where: { status: "PUBLISHED", publishedVersion: { not: null }, publishedAt: { not: null } } }),
       this.db.siteSetting.findUnique({ where: { key: "customerPolicies" }, select: { value: true } }),
     ]);
     const stored = Array.isArray(policies?.value) ? policies.value as Array<Record<string, unknown>> : [];
@@ -25,10 +26,11 @@ export class SitemapController {
   }
 
   @Get("collections") @Header("Cache-Control", "no-store")
-  collections(@Query("offset") offset = "0", @Query("limit") limit = "500") {
+  async collections(@Query("offset") offset = "0", @Query("limit") limit = "500") {
     if (!/^\d+$/.test(offset) || !/^\d+$/.test(limit)) throw new BadRequestException();
     const skip = Number(offset), take = Number(limit);
     if (!Number.isSafeInteger(skip) || skip < 0 || take < 1 || take > 500) throw new BadRequestException();
+    if (await readVisibility(this.db, "collections") !== "public") return [];
     return this.db.collection.findMany({
       where: { status: "PUBLISHED", publishedVersion: { not: null }, publishedAt: { not: null } },
       select: { slug: true, publishedAt: true }, orderBy: [{ slug: "asc" }, { id: "asc" }], skip, take,

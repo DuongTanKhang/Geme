@@ -5,11 +5,16 @@ import { SiteFooter } from "../components/site-footer";
 import { CollectionRenderer } from "../components/collection-renderer";
 import { collectionView } from "../lib/collections-api";
 import { getStorePromotions } from "../lib/store-api";
+import { previewSessionHeaders } from "../lib/private-preview";
+import { collectionVisibility } from "../lib/collection-visibility";
 import { absoluteSiteUrl } from "../lib/seo";
 export const dynamic = "force-dynamic";
-export const metadata: Metadata = { title: "Collections", description: "Khám phá các bộ sưu tập được tuyển chọn tại GEME.", alternates: { canonical: absoluteSiteUrl("/collections") } };
+export async function generateMetadata(): Promise<Metadata> {
+  if (await collectionVisibility() !== "public") return { title:"Collections — Xem riêng", robots:{index:false,follow:false} };
+  return { title: "Collections", description: "Khám phá các bộ sưu tập được tuyển chọn tại GEME.", alternates: { canonical: absoluteSiteUrl("/collections") } };
+}
 export default async function CollectionsPage() {
-  const [view,{promotions}]=await Promise.all([collectionView("/landing"),getStorePromotions()]);
+  const [view,{promotions},mode]=await Promise.all([collectionView("/landing",await previewSessionHeaders()),getStorePromotions(),collectionVisibility()]);
   if (!view) notFound();
-  return <><SiteHeader activePage="collections"/><CollectionRenderer view={view} promotions={promotions} lookContext={{kind:"landing"}}/><SiteFooter/></>;
+  return <><SiteHeader activePage="collections"/>{mode==="private" && <form action="/api/private-preview/revoke" method="post" className="private-preview-notice"><span>Chế độ xem trước riêng tư</span><button type="submit">Tắt xem trước</button></form>}<CollectionRenderer view={{...view,privateMode:mode==="private"}} promotions={promotions} lookContext={{kind:"landing"}}/><SiteFooter/></>;
 }

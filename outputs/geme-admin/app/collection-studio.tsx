@@ -1,4 +1,5 @@
 "use client";
+import { CollectionVisibilityControls } from "./collection-visibility-controls";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { blockTypes, createBlock, emptyDocument, slugifyCollection, validateDocument, validatePublish, type CollectionDocument, type LayoutBlock, type BlockType, type Rules } from "./collection-contract";
 import { BlockInspector, blockLabels } from "./collection-block-editor";
@@ -157,6 +158,7 @@ export default function CollectionStudio({permissions,notify}:Props) {
     {error&&<p className="cs-error" role="alert">{error}</p>}
     <section className="cs-panel cs-landing"><div><h2>Trang tổng hợp Collections</h2><p>Chỉnh bố cục riêng cho trang /collections.</p></div>
       <button onClick={()=>void open("landing")} disabled={busy}>Mở trình chỉnh bố cục</button></section>
+    {can("settings.manage") && <CollectionVisibilityControls storefrontOrigin={origin()}/>}
     <section className="cs-panel"><div className="cs-list-filters"><input type="search" placeholder="Tìm tên bộ sưu tập…" value={search} onChange={e=>setSearch(e.target.value)}/>
       <select value={filter} onChange={e=>{setFilter(e.target.value);setPage(1);}}><option value="">Tất cả trạng thái</option><option value="DRAFT">Bản nháp</option><option value="PUBLISHED">Đã đăng</option><option value="HIDDEN">Đã ẩn</option></select></div>
       <div className="cs-table"><div className="cs-table-head"><span>Bộ sưu tập</span><span>Sản phẩm đã chọn</span><span>Trạng thái</span><span>Thao tác</span></div>

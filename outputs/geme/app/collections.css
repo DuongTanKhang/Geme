@@ -206,3 +206,6 @@
 @media(max-width:767px) {
   .collection-feature-shelf-heading { gap:8px; }
 }
+
+.private-preview-notice {display:flex;justify-content:center;align-items:center;gap:16px; flex-wrap:wrap;padding:10px 16px;background:#e4ece5;color:#123f36;font-size:13px;}
+.private-preview-notice button {border:1px solid currentColor;background:transparent;color:inherit;padding:6px 10px;cursor:pointer;}

@@ -249,6 +249,7 @@ model AdminUser {
   lastLoginAt  DateTime?  @map("last_login_at") @db.Timestamptz(3)
   createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt    DateTime   @updatedAt @map("updated_at") @db.Timestamptz(3)
+  storefrontPreviewGrants StorefrontPreviewGrant[]
   blogPosts    BlogPost[]
   auditLogs    AuditLog[]
   notificationReads AdminNotificationRead[]
@@ -2085,4 +2086,17 @@ model GoogleAdsReportRun {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   @@index([reportId, createdAt])
   @@map("google_ads_report_runs")
+}
+
+model StorefrontPreviewGrant {
+  tokenHash   String   @id @map("token_hash") @db.VarChar(64)
+  adminId     String   @map("admin_id") @db.Uuid
+  authVersion Int      @map("auth_version")
+  feature     String   @db.VarChar(80)
+  kind        String   @db.VarChar(16)
+  expiresAt   DateTime @map("expires_at") @db.Timestamptz(3)
+  admin AdminUser @relation(fields: [adminId], references: [id], onDelete: Cascade)
+  @@index([expiresAt])
+  @@index([adminId])
+  @@map("storefront_preview_grants")
 }

@@ -9,7 +9,8 @@ test("manifest counts public resources and respects saved policy publication", a
   const count = (n: number) => async (query: unknown) => { seen.push(query); return n; };
   const db = {
     product: { count: count(42) }, blogPost: { count: count(3) }, collection: { count: count(2) },
-    siteSetting: { findUnique: async () => ({ value: [{ slug: "mua-hang", status: "DRAFT" }, { slug: "doi-tra", status: "PUBLISHED" }] }) },
+    siteSetting: { findUnique: async ({where}:{where:{key:string}}) => where.key === "customerPolicies"
+      ? { value: [{ slug: "mua-hang", status: "DRAFT" }, { slug: "doi-tra", status: "PUBLISHED" }] } : null },
   };
   const controller = new SitemapController(db as never, { storefrontProductVisibilityWhere: async () => visibility } as never);
   const result = await controller.manifest();
@@ -24,13 +25,13 @@ test("manifest counts public resources and respects saved policy publication", a
 
 test("collection pages select published data only and reject invalid pagination", async () => {
   let query: unknown;
-  const db = { collection: { findMany: (q: unknown) => { query = q; return []; } } };
+  const db = { siteSetting: { findUnique: async () => null }, collection: { findMany: (q: unknown) => { query = q; return []; } } };
   const controller = new SitemapController(db as never, {} as never);
   await controller.collections("500", "100");
   assert.deepEqual(query, {
     where: { status: "PUBLISHED", publishedVersion: { not: null }, publishedAt: { not: null } },
     select: { slug: true, publishedAt: true }, orderBy: [{ slug: "asc" }, { id: "asc" }], skip: 500, take: 100,
   });
-  assert.throws(() => controller.collections("-1", "500"));
-  assert.throws(() => controller.collections("0", "501"));
+  await assert.rejects(() => controller.collections("-1", "500"));
+  await assert.rejects(() => controller.collections("0", "501"));
 });

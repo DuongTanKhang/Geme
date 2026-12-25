@@ -36,6 +36,9 @@ services:
         NEXT_PUBLIC_OPENAI_ADS_PIXEL_ID: ${NEXT_PUBLIC_OPENAI_ADS_PIXEL_ID:-}
     restart: unless-stopped
     environment:
+      GEME_PRIVATE_PREVIEW_FEATURES: ${GEME_PRIVATE_PREVIEW_FEATURES:-}
+      GEME_PRIVATE_PREVIEW_ADMIN_ORIGINS: ${GEME_PRIVATE_PREVIEW_ADMIN_ORIGINS:-}
+      GEME_PRIVATE_PREVIEW_STOREFRONT_ORIGIN: ${GEME_PRIVATE_PREVIEW_STOREFRONT_ORIGIN:-https://geme.vn}
       NODE_ENV: production
       CSP_CONNECT_ORIGINS: ${CSP_CONNECT_ORIGINS:-}
       GEME_API_BASE_URL: http://api:4000/api/v1
@@ -76,6 +79,7 @@ services:
         NEXT_PUBLIC_API_BASE_URL: https://gemedashboard.geme.vn/api/v1
         GEME_API_BASE_URL: http://api:4000/api/v1
         MEDIA_PUBLIC_BASE_URL: ${MEDIA_PUBLIC_BASE_URL:?Set MEDIA_PUBLIC_BASE_URL in production .env}
+        NEXT_PUBLIC_GEME_STOREFRONT_URL: https://geme.vn
         GEME_STOREFRONT_ASSETS_URL: http://storefront:3000
     restart: unless-stopped
     environment:
@@ -108,6 +112,8 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     environment:
+      GEME_PRIVATE_PREVIEW_FEATURES: ${GEME_PRIVATE_PREVIEW_FEATURES:-}
+      GEME_PRIVATE_PREVIEW_OWNER_IDS: ${GEME_PRIVATE_PREVIEW_OWNER_IDS:-}
       NODE_ENV: production
       PORT: "4000"
       TRUST_PROXY_HOPS: "1"

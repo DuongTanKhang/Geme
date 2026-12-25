@@ -53,6 +53,10 @@ async function login(request: NextRequest) {
 
 async function logout(request: NextRequest) {
   if (!hasSameOrigin(request)) return jsonError("Yêu cầu không hợp lệ.", 403);
+  const token = request.cookies.get(ADMIN_COOKIE)?.value;
+  if (token) {
+    try { await fetch(apiBaseUrl()+"/admin/private-preview/revoke",{method:"POST",headers:{Authorization:"Bearer "+token},cache:"no-store",signal:AbortSignal.timeout(3000)}); } catch { /* Session expires and can be revoked in Admin. */ }
+  }
   const response = NextResponse.json({ loggedOut: true }, { headers: { "Cache-Control": "no-store" } });
   response.cookies.set(ADMIN_COOKIE, "", {
     httpOnly: true,

@@ -1,7 +1,8 @@
-import { Body, Controller, Delete, Get, Header, Param, Post, Put, Query, Req, UseGuards, applyDecorators } from "@nestjs/common";
+import { Body, Controller, Delete, Get, Header, Headers, Param, Post, Put, Query, Req, UseGuards, applyDecorators } from "@nestjs/common";
 import { AdminAuthGuard } from "../admin-auth/admin-auth.guard.js";
 import { RequireAdminPermissions, type AdminPermission } from "../admin-auth/admin-permissions.js";
 import type { AdminIdentity } from "../admin-auth/admin-auth.service.js";
+import { PrivatePreviewService } from "../private-preview/private-preview.service.js";
 import { CollectionsService } from "./collections.service.js";
 
 const admin = (...permissions: AdminPermission[]) => applyDecorators(UseGuards(AdminAuthGuard), RequireAdminPermissions(...permissions), Header("Cache-Control","private, no-store"));
@@ -10,7 +11,13 @@ type Mutation = { document?: unknown; version?: unknown; revision?: unknown; sco
 
 @Controller()
 export class CollectionsController {
-  constructor(private readonly service: CollectionsService) {}
+  constructor(private readonly service: CollectionsService, private readonly gate: PrivatePreviewService) {}
+  @Get("admin/collections/visibility") @admin("settings.manage")
+  async visibility() { return { mode: await this.gate.visibility("collections") }; }
+  @Put("admin/collections/visibility") @admin("settings.manage")
+  setVisibility(@Body() b: {mode?:unknown}, @Req() r: Request) {
+    return this.gate.setVisibility("collections", b?.mode, r.adminIdentity);
+  }
   @Get("admin/collections") @admin("collections.read")
   list(@Query() q: Record<string,string>) { return this.service.list(q); }
   @Post("admin/collections") @admin("collections.write","collections.manage-layout","catalog.read")
@@ -43,28 +50,38 @@ export class CollectionsController {
   revisions(@Param("id") id: string) { return this.service.revisions(id); }
   @Post("admin/collections/:id/restore") @admin("collections.write","collections.manage-layout")
   restore(@Param("id") id: string, @Body() b: Mutation, @Req() r: Request) { return this.service.restore(id,b.revision,b.version,r.adminIdentity); }
-  @Get("collections/public/menu-status") @Header("Cache-Control","no-store")
-  menu() { return this.service.publicMenu(); }
-  @Get("collections/public/landing") @Header("Cache-Control","no-store")
-  publicLanding() { return this.service.publicLanding(); }
-  @Get("collections/public/landing-look/:blockId") @Header("Cache-Control","no-store")
-  landingLook(@Param("blockId") id:string, @Query("revision") revision:string, @Query("offset") offset:string) {
+  @Get("collections/public/visibility") @Header("Cache-Control","private, no-store")
+  async publicVisibility() { return { mode: await this.gate.visibility("collections") }; }
+  @Get("collections/public/menu-status") @Header("Cache-Control","private, no-store")
+  async menu(@Headers("x-geme-preview-session") token?: string) {
+    return await this.gate.hasAccess("collections", token) ? this.service.publicMenu() : { available: false };
+  }
+  @Get("collections/public/landing") @Header("Cache-Control","private, no-store")
+  async publicLanding(@Headers("x-geme-preview-session") token?: string) { await this.gate.requireAccess("collections", token); return this.service.publicLanding(); }
+  @Get("collections/public/landing-look/:blockId") @Header("Cache-Control","private, no-store")
+  async landingLook(@Headers("x-geme-preview-session") token: string | undefined, @Param("blockId") id:string, @Query("revision") revision:string, @Query("offset") offset:string) {
+    await this.gate.requireAccess("collections", token);
     return this.service.publicLookPage(null,id,revision,offset);
   }
-  @Get("collections/public/:slug/looks/:blockId") @Header("Cache-Control","no-store")
-  detailLook(@Param("slug") slug:string, @Param("blockId") id:string, @Query("revision") revision:string, @Query("offset") offset:string) {
+  @Get("collections/public/:slug/looks/:blockId") @Header("Cache-Control","private, no-store")
+  async detailLook(@Headers("x-geme-preview-session") token: string | undefined, @Param("slug") slug:string, @Param("blockId") id:string, @Query("revision") revision:string, @Query("offset") offset:string) {
+    await this.gate.requireAccess("collections", token);
     return this.service.publicLookPage(slug,id,revision,offset);
   }
   @Post("collections/public/preview/looks/:blockId") @Header("Cache-Control","private, no-store") @Header("X-Robots-Tag","noindex, nofollow")
-  previewLook(@Param("blockId") id:string, @Body() body:{token?:unknown;offset?:unknown}) {
+  async previewLook(@Headers("x-geme-preview-session") session:string | undefined, @Param("blockId") id:string, @Body() body:{token?:unknown;offset?:unknown}) {
+    await this.gate.requireAccess("collections", session);
     return this.service.previewLookPage(body.token,id,body.offset);
   }
   @Get("collections/public/preview/:token") @Header("Cache-Control","private, no-store") @Header("X-Robots-Tag","noindex, nofollow")
-  previewRead(@Param("token") token: string) { return this.service.previewRead(token); }
-  @Get("collections/public") @Header("Cache-Control","no-store")
-  listPublic(@Query("page") page?: string) { return this.service.publicList(page); }
-  @Get("collections/public/:slug/products") @Header("Cache-Control","no-store")
-  products(@Param("slug") slug: string, @Query("page") page?: string, @Query("sort") sort?: string) { return this.service.publicProducts(slug,page,sort); }
-  @Get("collections/public/:slug") @Header("Cache-Control","no-store")
-  detail(@Param("slug") slug: string, @Query("page") page?: string, @Query("sort") sort?: string, @Query("kind") kind?: string, @Query("category") category?: string) { return this.service.publicDetail(slug,page,sort,kind,category); }
+  async previewRead(@Headers("x-geme-preview-session") session:string | undefined, @Param("token") token: string) {
+    await this.gate.requireAccess("collections", session);
+    return this.service.previewRead(token);
+  }
+  @Get("collections/public") @Header("Cache-Control","private, no-store")
+  async listPublic(@Query("page") page?: string, @Headers("x-geme-preview-session") token?: string) { await this.gate.requireAccess("collections", token); return this.service.publicList(page); }
+  @Get("collections/public/:slug/products") @Header("Cache-Control","private, no-store")
+  async products(@Headers("x-geme-preview-session") token: string | undefined, @Param("slug") slug: string, @Query("page") page?: string, @Query("sort") sort?: string) { await this.gate.requireAccess("collections", token); return this.service.publicProducts(slug,page,sort); }
+  @Get("collections/public/:slug") @Header("Cache-Control","private, no-store")
+  async detail(@Headers("x-geme-preview-session") token: string | undefined, @Param("slug") slug: string, @Query("page") page?: string, @Query("sort") sort?: string, @Query("kind") kind?: string, @Query("category") category?: string) { await this.gate.requireAccess("collections", token); return this.service.publicDetail(slug,page,sort,kind,category); }
 }
