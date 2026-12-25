@@ -77,7 +77,15 @@ export const safeMediaUrl = (s: unknown): s is string => {
   if (/^\/(?!\/)/.test(s)) return true;
   try { const u = new URL(s); return u.protocol === "https:" && !u.username && !u.password; } catch { return false; }
 };
-export const safeInternal = (s: unknown): s is string => typeof s === "string" && /^\/(?!\/)[a-zA-Z0-9/_?=&%.-]*$/.test(s) && !s.includes("..");
+export const safeInternal = (s: unknown): s is string => {
+  if (typeof s !== "string" || s.length > 2048 || !/^\/(?!\/)[a-zA-Z0-9/_?=&%.-]*$/.test(s)) return false;
+  let decoded=s;
+  try { for(let i=0;i<3;i++){const next=decodeURIComponent(decoded);if(next===decoded)break;decoded=next;} } catch { return false; }
+  if (/[^a-zA-Z0-9/_?=&%.-]/.test(decoded) || decoded.includes("..") || decoded.includes("//") || /%[0-9a-f]{2}/i.test(decoded)) return false;
+  const [path,query=""]=decoded.split("?");
+  if (/(^|\/)(admin|dashboard|api|redirect|redirector|out|go)(\/|$)/i.test(path)) return false;
+  return !/(^|&)(url|redirect|redirect_uri|redirect_url|return|returnurl|next|dest|destination|to)=/i.test(query);
+};
 export const uuid = (s: unknown): s is string => typeof s === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(s);
 const object = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const keys = (v: Record<string,unknown>, allowed: readonly string[]) => Object.keys(v).every(k=>allowed.includes(k));
@@ -88,7 +96,7 @@ const integer = (v: unknown, min: number, max: number) => Number.isInteger(v) &&
 const spacing = ["none","xs","sm","md","lg","xl"];
 const media = (v: unknown) => object(v) && keys(v,["desktopUrl","mobileUrl","alt","fit","focusX","focusY","aspect","mobileAspect"]) && safeMediaUrl(v.desktopUrl) && (!v.mobileUrl || safeMediaUrl(v.mobileUrl)) && str(v.alt,300) && one(v.fit,["cover","contain"]) && integer(v.focusX,0,100) && integer(v.focusY,0,100) && one(v.aspect,["wide","landscape","square","portrait"]) && (!v.mobileAspect || one(v.mobileAspect,["wide","landscape","square","portrait"]));
 const target = (v: unknown) => object(v) && (v.kind === "internal" ? keys(v,["kind","href"]) && safeInternal(v.href) : keys(v,["kind","id"]) && one(v.kind,["collection","product"]) && uuid(v.id));
-const cta = (v: unknown) => object(v) && keys(v,["label","target"]) && str(v.label,100) && target(v.target);
+const cta = (v: unknown) => object(v) && keys(v,["label","target"]) && typeof v.label === "string" && v.label.trim().length > 0 && v.label.trim().length <= 100 && target(v.target);
 const source = (v: unknown, max = 24) => object(v) && (v.mode === "manual" ? keys(v,["mode","productIds"]) && ids(v.productIds,max) : keys(v,v.mode==="collection"?["mode","collectionId","sort","limit"]:["mode","sort","limit"]) && one(v.mode,["collection","current-collection"]) && (v.mode !== "collection" || uuid(v.collectionId)) && one(v.sort,["curated","newest","price-asc","price-desc"]) && integer(v.limit,1,max));
 const rotation = (v: unknown, max: 4 | 6) => object(v) && keys(v,["visibleCount","autoplay","intervalSec","transition","allProducts"]) &&
   integer(v.visibleCount,1,max) && typeof v.autoplay === "boolean" && one(v.intervalSec,[5,7,10,15]) &&

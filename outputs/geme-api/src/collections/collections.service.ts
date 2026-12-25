@@ -14,7 +14,9 @@ const requireId = (id: string) => { if (!uuid(id)) throw new NotFoundException("
 const check = (value: unknown, landing = false) => {
   const error = validateDocument(value, landing);
   if (error) throw new BadRequestException(error);
-  return doc(value);
+  const document=structuredClone(doc(value));
+  for(const block of document.layout.blocks) if("cta" in block.config && block.config.cta) block.config.cta.label=block.config.cta.label.trim();
+  return document;
 };
 const version = (v: unknown) => {
   if (!Number.isSafeInteger(v) || Number(v) < 1) throw new BadRequestException("Thiếu phiên bản bản nháp.");
@@ -50,7 +52,6 @@ export class CollectionsService {
       if ("collectionIds" in c) c.collectionIds.forEach(id => collectionIds.add(id));
       if ("productId" in c && c.productId) productIds.add(c.productId);
       if ("hotspots" in c) c.hotspots.forEach(h => productIds.add(h.productId));
-      if ("cta" in c) target(c.cta?.target);
       if ("items" in c) c.items.forEach(i => target(i.target));
     }
     const [products, collections] = await Promise.all([
@@ -58,6 +59,32 @@ export class CollectionsService {
       tx.collection.count({ where: { id: { in: [...collectionIds] } } }),
     ]);
     if (products !== productIds.size || collections !== collectionIds.size) throw new BadRequestException("Có sản phẩm hoặc bộ sưu tập tham chiếu không còn tồn tại.");
+  }
+  private async validateCtaTargets(tx: Tx, document: CollectionDocument, publishingId?: string) {
+    const targets=document.layout.blocks.filter(b=>b.enabled && (b.type!=="collection-feature" || b.config.showBanner))
+      .flatMap(b=>"cta" in b.config && b.config.cta ? [b.config.cta.target] : []);
+    const collectionIds=[...new Set(targets.flatMap(t=>t.kind==="collection" && t.id!==publishingId ? [t.id] : []))];
+    const productIds=[...new Set(targets.flatMap(t=>t.kind==="product" ? [t.id] : []))];
+    const [collections, products]=await Promise.all([
+      tx.collection.findMany({where:{id:{in:collectionIds},status:"PUBLISHED"},select:{id:true,publishedVersion:true,revisions:{orderBy:{version:"desc"},take:1,select:{version:true}}}}),
+      tx.product.findMany({where:{id:{in:productIds},status:"ACTIVE",AND:productIds.length ? [await this.catalog.storefrontProductVisibilityWhere()] : []},select:{id:true}})
+    ]);
+    if(collections.filter(r=>r.publishedVersion && r.revisions[0]?.version===r.publishedVersion).length!==collectionIds.length)
+      throw new BadRequestException("Bộ sưu tập đích chưa được đăng hoặc đang ẩn nên nút chưa thể hiển thị trên Storefront.");
+    if(products.length!==productIds.length) throw new BadRequestException("Sản phẩm đích không còn hiển thị trên Storefront. Hãy chọn sản phẩm khác.");
+  }
+  private async validateNewCtaReferences(tx: Tx, document: CollectionDocument, previous?: CollectionDocument) {
+    const targets=(d?:CollectionDocument)=>d?.layout.blocks.flatMap(b=>
+      "cta" in b.config && b.config.cta ? [b.config.cta.target] : []) || [];
+    const key=(t:Target)=>t.kind==="internal" ? "" : t.kind+":"+t.id;
+    const existing=new Set(targets(previous).map(key));
+    const added=targets(document).filter(t=>t.kind!=="internal" && !existing.has(key(t)));
+    const p=[...new Set(added.flatMap(t=>t.kind==="product"?[t.id]:[]))];
+    const c=[...new Set(added.flatMap(t=>t.kind==="collection"?[t.id]:[]))];
+    const [products,collections]=await Promise.all([
+      tx.product.count({where:{id:{in:p}}}),tx.collection.count({where:{id:{in:c}}})
+    ]);
+    if(products!==p.length || collections!==c.length) throw new BadRequestException("Đích nút liên kết không tồn tại. Hãy chọn đích khác.");
   }
   async list(q: Record<string, string | undefined>) {
     const page = Math.max(1, Math.min(100000, Number(q.page) || 1) | 0);
@@ -83,6 +110,7 @@ export class CollectionsService {
       return await this.db.$transaction(async tx => {
         const row = await tx.collection.create({ data: { slug: d.slug, draft: json(d) } });
         await this.references(tx, d);
+        await this.validateNewCtaReferences(tx,d);
         if (d.membership.productIds.length) await tx.collectionProduct.createMany({ data: d.membership.productIds.map((productId, sortOrder) => ({ collectionId: row.id, productId, sortOrder })) });
         await this.audit(tx, actor, "COLLECTION_CREATED", row.id);
         return row;
@@ -99,6 +127,7 @@ export class CollectionsService {
         const changed = await tx.collection.updateMany({ where: { id, draftVersion: v }, data: { slug: d.slug, draft: json(d), draftVersion: { increment: 1 } } });
         if (!changed.count) throw conflict();
         await this.references(tx, d);
+        await this.validateNewCtaReferences(tx,d,doc(current.draft));
         await tx.collectionProduct.deleteMany({ where: { collectionId: id } });
         if (d.membership.productIds.length) await tx.collectionProduct.createMany({ data: d.membership.productIds.map((productId, sortOrder) => ({ collectionId: id, productId, sortOrder })) });
         await this.audit(tx, actor, "COLLECTION_DRAFT_SAVED", id);
@@ -112,7 +141,7 @@ export class CollectionsService {
       const row = await tx.collection.findUnique({ where: { id } });
       if (!row) throw new NotFoundException();
       if (row.draftVersion !== v) throw conflict();
-      const d = check(row.draft); const error=validatePublish(d); if(error) throw new BadRequestException(error); await this.references(tx, d);
+      const d = check(row.draft); const error=validatePublish(d); if(error) throw new BadRequestException(error); await this.references(tx, d); await this.validateCtaTargets(tx,d,id);
       const next = (row.publishedVersion || 0) + 1;
       const changed = await tx.collection.updateMany({ where: { id, draftVersion: v }, data: { status: "PUBLISHED", publishedVersion: next, publishedAt: new Date(), draftVersion: { increment: 1 } } });
       if (!changed.count) throw conflict();
@@ -149,7 +178,9 @@ export class CollectionsService {
   async saveLanding(value: unknown, expected: unknown, actor: AdminIdentity) {
     const d = check(value, true); const v = version(expected);
     return this.db.$transaction(async tx => {
+      const current=await tx.collectionLanding.findUniqueOrThrow({where:{key:"collections"}});
       await this.references(tx, d);
+      await this.validateNewCtaReferences(tx,d,doc(current.draft));
       const changed = await tx.collectionLanding.updateMany({ where: { key: "collections", draftVersion: v }, data: { draft: json(d), draftVersion: { increment: 1 } } });
       if (!changed.count) throw conflict();
       await this.audit(tx, actor, "COLLECTION_LANDING_SAVED", "collections");
@@ -161,7 +192,7 @@ export class CollectionsService {
     return this.db.$transaction(async tx => {
       const row = await tx.collectionLanding.findUniqueOrThrow({ where: { key: "collections" } });
       if (row.draftVersion !== v) throw conflict();
-      const d = check(row.draft, true); const error=validatePublish(d,true); if(error) throw new BadRequestException(error); await this.references(tx, d);
+      const d = check(row.draft, true); const error=validatePublish(d,true); if(error) throw new BadRequestException(error); await this.references(tx, d); await this.validateCtaTargets(tx,d);
       const next = (row.publishedVersion || 0) + 1;
       const changed = await tx.collectionLanding.updateMany({ where: { key: "collections", draftVersion: v }, data: { publishedVersion: next, draftVersion: { increment: 1 } } });
       if (!changed.count) throw conflict();
@@ -200,9 +231,14 @@ export class CollectionsService {
     if (!p || !c) throw new BadRequestException("Danh sách tham chiếu không hợp lệ.");
     const [ps,cs] = await Promise.all([
       this.db.product.findMany({ where:{id:{in:p}}, select:{id:true,name:true,sku:true,price:true,stock:true,status:true,images:{take:1,orderBy:{sortOrder:"asc"},select:{url:true}}} }),
-      this.db.collection.findMany({ where:{id:{in:c}}, select:{id:true,slug:true,draft:true,status:true} }),
+      this.db.collection.findMany({ where:{id:{in:c}}, select:{id:true,slug:true,draft:true,status:true,publishedVersion:true,revisions:{orderBy:{version:"desc"},take:1,select:{version:true}}} }),
     ]);
-    return {products:ps,collections:cs.map(r=>({id:r.id,slug:r.slug,name:doc(r.draft).name,status:r.status}))};
+    const visible= p.length ? await this.db.product.findMany({where:{id:{in:p},status:"ACTIVE",AND:[await this.catalog.storefrontProductVisibilityWhere()]},select:{id:true}}) : [];
+    const visibleIds=new Set(visible.map(r=>r.id));
+    return {products:ps.map(r=>({...r,storefrontVisible:visibleIds.has(r.id)})),collections:cs.map(r=>({
+      id:r.id,slug:r.slug,name:doc(r.draft).name,status:r.status,
+      storefrontVisible:r.status==="PUBLISHED" && Boolean(r.publishedVersion) && r.revisions[0]?.version===r.publishedVersion
+    }))};
   }
   private async published(id?: string, slug?: string) {
     const row = await this.db.collection.findFirst({ where: { ...(id ? { id } : {}), ...(slug ? { slug } : {}), status: "PUBLISHED" }, select: { id: true, slug: true, publishedVersion: true, revisions: { orderBy: { version: "desc" }, take: 1 } } });
@@ -445,6 +481,16 @@ export class CollectionsService {
     }));
     const products = await this.catalog.publicListingsByIds([...needed]);
     const productsById = Object.fromEntries(products.map(p=>[p.id,p]));
-    return { schemaVersion: 1, revision, scope, preview, document: { ...d, membership: { mode: "manual", productIds: [], rules: {} } }, collectionsById: Object.fromEntries(byCollection), productsById, blockProducts, blockPages, lookPools };
+    // A formerly published target can later be hidden or deleted. Never expose its
+    // identifier in a public document; retain it in authorized previews for repair.
+    const publicBlocks=preview ? d.layout.blocks : d.layout.blocks.map(b=>{
+      if(!("cta" in b.config) || !b.config.cta) return b;
+      const t=b.config.cta.target;
+      if(t.kind==="internal" || (t.kind==="collection" ? byCollection.has(t.id) : Boolean(productsById[t.id]))) return b;
+      const copy=structuredClone(b);
+      if("cta" in copy.config) delete copy.config.cta;
+      return copy;
+    });
+    return { schemaVersion: 1, revision, scope, preview, document: { ...d, layout:{...d.layout,blocks:publicBlocks}, membership: { mode: "manual", productIds: [], rules: {} } }, collectionsById: Object.fromEntries(byCollection), productsById, blockProducts, blockPages, lookPools };
   }
 }

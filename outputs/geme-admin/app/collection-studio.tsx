@@ -2,7 +2,7 @@
 import { CollectionVisibilityControls } from "./collection-visibility-controls";
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { blockTypes, createBlock, emptyDocument, slugifyCollection, validateDocument, validatePublish, type CollectionDocument, type LayoutBlock, type BlockType, type Rules } from "./collection-contract";
-import { BlockInspector, blockLabels } from "./collection-block-editor";
+import { BlockInspector, blockLabels, incompleteCta, type CtaDraft } from "./collection-block-editor";
 import { ReferencePicker } from "./collection-picker";
 import { catalogRequest, studioRequest } from "./collection-studio-api";
 import "./collection-studio.css";
@@ -68,6 +68,7 @@ export default function CollectionStudio({permissions,notify}:Props) {
   const [document,setDocument]=useState<CollectionDocument>(emptyDocument),[baseline,setBaseline]=useState("");
   const [tab,setTab]=useState<"info"|"products"|"layout"|"seo">("info"),[selected,setSelected]=useState<string|null>(null);
   const [library,setLibrary]=useState(false),[revisions,setRevisions]=useState<Revision[]|null>(null);
+  const [ctaDrafts,setCtaDrafts]=useState<Record<string,CtaDraft>>({});
   const [busy,setBusy]=useState(false),[error,setError]=useState(""),[loading,setLoading]=useState(false);
   const [preview,setPreview]=useState(""),[previewError,setPreviewError]=useState(""),[device,setDevice]=useState<"desktop"|"mobile">("desktop");
   const drag=useRef<string|null>(null);
@@ -93,7 +94,7 @@ export default function CollectionStudio({permissions,notify}:Props) {
       const r=kind==="landing"?await studioRequest<Row>("/landing"):target?await studioRequest<Row>("/"+target.id):null;
       let d=r?structuredClone(r.draft):initialCollection();
       if(duplicate){d={...d,name:d.name+" (bản sao)",slug:(d.slug+"-copy").slice(0,160)};}
-      setRow(duplicate?null:r);setScope(duplicate?"new":kind);setDocument(d);setBaseline(duplicate||kind==="new"?"":JSON.stringify(d));
+      setCtaDrafts({});setRow(duplicate?null:r);setScope(duplicate?"new":kind);setDocument(d);setBaseline(duplicate||kind==="new"?"":JSON.stringify(d));
       setTab(kind==="landing"?"layout":"info");setSelected(d.layout.blocks[0]?.id || null);setScreen("edit");setPreview("");setPreviewError("");
     }catch(e){setError(e instanceof Error?e.message:"Không mở được bộ sưu tập.");}finally{setBusy(false);}
   };
@@ -138,6 +139,7 @@ export default function CollectionStudio({permissions,notify}:Props) {
   const saveClick=()=>void run(async()=>{if(await save())notify("Đã lưu bản nháp.");});
   const publish=()=>void run(async()=>{
     if(dirty){setError("Hãy lưu bản nháp trước khi đăng.");return;}
+    if(document.layout.blocks.some(b=>b.enabled && (b.type!=="collection-feature" || b.config.showBanner) && incompleteCta(ctaDrafts[b.id]))){setError("Hãy hoàn tất hoặc tắt nút liên kết trước khi đăng.");return;}
     const invalid=validatePublish(document,scope==="landing");if(invalid){setError(invalid);return;}
     if(!row || !window.confirm("Đăng phiên bản bản nháp hiện tại lên website?"))return;
     const r=await studioRequest<Row>((scope==="landing"?"/landing":"/"+row.id)+"/publish","POST",{version:row.draftVersion});
@@ -147,7 +149,7 @@ export default function CollectionStudio({permissions,notify}:Props) {
   const restore=(v:number)=>void run(async()=>{
     if(!row || !window.confirm("Khôi phục phiên bản này thành bản nháp mới?"))return;
     const r=await studioRequest<Row>((scope==="landing"?"/landing":"/"+row.id)+"/restore","POST",{version:row.draftVersion,revision:v});
-    setRow(r);setDocument(r.draft);setBaseline(JSON.stringify(r.draft));setRevisions(null);notify("Đã khôi phục vào bản nháp.");
+    setCtaDrafts({});setRow(r);setDocument(r.draft);setBaseline(JSON.stringify(r.draft));setRevisions(null);notify("Đã khôi phục vào bản nháp.");
   });
   const hide=()=>void run(async()=>{if(!row||dirty||!window.confirm("Ẩn bộ sưu tập khỏi website?"))return;const r=await studioRequest<Row>("/"+row.id+"/hide","POST",{version:row.draftVersion});setRow(r);notify("Đã ẩn bộ sưu tập.");});
   const remove=(r:Row)=>void run(async()=>{if(!window.confirm("Xóa bộ sưu tập và lịch sử? Sản phẩm gốc vẫn được giữ."))return;await studioRequest("/"+r.id,"DELETE",{version:r.draftVersion});if(screen==="edit")setScreen("list");else await loadList();notify("Đã xóa bộ sưu tập.");});
@@ -225,7 +227,9 @@ export default function CollectionStudio({permissions,notify}:Props) {
         <button onClick={()=>setDevice("mobile")} className={device==="mobile"?"active":""}>Mobile</button>{preview&&<a href={preview} target="_blank" rel="noreferrer">Mở tab</a>}</div></header>
         {previewError?<p role="alert">{previewError}</p>:preview?<PreviewFrame url={preview} device={device} frame={frame} onLoad={sendSelection}/>:<p className="cs-muted">{validation || "Đang chuẩn bị xem trước…"}</p>}
       </section>
-      {selectedBlock?<BlockInspector key={selectedBlock.id} block={selectedBlock} landing={scope==="landing"} onChange={b=>setBlocks(blocks.map(x=>x.id===b.id?b:x))}
+      {selectedBlock?<BlockInspector key={selectedBlock.id} block={selectedBlock} landing={scope==="landing"} ctaDraft={ctaDrafts[selectedBlock.id]}
+        onCtaDraftChange={d=>setCtaDrafts(old=>({...old,[selectedBlock.id]:d}))}
+        onChange={b=>{if(!["collection-banner","collection-feature","image-text","video"].includes(b.type))setCtaDrafts(old=>{const next={...old};delete next[b.id];return next;});setBlocks(blocks.map(x=>x.id===b.id?b:x));}}
         onMove={moveSelected} onDelete={()=>{if(window.confirm("Xóa khối này?")){setBlocks(blocks.filter(b=>b.id!==selected));setSelected(null);}}}
         onDuplicate={()=>{if(blocks.length>=100)return;const b=structuredClone(selectedBlock);b.id=id();delete b.anchor;const next=[...blocks];next.splice(next.findIndex(x=>x.id===selected)+1,0,b);setBlocks(next);setSelected(b.id);}}/>:<aside className="cs-panel">Chọn một khối để chỉnh sửa.</aside>}
     </div>}

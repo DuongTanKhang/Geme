@@ -18,6 +18,72 @@ function isolatedDatabase() {
 }
 const enabled = process.env.RUN_POSTGRES_INTEGRATION_TESTS === "1" && isolatedDatabase();
 
+test("banner CTA snapshots resolve only storefront-visible targets", {skip:!enabled}, async()=>{
+  const db=new PrismaService();await db.$connect();
+  const service=new CollectionsService(db,new CatalogReadService(db));
+  const suffix=randomUUID();
+  const user=await db.adminUser.create({data:{email:suffix+"@example.invalid",passwordHash:"test-only",displayName:"CTA test",role:"ADMIN"}});
+  const actor={id:user.id,email:user.email,displayName:user.displayName,role:"ADMIN",correlationId:suffix} as AdminIdentity;
+  const ids:string[]=[],products:string[]=[];
+  const make=(name:string)=>{
+    const d=emptyDocument();d.name=name;d.slug=name.toLowerCase()+"-"+suffix;
+    const b=createBlock("collection-banner",randomUUID());
+    if(b.type!=="collection-banner")throw Error("Unexpected block");
+    b.config.media={desktopUrl:"/image.webp",alt:"",fit:"cover",focusX:50,focusY:50,aspect:"wide"};
+    d.layout.blocks=[b];return {d,b};
+  };
+  try {
+    const target=make("target");
+    let tr=await service.create(target.d,actor);ids.push(tr.id);
+    const p=await db.product.create({data:{sku:"CTA-"+suffix,slug:"cta-"+suffix,name:"CTA",kind:"JEWELRY",status:"ACTIVE",price:100,stock:1}});products.push(p.id);
+    const source=make("source");
+    source.b.config.cta={label:"  Khám phá  ",target:{kind:"collection",id:tr.id}};
+    let sr=await service.create(source.d,actor);ids.push(sr.id);
+    assert.equal(((sr.draft as unknown as typeof source.d).layout.blocks[0] as typeof source.b).config.cta?.label,"Khám phá");
+    const missing=make("missing");
+    missing.b.config.cta={label:"Không tồn tại",target:{kind:"collection",id:randomUUID()}};
+    await assert.rejects(()=>service.create(missing.d,actor),BadRequestException);
+    await assert.rejects(()=>service.publish(sr.id,sr.draftVersion,actor),BadRequestException);
+    const preview=await service.preview(source.d,sr.id);
+    const previewView=await service.previewRead(preview.token);
+    assert.equal(previewView.collectionsById[tr.id],undefined);
+    tr=await service.publish(tr.id,tr.draftVersion,actor);
+    sr=await service.publish(sr.id,sr.draftVersion,actor);
+    let view=await service.publicDetail(source.d.slug);
+    assert.equal(view.collectionsById[tr.id].slug,target.d.slug);
+    assert.equal((view.document.layout.blocks[0] as typeof source.b).config.cta?.label,"Khám phá");
+    tr=await service.hide(tr.id,tr.draftVersion,actor);
+    view=await service.publicDetail(source.d.slug);
+    assert.equal(view.collectionsById[tr.id],undefined);
+    assert.equal((view.document.layout.blocks[0] as typeof source.b).config.cta,undefined);
+    await assert.rejects(()=>service.publish(sr.id,sr.draftVersion,actor),BadRequestException);
+    source.b.config.cta={label:"Sản phẩm",target:{kind:"product",id:p.id}};
+    sr=await service.save(sr.id,source.d,sr.draftVersion,actor);
+    sr=await service.publish(sr.id,sr.draftVersion,actor);
+    assert.ok((await service.publicDetail(source.d.slug)).productsById[p.id]);
+    await db.product.update({where:{id:p.id},data:{status:"HIDDEN"}});
+    await assert.rejects(()=>service.publish(sr.id,sr.draftVersion,actor),BadRequestException);
+    const restored=await service.restore(sr.id,1,sr.draftVersion,actor);
+    assert.equal(((restored.draft as unknown as typeof source.d).layout.blocks[0] as typeof source.b).config.cta?.target.kind,"collection");
+    const duplicate=structuredClone(restored.draft as unknown as typeof source.d);duplicate.slug="copy-"+suffix;
+    const copied=await service.create(duplicate,actor);ids.push(copied.id);
+    assert.deepEqual(((copied.draft as unknown as typeof source.d).layout.blocks[0] as typeof source.b).config.cta,
+      (duplicate.layout.blocks[0] as typeof source.b).config.cta);
+    const self=make("self");
+    let selfRow=await service.create(self.d,actor);ids.push(selfRow.id);
+    self.b.config.cta={label:"Tự liên kết",target:{kind:"collection",id:selfRow.id}};
+    selfRow=await service.save(selfRow.id,self.d,selfRow.draftVersion,actor);
+    selfRow=await service.publish(selfRow.id,selfRow.draftVersion,actor);
+    assert.ok((await service.publicDetail(self.d.slug)).collectionsById[selfRow.id]);
+  } finally {
+    await db.collectionPreview.deleteMany({where:{scope:{in:ids}}});
+    await db.collection.deleteMany({where:{id:{in:ids}}});
+    await db.auditLog.deleteMany({where:{adminId:user.id}});
+    await db.product.deleteMany({where:{id:{in:products}}});
+    await db.adminUser.delete({where:{id:user.id}});await db.$disconnect();
+  }
+});
+
 test("collection drafts, published snapshots, references and live catalog stay separate", { skip: !enabled }, async () => {
   const db = new PrismaService();
   await db.$connect();

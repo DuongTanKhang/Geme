@@ -40,6 +40,32 @@ test("reject unsafe URLs, invalid rules, duplicate references and excessive layo
   assert.notEqual(validateDocument(d),null);
   assert.notEqual(validateLayout({ schemaVersion: 1, blocks: Array(101).fill({}) }),null);
 });
+
+test("banner CTAs require a real label and a safe, complete target", () => {
+  const d=emptyDocument();d.name="CTA";d.slug="cta";
+  for(const type of ["collection-banner","collection-feature"] as const) {
+    const b=createBlock(type,randomUUID());
+    if(b.type!=="collection-banner" && b.type!=="collection-feature") throw new Error("Unexpected block");
+    b.config.media={desktopUrl:"/image.webp",alt:"",fit:"cover",focusX:50,focusY:50,aspect:"wide"};
+    if(b.type==="collection-feature") b.config.showProducts=false;
+    d.layout.blocks=[b];
+    for(const variant of ["image-right","image-left","full-image","centered"] as const) {
+      b.config.variant=variant;
+      b.config.cta={label:" Khám phá ",target:{kind:"collection",id:randomUUID()}};
+      assert.equal(validateDocument(d),null);
+      assert.equal(validatePublish(d),null);
+    }
+    for(const label of ["","   ","x".repeat(101)]) {
+      b.config.cta={label,target:{kind:"internal",href:"/collections"}};
+      assert.notEqual(validateDocument(d),null);
+    }
+    b.config.cta={label:"Xem",target:{kind:"product",id:"missing"}};
+    assert.notEqual(validateDocument(d),null);
+  }
+  for(const path of ["javascript:alert(1)","data:text/plain,x","//evil.test","/%2fevil.test","/admin","/api/test","/redirect?url=https://evil.test","/collections/../admin","/x?next=%2Fadmin","/x%5cfoo"])
+    assert.equal(safeInternal(path),false,path);
+  for(const path of ["/","/collections","/san-pham/test","/san-pham?sort=price-asc"]) assert.equal(safeInternal(path),true,path);
+});
 test("shop-the-look rotation validates independently of other product blocks", () => {
   const look=createBlock("shop-the-look",randomUUID());
   if(look.type!=="shop-the-look") throw new Error("Unexpected block");

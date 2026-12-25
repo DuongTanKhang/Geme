@@ -1,8 +1,9 @@
 "use client";
-import { useState } from "react";
-import { blockTypes, createBlock, defaultLookRotation, normalizeLookRotation, type LookRotation, type LayoutBlock, type BlockType, type Media, type Target, type Cta, type ProductSource, type SurfaceStyle } from "./collection-contract";
+import { useEffect, useState } from "react";
+import { safeInternal, uuid, blockTypes, createBlock, defaultLookRotation, normalizeLookRotation, type LookRotation, type LayoutBlock, type BlockType, type Media, type Target, type Cta, type ProductSource, type SurfaceStyle } from "./collection-contract";
 import { SurfaceEditor } from "./collection-color-editor";
 import { ReferencePicker } from "./collection-picker";
+import { studioRequest } from "./collection-studio-api";
 import { uploadProductImage, uploadProductVideo } from "./product-images";
 
 export const blockLabels: Record<BlockType,string> = {
@@ -48,15 +49,49 @@ function MediaEditor({label,value,onChange,video=false}: {label:string;value?:Me
 }
 function TargetEditor({value,onChange}: {value?:Target;onChange:(v:Target|undefined)=>void}) {
   const kind=value?.kind || "none";
-  return <div className="cs-fields"><Select label="Đích liên kết" value={kind} options={[["none","Không có"],["collection","Bộ sưu tập"],["product","Sản phẩm"],["internal","Đường dẫn nội bộ"]]} onChange={k=>onChange(k==="none"?undefined:k==="internal"?{kind:"internal",href:"/"}:{kind:k as "product"|"collection",id:""})}/>
+  return <div className="cs-fields"><Select label="Đích liên kết" value={kind} options={[["none","Không có"],["collection","Bộ sưu tập"],["product","Sản phẩm"],["internal","Đường dẫn nội bộ"]]} onChange={k=>onChange(k==="none"?undefined:k==="internal"?{kind:"internal",href:""}:{kind:k as "product"|"collection",id:""})}/>
     {value?.kind==="internal" && <Text label="Đường dẫn" value={value.href} onChange={href=>onChange({...value,href})}/>}
     {value && value.kind!=="internal" && <ReferencePicker kind={value.kind} value={value.id?[value.id]:[]} max={1} label="Chọn đích" onChange={ids=>onChange({...value,id:ids[0] || ""})}/>}
   </div>;
 }
-function CtaEditor({value,onChange}: {value?:Cta;onChange:(v:Cta|undefined)=>void}) {
-  return <details className="cs-details"><summary>Nút liên kết</summary>
-    <Text label="Nhãn nút" value={value?.label || ""} onChange={label=>onChange({label,target:value?.target || {kind:"internal",href:"/"}})}/>
-    <TargetEditor value={value?.target} onChange={target=>onChange(target?{label:value?.label || "Khám phá",target}:undefined)}/>
+export type CtaDraft = { enabled:boolean; label:string; target?:Target };
+export function completeCta(d:CtaDraft):Cta|undefined {
+  const t=d.target;
+  return d.enabled && d.label.trim().length>0 && d.label.trim().length<=100 && t &&
+    (t.kind==="internal" ? safeInternal(t.href) : uuid(t.id)) ? {label:d.label.trim(),target:t} : undefined;
+}
+export function incompleteCta(d:CtaDraft|undefined) { return Boolean(d?.enabled && !completeCta(d)); }
+type ReferenceStatus = {id:string;slug?:string;status?:string;storefrontVisible:boolean};
+function CtaEditor({value,onChange,draft,onDraftChange}: {value?:Cta;onChange:(v:Cta|undefined)=>void;draft?:CtaDraft;onDraftChange:(d:CtaDraft)=>void}) {
+  const d=draft || {enabled:Boolean(value),label:value?.label || "",target:value?.target};
+  const [reference,setReference]=useState<ReferenceStatus|null|undefined>(undefined);
+  const t=d.target, refId=t && t.kind!=="internal" ? t.id : "", kind=t?.kind;
+  useEffect(()=>{
+    if(!refId){setReference(undefined);return;}
+    const controller=new AbortController();setReference(undefined);
+    studioRequest<{products:ReferenceStatus[];collections:ReferenceStatus[]}>("/references","POST",
+      {productIds:kind==="product"?[refId]:[],collectionIds:kind==="collection"?[refId]:[]},controller.signal)
+      .then(r=>setReference((kind==="product"?r.products:r.collections).find(x=>x.id===refId) || null))
+      .catch(()=>{if(!controller.signal.aborted)setReference(null);});
+    return()=>controller.abort();
+  },[kind,refId]);
+  const update=(patch:Partial<CtaDraft>)=>{const next={...d,...patch};onDraftChange(next);onChange(completeCta(next));};
+  const validRef=reference?.id===refId ? reference : undefined;
+  const path=t?.kind==="internal" ? (safeInternal(t.href)?t.href:"") :
+    validRef?.storefrontVisible && validRef.slug ? (kind==="collection"?"/collections/":"/san-pham/")+validRef.slug : "";
+  return <details className="cs-details" open={d.enabled || undefined}><summary>Nút liên kết</summary>
+    <Toggle label="Hiển thị nút liên kết" value={d.enabled} onChange={enabled=>update({enabled})}/>
+    {d.enabled && <>
+      <Text label="Nhãn nút" value={d.label} onChange={label=>update({label})}/>
+      <TargetEditor value={t} onChange={target=>update({target})}/>
+      {refId && reference===undefined && <small>Đang kiểm tra đích…</small>}
+      {refId && reference===null && <p role="alert">Không tìm thấy đích hoặc không thể kiểm tra trạng thái.</p>}
+      {validRef && <small>Trạng thái đích · {validRef.status==="PUBLISHED"?"Đã đăng":validRef.status==="ACTIVE"?"Hoạt động":validRef.status==="DRAFT"?"Bản nháp":validRef.status==="HIDDEN"?"Đã ẩn":"Không còn hiển thị"}</small>}
+      {kind==="collection" && validRef && !validRef.storefrontVisible && <p className="cs-warning">Bộ sưu tập đích chưa được đăng hoặc đang ẩn nên nút chưa thể hiển thị trên Storefront.</p>}
+      {kind==="product" && validRef && !validRef.storefrontVisible && <p className="cs-warning">Sản phẩm đích không còn hiển thị trên Storefront.</p>}
+      {path && <small>Đường dẫn xem trước · {path}</small>}
+      {incompleteCta(d) && <p className="cs-warning" role="status">Hãy nhập nhãn và chọn đích hợp lệ. Bản nháp có thể lưu, nhưng cần hoàn tất trước khi đăng.</p>}
+    </>}
   </details>;
 }
 function SourceEditor({value,onChange,look=false,all=false,landing=false}: {value:ProductSource;onChange:(v:ProductSource)=>void;look?:boolean;all?:boolean;landing?:boolean}) {
@@ -73,7 +108,7 @@ function SourceEditor({value,onChange,look=false,all=false,landing=false}: {valu
     </>}
   </div>;
 }
-export function BlockInspector({block,onChange,onDuplicate,onDelete,onMove,landing=false}: {block:LayoutBlock;onChange:(b:LayoutBlock)=>void;onDuplicate:()=>void;onDelete:()=>void;onMove:(n:number)=>void;landing?:boolean}) {
+export function BlockInspector({block,onChange,onDuplicate,onDelete,onMove,landing=false,ctaDraft,onCtaDraftChange}: {block:LayoutBlock;onChange:(b:LayoutBlock)=>void;onDuplicate:()=>void;onDelete:()=>void;onMove:(n:number)=>void;landing?:boolean;ctaDraft?:CtaDraft;onCtaDraftChange:(d:CtaDraft)=>void}) {
   const c=block.config as unknown as Record<string,unknown>;
   const config=(patch:Record<string,unknown>)=>onChange({...block,config:{...c,...patch}} as LayoutBlock);
   const appearance=(key:string,value:string)=>onChange({...block,appearance:{...block.appearance,[key]:value}});
@@ -87,8 +122,13 @@ export function BlockInspector({block,onChange,onDuplicate,onDelete,onMove,landi
   const updateLook=(patch:Partial<LookRotation>)=>config({rotation:{...look,...patch}});
   const changeType=(type:BlockType)=>{
     const next=createBlock(type,block.id), nc=next.config as unknown as Record<string,unknown>;
-    for(const key of ["eyebrow","title","description","media","source","bannerHeight"]) {
-      const accepts=key in nc || (key==="media" && ["collection-banner","collection-feature","shop-the-look","product-spotlight","image-text"].includes(type)) || (!["media","source","bannerHeight"].includes(key) && type!=="divider");
+    for(const key of ["eyebrow","title","description","media","source","bannerHeight","cta","variant","texture"]) {
+      const bannerTypes=["collection-banner","collection-feature"];
+      const accepts=key==="cta" ? ["collection-banner","collection-feature","image-text","video"].includes(type)
+        : key==="variant" || key==="texture" ? bannerTypes.includes(type) && bannerTypes.includes(block.type)
+        : key==="media" ? ["collection-banner","collection-feature","shop-the-look","product-spotlight","image-text"].includes(type)
+        : key==="source" || key==="bannerHeight" ? key in nc
+        : type!=="divider";
       if(key in c && accepts) nc[key]=c[key];
     }
     if(type!=="shop-the-look" && type!=="collection-feature" && nc.source && typeof nc.source==="object") {
@@ -108,7 +148,7 @@ export function BlockInspector({block,onChange,onDuplicate,onDelete,onMove,landi
         {select("variant","Mẫu banner",[["image-right","Ảnh phải"],["image-left","Ảnh trái"],["full-image","Toàn chiều"],["centered","Căn giữa"]])}
         <MediaEditor label="Ảnh banner" value={c.media as Media|undefined} onChange={media=>config({media})}/>
         <MediaEditor label="Ảnh nền phụ" value={c.texture as Media|undefined} onChange={texture=>config({texture})}/>
-        <CtaEditor value={c.cta as Cta|undefined} onChange={cta=>config({cta})}/>
+        <CtaEditor value={c.cta as Cta|undefined} draft={ctaDraft} onDraftChange={onCtaDraftChange} onChange={cta=>config({cta})}/>
       </>}
       {block.type==="collection-feature" && <>{toggle("showBanner","Hiện banner")}{toggle("showProducts","Hiện sản phẩm")}
         {text("productTitle","Tiêu đề khu sản phẩm")}{text("productDescription","Mô tả khu sản phẩm",true)}
@@ -142,7 +182,7 @@ export function BlockInspector({block,onChange,onDuplicate,onDelete,onMove,landi
         {select("side","Vị trí ảnh",[["left","Trái"],["right","Phải"]])}
       </>}
       {block.type==="product-spotlight" && <><ReferencePicker kind="product" max={1} value={c.productId?[String(c.productId)]:[]} onChange={ids=>config({productId:ids[0] || ""})}/>{text("ctaLabel","Nhãn nút")}</>}
-      {block.type==="image-text" && <CtaEditor value={c.cta as Cta|undefined} onChange={cta=>config({cta})}/>}
+      {block.type==="image-text" && <CtaEditor value={c.cta as Cta|undefined} draft={ctaDraft} onDraftChange={onCtaDraftChange} onChange={cta=>config({cta})}/>}
       {block.type==="shop-the-look" && <details className="cs-details"><summary>Điểm tương tác trên ảnh</summary>
         {((c.hotspots || []) as Array<{productId:string;x:number;y:number}>).map((h,i,all)=><div className="cs-fields" key={h.productId}>
           <ReferencePicker kind="product" max={1} value={[h.productId]} onChange={ids=>config({hotspots:all.map((x,n)=>n===i?{...x,productId:ids[0] || ""}:x)})}/>
@@ -158,7 +198,7 @@ export function BlockInspector({block,onChange,onDuplicate,onDelete,onMove,landi
       {block.type==="video" && <>{text("url","Đường dẫn video")}
         <label className="cs-field">Tải video<input type="file" accept="video/mp4,video/webm" onChange={async e=>{const f=e.target.files?.[0];if(f){try{config({url:await uploadProductVideo(f,f.name,"Video bộ sưu tập")});}catch(err){alert(err instanceof Error?err.message:"Không tải được video.");}}}}/></label>
         <MediaEditor label="Ảnh poster" value={c.poster as Media|undefined} onChange={poster=>config({poster})}/>
-        {toggle("autoplay","Tự phát khi xem") }<CtaEditor value={c.cta as Cta|undefined} onChange={cta=>config({cta})}/>
+        {toggle("autoplay","Tự phát khi xem") }<CtaEditor value={c.cta as Cta|undefined} draft={ctaDraft} onDraftChange={onCtaDraftChange} onChange={cta=>config({cta})}/>
       </>}
       {block.type==="divider" && <>{select("spacing","Khoảng cách",["none","xs","sm","md","lg","xl"])}{toggle("line","Hiện đường kẻ")}</>}
     </div> : <div className="cs-fields">

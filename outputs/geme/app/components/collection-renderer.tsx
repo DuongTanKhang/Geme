@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode } from "react";
 import { getImageProps } from "next/image";
-import { resolveSurface, type Appearance, type LayoutBlock, type Media, type SurfaceStyle, type Target } from "../lib/collection-contract";
+import { safeInternal, resolveSurface, type Appearance, type LayoutBlock, type Media, type SurfaceStyle, type Target } from "../lib/collection-contract";
 import type { CollectionView, LookContext } from "../lib/collections-api";
 import type { StorePromotion } from "../lib/store-api";
 import { formatStorePrice } from "../lib/store-format";
@@ -42,12 +42,14 @@ function MediaImage({ media }: { media?: Media }) {
 }
 function href(t: Target | undefined, view: CollectionView) {
   if (!t) return undefined;
-  if (t.kind === "internal") return t.href.startsWith("/") && !t.href.startsWith("//") ? t.href : undefined;
+  if (t.kind === "internal") return safeInternal(t.href) ? t.href : undefined;
   if (t.kind === "collection") { const c=view.collectionsById[t.id]; return c ? "/collections/"+encodeURIComponent(c.slug) : undefined; }
   const p=view.productsById[t.id]; return p ? "/san-pham/"+encodeURIComponent(p.slug) : undefined;
 }
 function CtaLink({ target, label, view }: { target?: Target; label?: string; view: CollectionView }) {
-  const link=href(target,view); return link && label ? <a className="collection-cta" href={link}>{label} <span aria-hidden="true">→</span></a> : null;
+  const link=href(target,view), text=label?.trim();
+  if(link && text && text.length<=100) return <a className="collection-cta" href={link}>{text} <span aria-hidden="true">→</span></a>;
+  return view.preview ? <p className="collection-cta-warning" role="status">Nút liên kết chưa hiển thị. Hãy kiểm tra nhãn và trạng thái đích trong Admin.</p> : null;
 }
 function Copy({ config, heading = false }: { config: { eyebrow?: string; title?: string; description?: string }; heading?: boolean }) {
   return <div className="collection-copy">{config.eyebrow && <p className="collection-eyebrow">{config.eyebrow}</p>}
