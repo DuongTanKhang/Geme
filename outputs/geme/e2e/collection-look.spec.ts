@@ -16,18 +16,19 @@ test("10 products rotate in groups of four with one grid", async ({page})=>{
   await look.evaluate(el=>el.scrollIntoView({block:"center"}));
   await page.clock.runFor(500);
   await expect(cards).toHaveCount(4);
-  await expect(cards.first()).toContainText("Sản phẩm phong cách 1");
-  await page.clock.runFor(7500);
   await expect(cards.first()).toContainText("Sản phẩm phong cách 5");
+  await expect(look.locator(".collection-look-controls")).toHaveCount(0);
   await page.clock.runFor(7500);
   await expect(cards.first()).toContainText("Sản phẩm phong cách 9");
   await expect(cards.nth(2)).toContainText("Sản phẩm phong cách 1");
   await page.clock.runFor(7500);
   await expect(cards.first()).toContainText("Sản phẩm phong cách 1");
+  await page.clock.runFor(7500);
+  await expect(cards.first()).toContainText("Sản phẩm phong cách 5");
   await expect(cards).toHaveCount(4);
 });
 
-test("responsive image fills the content column with compact rotation controls",async({page})=>{
+test("responsive image fills the content column without rotation controls",async({page})=>{
   await page.emulateMedia({reducedMotion:"reduce"});
   await page.goto(url);
   for(const width of [320,375,768,1024,1440]) {
@@ -45,7 +46,7 @@ test("responsive image fills the content column with compact rotation controls",
     }
   }
   const look=page.locator(".collection-shop-look").first();
-  await expect(look.getByRole("button",{name:"Nhóm tiếp theo"})).toBeVisible();
+  await expect(look.locator(".collection-look-controls")).toHaveCount(0);
   await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 1");
   if(process.env.SAVE_EDITORIAL_SCREENSHOT==="1") {
     const dir=path.resolve("../../outputs/collection-studio-qa");await mkdir(dir,{recursive:true});
@@ -84,7 +85,7 @@ test("large pool fetches only the needed page and retains the group on failure",
   for(let i=1;i<=5;i++) {
     await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách "+(i*4+1));
   }
-  await expect(look.getByRole("button",{name:"Thử lại"})).toBeVisible();
+  await expect(look.locator(".collection-look-controls")).toHaveCount(0);
   await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 21");
   allowPage=true;
   await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 25",{timeout:12000});
@@ -92,7 +93,7 @@ test("large pool fetches only the needed page and retains the group on failure",
   expect(offsets.every(offset=>offset===24)).toBeTruthy();
 });
 
-test("preview permits rotation controls and blocks real product actions",async({page,request})=>{
+test("preview hides rotation controls and blocks real product actions",async({page,request})=>{
   const login=await request.post(api+"/admin/auth/login",{data:{account:"admin@example.invalid",password:"e2e-test-only-password"}});
   const headers={Authorization:"Bearer "+(await login.json()).accessToken};
   const list=await request.get(api+"/admin/collections?search=shop-the-look-e2e",{headers});
@@ -106,9 +107,7 @@ test("preview permits rotation controls and blocks real product actions",async({
   await page.emulateMedia({reducedMotion:"reduce"});
   await page.goto("/collections-preview/"+token);
   const look=page.locator(".collection-shop-look").first();
-  await look.getByRole("button",{name:"Nhóm tiếp theo"}).click();
-  await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 5");
-  await look.getByRole("button",{name:"Nhóm trước"}).click();
+  await expect(look.locator(".collection-look-controls")).toHaveCount(0);
   await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 1");
   const favorite=look.locator(".product-favorite-button").first();
   await favorite.click();
@@ -134,7 +133,7 @@ test("preview layouts handle empty, small and multi-page pools with each card co
     await page.goto("/collections-preview/"+(await response.json()).token);
     const look=page.locator(".collection-shop-look").first();
     await expect(look.locator(".product-card")).toHaveCount(Math.min(count,k));
-    await expect(look.locator(".collection-look-controls")).toHaveCount(count>k?1:0);
+    await expect(look.locator(".collection-look-controls")).toHaveCount(0);
   }
 });
 
@@ -188,7 +187,7 @@ test("six-card shop layout responds to the actual preview width",async({page,req
           .slice(0,8).map(el=>({tag:el.tagName,cls:el.className,right:el.getBoundingClientRect().right}))
       }));
       // Fractional CSS pixels can round the document's scroll width up by one.
-      expect(overflow.scroll,JSON.stringify({width,viewport,...overflow})).toBeLessThanOrEqual(viewport+1);
+      expect(overflow.scroll,JSON.stringify({layoutWidth:width,viewport,...overflow})).toBeLessThanOrEqual(viewport+1);
     }
   }
 });
@@ -211,26 +210,25 @@ test("six-card rotation crosses a page boundary and recovers",async({page,reques
     window.setTimeout=((handler:TimerHandler,delay?:number,...args:unknown[])=>
       timeout(handler,delay===5000?700:delay,...args)) as typeof window.setTimeout;
   });
-  let allow=false;
+  let allow=false, failedRequests=0;
   await page.route("**/api/collection-look",async route=>{
-    if(route.request().postDataJSON().offset===24 && !allow) {await route.fulfill({status:503});return;}
+    if(route.request().postDataJSON().offset===24 && !allow) {failedRequests++;await route.fulfill({status:503});return;}
     await route.continue();
   });
   await page.goto("/collections-preview/"+(await response.json()).token);
   const look=page.locator(".collection-shop-look").first();
   await look.scrollIntoViewIfNeeded();
   await expect(look.locator(".product-card")).toHaveCount(6);
-  await expect(look.getByRole("button",{name:"Thử lại"})).toBeVisible({timeout:30_000});
+  await expect.poll(()=>failedRequests,{timeout:30_000}).toBeGreaterThan(0);
+  await expect(look.locator(".collection-look-controls")).toHaveCount(0);
   await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 19");
   allow=true;
   await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 25",{timeout:20_000});
-  await look.getByRole("button",{name:"Tạm dừng tự động"}).click();
-  await look.getByRole("button",{name:"Nhóm trước"}).click();
-  await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 19");
-  await look.getByRole("button",{name:"Tiếp tục tự động"}).click();
+  await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 31");
+  await expect(look.locator(".collection-look-controls")).toHaveCount(0);
 });
 
-test("hover and touch pause rotation and resume after interaction",async({page})=>{
+test("shop rotation continues while the pointer or a touch is over the cards",async({page})=>{
   await page.clock.install({time:new Date("2026-09-29T12:00:00Z")});
   await page.clock.pauseAt(new Date("2026-09-29T12:00:01Z"));
   await page.goto(url);
@@ -239,23 +237,17 @@ test("hover and touch pause rotation and resume after interaction",async({page})
   await page.clock.runFor(500);
   const rail=look.locator(".collection-look-rotation");
   const products=rail.locator(".collection-look-products");
+  await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 5");
   await products.locator(".product-card").first().hover({force:true});
   await page.clock.runFor(9000);
-  await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 1");
-  await page.mouse.move(0,0);
-  await page.clock.runFor(7500);
-  await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 5");
+  await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 9");
   await products.dispatchEvent("touchstart");
   await page.clock.runFor(9000);
-  await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 5");
-  await products.dispatchEvent("touchend");
-  await page.clock.runFor(3100);
-  await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 5");
-  await page.clock.runFor(7300);
-  await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 9");
-  await expect(look.getByRole("button",{name:"Nhóm tiếp theo"})).toBeVisible();
-  await page.clock.runFor(7500);
   await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 1");
+  await products.dispatchEvent("touchend");
+  await page.clock.runFor(7500);
+  await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 5");
+  await expect(look.locator(".collection-look-controls")).toHaveCount(0);
 });
 
 test("keyboard focus, hidden documents and reduced motion suspend autoplay",async({page})=>{
@@ -266,23 +258,24 @@ test("keyboard focus, hidden documents and reduced motion suspend autoplay",asyn
   await look.evaluate(el=>el.scrollIntoView({block:"center"}));
   await page.clock.runFor(500);
   const first=look.locator(".product-card").first();
+  await expect(first).toContainText("Sản phẩm phong cách 5");
   await page.keyboard.press("Tab");
   await look.locator(".product-favorite-button").first().focus();
   await page.clock.runFor(9000);
-  await expect(first).toContainText("Sản phẩm phong cách 1");
+  await expect(first).toContainText("Sản phẩm phong cách 5");
   await page.evaluate(()=>{(document.activeElement as HTMLElement|null)?.blur();});
   await page.evaluate(()=>{
     Object.defineProperty(document,"hidden",{configurable:true,value:true});
     document.dispatchEvent(new Event("visibilitychange"));
   });
   await page.clock.runFor(9000);
-  await expect(first).toContainText("Sản phẩm phong cách 1");
+  await expect(first).toContainText("Sản phẩm phong cách 5");
   await page.evaluate(()=>{
     Reflect.deleteProperty(document,"hidden");document.dispatchEvent(new Event("visibilitychange"));
   });
   await page.clock.runFor(7500);
-  await expect(first).toContainText("Sản phẩm phong cách 5");
+  await expect(first).toContainText("Sản phẩm phong cách 9");
   await page.emulateMedia({reducedMotion:"reduce"});
   await page.clock.runFor(9000);
-  await expect(first).toContainText("Sản phẩm phong cách 5");
+  await expect(first).toContainText("Sản phẩm phong cách 9");
 });

@@ -90,7 +90,7 @@ export function CollectionLookRotation({blockId,revision,context,rotation,initia
   const [manualEpoch,setManualEpoch]=useState(0);
   const [announcement,setAnnouncement]=useState("");
   const canAutoplay=settings.autoplay && !pausedByUser && inView && !hidden && !reduced &&
-    !hover && !focus && !touch && !picker && data.total>k;
+    !focus && !picker && (variant==="look" || (!hover && !touch)) && data.total>k;
   const canAutoplayRef=useRef(canAutoplay);
   canAutoplayRef.current=canAutoplay;
 
@@ -232,13 +232,14 @@ export function CollectionLookRotation({blockId,revision,context,rotation,initia
         }
       },delay);
     }
-    if(canAutoplay) schedule(settings.intervalSec*1000);
+    // Start the first transition as soon as the shop-the-look rail enters view.
+    if(canAutoplay) schedule(variant==="look"?0:settings.intervalSec*1000);
     return()=>{
       generation.current++;
       if(autoTimer.current!==null) {clearTimeout(autoTimer.current);autoTimer.current=null;}
       if(operation.current?.automatic) operation.current.controller.abort();
     };
-  },[canAutoplay,settings.intervalSec,manualEpoch]);
+  },[canAutoplay,settings.intervalSec,manualEpoch,variant]);
 
   const touchStart=()=>{clearTimeout(touchTimer.current);setTouch(true);};
   const touchEnd=()=>{clearTimeout(touchTimer.current);touchTimer.current=setTimeout(()=>setTouch(false),3000);};
@@ -249,12 +250,13 @@ export function CollectionLookRotation({blockId,revision,context,rotation,initia
     onBlurCapture={e=>{const target=e.relatedTarget as Element|null;setFocus(Boolean(target?.matches?.(":focus-visible") && !target.closest("[data-rotation-control]") && e.currentTarget.contains(target)));}}>
     {variant==="feature" && heading && <div className="collection-feature-shelf-heading">{heading}</div>}
     <div className={"collection-look-products collection-look-count-"+shown.length+" collection-look-phase-"+phase}
-      onPointerEnter={e=>{if(e.pointerType==="mouse")setHover(true);}}
-      onPointerLeave={e=>{if(e.pointerType==="mouse")setHover(false);}}
-      onTouchStart={touchStart} onTouchEnd={touchEnd} onTouchCancel={touchEnd}>
+      onPointerEnter={e=>{if(variant==="feature" && e.pointerType==="mouse")setHover(true);}}
+      onPointerLeave={e=>{if(variant==="feature" && e.pointerType==="mouse")setHover(false);}}
+      onTouchStart={variant==="feature"?touchStart:undefined} onTouchEnd={variant==="feature"?touchEnd:undefined}
+      onTouchCancel={variant==="feature"?touchEnd:undefined}>
       {shown.map(p=><StoreProductCard key={p.id} product={p} promotions={promotions} compact display={display}/>)}
     </div>
-    {groupCount>1 && <div className="collection-look-controls" aria-label="Điều khiển nhóm sản phẩm">
+    {variant==="feature" && groupCount>1 && <div className="collection-look-controls" aria-label="Điều khiển nhóm sản phẩm">
       {error && <button type="button" data-rotation-control className="collection-look-retry" onClick={()=>void go(retryDirection.current,false)}>Thử lại</button>}
       <button type="button" data-rotation-control aria-label="Nhóm trước" disabled={navigating} onClick={()=>void go(-1,false)}>‹</button>
       <span aria-hidden="true">{String(group+1).padStart(2,"0")} / {String(groupCount).padStart(2,"0")}</span>

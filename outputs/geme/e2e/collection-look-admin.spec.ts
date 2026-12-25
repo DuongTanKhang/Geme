@@ -41,9 +41,7 @@ test("Admin saves rotation and previews the same block on desktop and mobile",as
     const path=await import("node:path");
     await page.screenshot({path:path.resolve("../../outputs/collection-studio-qa/editorial-admin-mobile-preview.png"),animations:"disabled"});
   }
-  await expect(look.getByRole("button",{name:"Nhóm tiếp theo"})).toBeVisible();
-  await look.getByRole("button",{name:"Nhóm tiếp theo"}).click();
-  await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 7");
+  await expect(look.locator(".collection-look-controls")).toHaveCount(0);
   await page.reload();
   await openEditor(page);
   await expect(page.getByLabel("Nguồn sản phẩm")).toHaveValue("current-collection");

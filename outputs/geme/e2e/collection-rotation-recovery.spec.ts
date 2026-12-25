@@ -36,10 +36,16 @@ for (const variant of ["feature","look"] as const) {
     await rail.evaluate(el=>el.scrollIntoView({block:"center"}));
     await page.mouse.move(0,0);
     for(let step=0;step<=30;step++) {
-      await expect(rail.locator(".collection-look-controls").first()).toContainText(String(step%10+1).padStart(2,"0")+" / 10",{timeout:12000});
+      if(variant==="feature") {
+        await expect(rail.locator(".collection-look-controls").first()).toContainText(String(step%10+1).padStart(2,"0")+" / 10",{timeout:12000});
+      } else {
+        await expect(rail.locator(".collection-look-controls")).toHaveCount(0);
+        await expect(rail.locator(".product-card").first().locator("a[href]").first())
+          .toHaveAttribute("href","/san-pham/look-e2e-"+(((step+1)%10)*4),{timeout:12000});
+      }
       await expect(cards).toHaveCount(4);
       await expect(cards.first().locator("a[href]")).toHaveCount(2);
-      await expect(cards.first().locator("a[href]").first()).toHaveAttribute("href","/san-pham/look-e2e-"+((step%10)*4));
+      if(variant==="feature") await expect(cards.first().locator("a[href]").first()).toHaveAttribute("href","/san-pham/look-e2e-"+((step%10)*4));
     }
     expect(attempts).toBeGreaterThanOrEqual(3);
   });
@@ -110,7 +116,7 @@ test("offline and timed-out page requests recover without showing an empty grid"
   expect(attempts).toBeGreaterThanOrEqual(3);
 });
 
-test("quick add, manual controls, pause and viewport changes suspend and resume",async({page})=>{
+test("shop quick add and viewport changes suspend and immediately resume rotation",async({page})=>{
   await page.clock.install({time:new Date("2026-09-29T12:00:00Z")});
   await page.clock.pauseAt(new Date("2026-09-29T12:00:01Z"));
   await page.goto("/collections/shop-the-look-e2e");
@@ -126,36 +132,29 @@ test("quick add, manual controls, pause and viewport changes suspend and resume"
   await rail.evaluate(el=>el.scrollIntoView({block:"center"}));
   await waitForIntersection(true);
   await page.clock.runFor(500);
+  await expect(first).toHaveAttribute("href","/san-pham/look-e2e-4");
+  await expect(group).toHaveCount(0);
+  // Only the first fixture product has multiple variants.
+  await page.clock.runFor(15000);
   await expect(first).toHaveAttribute("href","/san-pham/look-e2e-0");
   const cart=rail.locator(".product-cart-button").first();
   await cart.dispatchEvent("click");
   await expect(rail.locator(".product-card-cart-picker")).toBeVisible();
   await page.clock.runFor(9000);
-  await expect(group).toContainText("01 / 03");
+  await expect(first).toHaveAttribute("href","/san-pham/look-e2e-0");
   await cart.dispatchEvent("click");
   await expect(rail.locator(".product-card-cart-picker")).toHaveCount(0);
-  await page.clock.runFor(7500);
-  await expect(group).toContainText("02 / 03");
-  await group.getByRole("button",{name:"Tạm dừng tự động"}).dispatchEvent("click");
-  await page.clock.runFor(15000);
-  await expect(group).toContainText("02 / 03");
-  await group.getByRole("button",{name:"Nhóm trước"}).dispatchEvent("click");
   await page.clock.runFor(500);
-  await expect(group).toContainText("01 / 03");
-  await group.getByRole("button",{name:"Nhóm tiếp theo"}).dispatchEvent("click");
-  await page.clock.runFor(500);
-  await expect(group).toContainText("02 / 03");
-  await group.getByRole("button",{name:"Tiếp tục tự động"}).dispatchEvent("click");
+  await expect(first).toHaveAttribute("href","/san-pham/look-e2e-4");
   await page.setViewportSize({width:1000,height:300});
   await page.evaluate(()=>window.scrollTo(0,document.body.scrollHeight));
   await waitForIntersection(false);
   await page.clock.runFor(100);
   await page.clock.runFor(15000);
-  await expect(group).toContainText("02 / 03");
+  await expect(first).toHaveAttribute("href","/san-pham/look-e2e-4");
   await page.setViewportSize({width:1440,height:900});
   await rail.evaluate(el=>el.scrollIntoView({block:"center"}));
   await waitForIntersection(true);
-  await page.clock.runFor(100);
-  await page.clock.runFor(8000);
-  await expect(group).toContainText("03 / 03");
+  await page.clock.runFor(500);
+  await expect(first).toHaveAttribute("href","/san-pham/look-e2e-8");
 });
