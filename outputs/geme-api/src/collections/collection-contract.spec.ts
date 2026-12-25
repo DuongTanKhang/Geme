@@ -118,3 +118,18 @@ test("feature rotation supports large pools and old snapshots",()=>{
   b.config.rotation!.visibleCount=5 as 4;
   assert.notEqual(validateLayout({schemaVersion:1,blocks:[b]}),null);
 });
+test("banner heights are optional and validated for both banner types",()=>{
+  for(const type of ["collection-banner","collection-feature"] as const) {
+    const block=createBlock(type,randomUUID());
+    if(block.type!=="collection-banner" && block.type!=="collection-feature")throw new Error("Unexpected block");
+    for(const height of ["auto","compact","standard","tall"] as const) {
+      block.config.bannerHeight=height;
+      assert.equal(validateLayout({schemaVersion:1,blocks:[block]}),null);
+    }
+    delete block.config.bannerHeight;
+    assert.equal(validateLayout({schemaVersion:1,blocks:[block]}),null);
+    const invalid=structuredClone(block);
+    (invalid.config as {bannerHeight:unknown}).bannerHeight="900px";
+    assert.notEqual(validateLayout({schemaVersion:1,blocks:[invalid]}),null);
+  }
+});

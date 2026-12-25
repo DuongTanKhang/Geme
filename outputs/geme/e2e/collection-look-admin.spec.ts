@@ -28,9 +28,20 @@ test("Admin saves rotation and previews the same block on desktop and mobile",as
   const frame=page.frameLocator('iframe[title="Xem trước Storefront"]');
   const look=frame.locator(".collection-shop-look").first();
   await expect(look.locator(".product-card")).toHaveCount(4,{timeout:120_000});
+  if(process.env.SAVE_EDITORIAL_SCREENSHOT==="1") {
+    const {mkdir}=await import("node:fs/promises");const path=await import("node:path");
+    const dir=path.resolve("../../outputs/collection-studio-qa");await mkdir(dir,{recursive:true});
+    await page.screenshot({path:path.join(dir,"editorial-admin-desktop.png"),animations:"disabled"});
+  }
   await page.getByRole("button",{name:"Mobile",exact:true}).click();
   await expect(look.locator(".product-card")).toHaveCount(4);
-  await expect(look.locator(".collection-look-controls")).toHaveCount(0);
+  if(process.env.SAVE_EDITORIAL_SCREENSHOT==="1") {
+    const path=await import("node:path");
+    await page.screenshot({path:path.resolve("../../outputs/collection-studio-qa/editorial-admin-mobile-preview.png"),animations:"disabled"});
+  }
+  await expect(look.getByRole("button",{name:"Nhóm tiếp theo"})).toBeVisible();
+  await look.getByRole("button",{name:"Nhóm tiếp theo"}).click();
+  await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 5");
   await page.reload();
   await openEditor(page);
   await expect(page.getByLabel("Nguồn sản phẩm")).toHaveValue("current-collection");
@@ -55,6 +66,9 @@ test("Color Studio edits banner and shelf independently",async({page})=>{
   await page.getByRole("button",{name:"Hiển thị",exact:true}).click();
   const banner=page.locator("fieldset.cs-surface-editor").filter({has:page.locator("legend", {hasText:"Màu banner"})});
   const shelf=page.locator("fieldset.cs-surface-editor").filter({has:page.locator("legend", {hasText:"Màu khu sản phẩm"})});
+  await page.getByLabel("Chiều cao banner").selectOption("compact");
+  const preview=page.frameLocator('iframe[title="Xem trước Storefront"]');
+  await expect(preview.locator(".collection-feature .collection-banner")).toHaveAttribute("data-banner-height","compact",{timeout:120_000});
   await banner.getByLabel("Kiểu nền").selectOption("solid");
   await banner.getByLabel("Mã HEX").fill("#622B32");
   await banner.getByLabel("Độ đục").fill("50");
@@ -70,4 +84,5 @@ test("Color Studio edits banner and shelf independently",async({page})=>{
   await page.getByRole("button",{name:"Lưu nháp"}).click();
   await expect(page.getByRole("button",{name:"Lưu nháp"})).toBeDisabled();
   await expect(banner.getByLabel("Mã HEX")).toHaveValue("#622B32");
+  await expect(page.getByLabel("Chiều cao banner")).toHaveValue("compact");
 });

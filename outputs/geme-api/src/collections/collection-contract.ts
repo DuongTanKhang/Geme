@@ -31,7 +31,8 @@ export function normalizeLookRotation(value?: LookRotation): LookRotation {
 export type Appearance = { theme: Theme; width: "container"|"wide"|"full"; top: Spacing; bottom: Spacing; gap: Spacing; align: "left"|"center"|"right"; scale: "small"|"normal"|"large"|"display"; customSurface?: SurfaceStyle };
 export type Grid = { desktop: 2|3|4|5|6; tablet: 2|3|4; mobile: 1|2; aspect: "square"|"portrait"|"landscape" };
 type Copy = { eyebrow?: string; title?: string; description?: string };
-type Banner = Copy & { media?: Media; texture?: Media; variant: "image-right"|"image-left"|"full-image"|"centered"; cta?: Cta };
+export type BannerHeight = "auto"|"compact"|"standard"|"tall";
+type Banner = Copy & { media?: Media; texture?: Media; variant: "image-right"|"image-left"|"full-image"|"centered"; cta?: Cta; bannerHeight?: BannerHeight };
 type Products = Copy & { source: ProductSource; grid: Grid; limit: number; inStock: boolean; showPrice: boolean; showWishlist: boolean; showQuickAdd: boolean; showViewAll: boolean; viewAllLabel?: string };
 export type BlockConfig = {
   "page-heading": Copy; "rich-text": Copy;
@@ -58,8 +59,8 @@ export function createBlock(type: BlockType, id: string): LayoutBlock {
   const configs: BlockConfig = {
     "page-heading": { title: "" }, "rich-text": { description: "" },
     "collection-grid": { collectionIds: [], desktop: 4, mobile: 2, variant: "grid", showName: true, showDescription: true, showCount: false, showArrow: true },
-    "collection-banner": { variant: "image-right" },
-    "collection-feature": { ...p, variant: "image-right", showBanner: true, showProducts: true, layout: "grid", rotation: { ...defaultLookRotation } },
+    "collection-banner": { variant: "image-right", bannerHeight: "auto" },
+    "collection-feature": { ...p, variant: "image-right", bannerHeight: "auto", showBanner: true, showProducts: true, layout: "grid", rotation: { ...defaultLookRotation } },
     "product-grid": p, "product-rail": p,
     "shop-the-look": { source: p.source, side: "left", hotspots: [], rotation: { ...defaultLookRotation } },
     "product-spotlight": { productId: "", side: "left" },
@@ -93,7 +94,7 @@ const rotation = (v: unknown) => object(v) && keys(v,["visibleCount","autoplay",
   one(v.transition,["fade","none"]) && typeof v.allProducts === "boolean";
 const grid = (v: unknown) => object(v) && keys(v,["desktop","tablet","mobile","aspect"]) && one(v.desktop,[2,3,4,5,6]) && one(v.tablet,[2,3,4]) && one(v.mobile,[1,2]) && one(v.aspect,["square","portrait","landscape"]);
 const products = (v: Record<string, unknown>) => source(v.source) && grid(v.grid) && integer(v.limit,1,24) && ["inStock","showPrice","showWishlist","showQuickAdd","showViewAll"].every(k => typeof v[k] === "boolean") && (v.viewAllLabel === undefined || str(v.viewAllLabel,100));
-const banner = (v: Record<string, unknown>) => (!v.media || media(v.media)) && (!v.texture || media(v.texture)) && one(v.variant,["image-right","image-left","full-image","centered"]) && (!v.cta || cta(v.cta));
+const banner = (v: Record<string, unknown>) => (!v.media || media(v.media)) && (!v.texture || media(v.texture)) && one(v.variant,["image-right","image-left","full-image","centered"]) && (v.bannerHeight===undefined || one(v.bannerHeight,["auto","compact","standard","tall"])) && (!v.cta || cta(v.cta));
 const copy = (v: Record<string, unknown>) => ["eyebrow","title","description"].every(k => v[k] === undefined || str(v[k]));
 const surface = (v:unknown):boolean => {
   if(!object(v) || !keys(v,["background","textColor","ctaColor"]) ||
@@ -159,7 +160,7 @@ export function resolveSurface(value:SurfaceStyle|undefined,theme:Theme="paper")
 }
 const appearance = (v: unknown) => object(v) && keys(v,["theme","width","top","bottom","gap","align","scale","customSurface"]) && (v.customSurface===undefined || surface(v.customSurface)) && one(v.theme,["paper","white","soft-sage","warm-neutral","emerald","charcoal"]) && one(v.width,["container","wide","full"]) && [v.top,v.bottom,v.gap].every(x=>one(x,spacing)) && one(v.align,["left","center","right"]) && one(v.scale,["small","normal","large","display"]);
 const productKeys=["source","grid","limit","inStock","showPrice","showWishlist","showQuickAdd","showViewAll","viewAllLabel"];
-const bannerKeys=["media","texture","variant","cta"];
+const bannerKeys=["media","texture","variant","cta","bannerHeight"];
 const configKeys: Record<BlockType,readonly string[]>={
   "page-heading":[],"rich-text":[],"collection-grid":["collectionIds","desktop","mobile","variant","showName","showDescription","showCount","showArrow"],
   "collection-banner":bannerKeys,"collection-feature":[...bannerKeys,...productKeys,"showBanner","showProducts","layout","rotation","productTitle","productDescription","productSurface"],

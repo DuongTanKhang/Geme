@@ -25,16 +25,19 @@ test("premium banners and independent shelf respond at desktop and mobile widths
   }
 });
 test("40 products rotate through 10 groups without changing the banner",async({page})=>{
-  await page.clock.install();await page.clock.pauseAt(new Date(Date.now()+1000));await page.goto(url);
+  await page.addInitScript(()=>{
+    const timeout=window.setTimeout.bind(window);
+    window.setTimeout=((handler:TimerHandler,delay?:number,...args:unknown[])=>timeout(handler,delay===7000?1200:delay,...args)) as typeof window.setTimeout;
+  });
+  await page.goto(url);
   const feature=page.locator(".collection-feature"),cards=feature.locator(".product-card"),seen=new Set<string>();
-  await feature.evaluate(el=>el.scrollIntoView({block:"center"}));await page.clock.runFor(500);
+  await feature.locator(".collection-look-rotation").evaluate(el=>el.scrollIntoView({block:"center"}));await page.mouse.move(0,0);
   for(let i=0;i<10;i++){
     await expect(cards).toHaveCount(4);
     await expect(cards.first()).toContainText("Sản phẩm phong cách "+(i*4+1));
     for(const card of await cards.all())seen.add(await card.innerText());
     await expect(feature.locator(".collection-banner")).toContainText("The Green Edit");
-    await expect(feature.locator(".collection-look-controls")).toHaveCount(0);
-    await page.clock.runFor(7500);
+    await expect(feature.locator(".collection-look-controls")).toHaveCount(1);
   }
   expect(seen.size).toBe(40);await expect(cards.first()).toContainText("Sản phẩm phong cách 1");
 });
@@ -51,7 +54,7 @@ test("feature preview honors typed color and limits product groups",async({page,
   const feature=page.locator(".collection-feature");
   await expect(feature.locator(".collection-banner")).toHaveCSS("background-color","rgb(98, 43, 50)");
   await expect(feature.locator(".collection-feature-shelf")).toHaveCSS("background-image",/linear-gradient/);
-  await expect(feature.locator(".collection-look-controls")).toHaveCount(0);
+  await expect(feature.locator(".collection-look-controls")).toHaveCount(1);
   await expect(feature.locator(".product-card").first()).toContainText("Sản phẩm phong cách 1");
   await expect(feature.locator(".product-card")).toHaveCount(4);
 });

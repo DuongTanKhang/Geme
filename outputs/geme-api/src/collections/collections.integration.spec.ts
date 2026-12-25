@@ -151,7 +151,7 @@ test("shop-the-look publishes paged public membership and protects draft preview
     try {
       const measuredDb=measured as unknown as PrismaService;
       const reader=new CollectionsService(measuredDb,new CatalogReadService(measuredDb));
-      const samples=[];
+      const samples:Array<{offset:number;cards:number;queries:number;bytes:number}>=[];
       for(const offset of [0,24,96]) {
         queries=0;
         const page=await reader.publicLookPage(d.slug,other.id,1,offset);

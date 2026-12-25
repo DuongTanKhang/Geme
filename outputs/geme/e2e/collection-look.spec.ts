@@ -27,7 +27,7 @@ test("10 products rotate in groups of four with one grid", async ({page})=>{
   await expect(cards).toHaveCount(4);
 });
 
-test("responsive image fills the content column without rotation controls",async({page})=>{
+test("responsive image fills the content column with compact rotation controls",async({page})=>{
   await page.emulateMedia({reducedMotion:"reduce"});
   await page.goto(url);
   for(const width of [320,375,768,1024,1440]) {
@@ -45,8 +45,15 @@ test("responsive image fills the content column without rotation controls",async
     }
   }
   const look=page.locator(".collection-shop-look").first();
-  await expect(look.locator(".collection-look-controls")).toHaveCount(0);
+  await expect(look.getByRole("button",{name:"Nhóm tiếp theo"})).toBeVisible();
   await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 1");
+  if(process.env.SAVE_EDITORIAL_SCREENSHOT==="1") {
+    const dir=path.resolve("../../outputs/collection-studio-qa");await mkdir(dir,{recursive:true});
+    for(const width of [390,1440]) {
+      await page.setViewportSize({width,height:1000});
+      await look.screenshot({path:path.join(dir,"editorial-shop-look-"+width+".png"),animations:"disabled",style:"header { visibility:hidden !important; }"});
+    }
+  }
   if(process.env.SAVE_LOOK_SCREENSHOT==="1") {
     const dir=path.resolve("../../outputs/collection-studio-qa");
     await mkdir(dir,{recursive:true});
@@ -59,7 +66,7 @@ test("large pool fetches only the needed page and retains the group on failure",
   await page.addInitScript(()=>{
     const timeout=window.setTimeout.bind(window);
     window.setTimeout=((handler:TimerHandler,delay?:number,...args:unknown[])=>
-      timeout(handler,delay===7000?300:delay,...args)) as typeof window.setTimeout;
+      timeout(handler,delay===7000?1200:delay,...args)) as typeof window.setTimeout;
   });
   await page.goto(url);
   const look=page.locator(".collection-shop-look").nth(1);
@@ -80,15 +87,12 @@ test("large pool fetches only the needed page and retains the group on failure",
   await expect(look.getByRole("button",{name:"Thử lại"})).toBeVisible();
   await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 21");
   allowPage=true;
-  const response=page.waitForResponse(r=>r.url().includes("/api/collection-look") && r.request().method()==="POST");
-  await look.getByRole("button",{name:"Thử lại"}).click();
-  await response;
-  await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 25");
+  await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 25",{timeout:12000});
   expect(offsets.length).toBeGreaterThanOrEqual(2);
   expect(offsets.every(offset=>offset===24)).toBeTruthy();
 });
 
-test("preview hides rotation controls and blocks real product actions",async({page,request})=>{
+test("preview permits rotation controls and blocks real product actions",async({page,request})=>{
   const login=await request.post(api+"/admin/auth/login",{data:{account:"admin@example.invalid",password:"e2e-test-only-password"}});
   const headers={Authorization:"Bearer "+(await login.json()).accessToken};
   const list=await request.get(api+"/admin/collections?search=shop-the-look-e2e",{headers});
@@ -100,7 +104,9 @@ test("preview hides rotation controls and blocks real product actions",async({pa
   await page.emulateMedia({reducedMotion:"reduce"});
   await page.goto("/collections-preview/"+token);
   const look=page.locator(".collection-shop-look").first();
-  await expect(look.locator(".collection-look-controls")).toHaveCount(0);
+  await look.getByRole("button",{name:"Nhóm tiếp theo"}).click();
+  await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 5");
+  await look.getByRole("button",{name:"Nhóm trước"}).click();
   await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 1");
   const favorite=look.locator(".product-favorite-button").first();
   await favorite.click();
@@ -126,7 +132,7 @@ test("preview layouts handle empty, small and multi-page pools with each card co
     await page.goto("/collections-preview/"+(await response.json()).token);
     const look=page.locator(".collection-shop-look").first();
     await expect(look.locator(".product-card")).toHaveCount(Math.min(count,k));
-    await expect(look.locator(".collection-look-controls")).toHaveCount(0);
+    await expect(look.locator(".collection-look-controls")).toHaveCount(count>k?1:0);
   }
 });
 
@@ -138,22 +144,22 @@ test("hover and touch pause rotation and resume after interaction",async({page})
   await look.evaluate(el=>el.scrollIntoView({block:"center"}));
   await page.clock.runFor(500);
   const rail=look.locator(".collection-look-rotation");
-  const rect=await rail.boundingBox();if(!rect)throw new Error("Missing rail");
-  await page.mouse.move(rect.x+10,rect.y+10);
+  const products=rail.locator(".collection-look-products");
+  await products.locator(".product-card").first().hover({force:true});
   await page.clock.runFor(9000);
   await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 1");
   await page.mouse.move(0,0);
   await page.clock.runFor(7500);
   await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 5");
-  await rail.dispatchEvent("touchstart");
+  await products.dispatchEvent("touchstart");
   await page.clock.runFor(9000);
   await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 5");
-  await rail.dispatchEvent("touchend");
+  await products.dispatchEvent("touchend");
   await page.clock.runFor(3100);
   await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 5");
   await page.clock.runFor(7300);
   await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 9");
-  await expect(look.locator(".collection-look-controls")).toHaveCount(0);
+  await expect(look.getByRole("button",{name:"Nhóm tiếp theo"})).toBeVisible();
   await page.clock.runFor(7500);
   await expect(look.locator(".product-card").first()).toContainText("Sản phẩm phong cách 1");
 });

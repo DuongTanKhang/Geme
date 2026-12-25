@@ -12,6 +12,7 @@ import { CollectionPreviewGuard, CollectionRail, CollectionVideo } from "./colle
 import { CollectionLookMedia, CollectionLookRotation } from "./collection-look-rotation";
 
 const space = { none:"0",xs:"8px",sm:"16px",md:"24px",lg:"40px",xl:"64px" };
+const mobileSpace = { ...space, md:"16px" };
 const aspect = { wide:"2.5 / 1",landscape:"4 / 3",square:"1 / 1",portrait:"3 / 4" };
 function mediaStyle(m: Media): CSSProperties {
   return { "--collection-aspect":aspect[m.aspect], "--collection-mobile-aspect":aspect[m.mobileAspect || m.aspect], "--collection-fit":m.fit, "--collection-focus":m.focusX+"% "+m.focusY+"%" } as CSSProperties;
@@ -63,7 +64,7 @@ function surfaceVars(surface:SurfaceStyle|undefined,theme:Appearance["theme"],sh
   return vars as CSSProperties;
 }
 function Banner({ config: c, view, appearance }: { config: Extract<LayoutBlock,{type:"collection-banner"|"collection-feature"}>["config"]; view: CollectionView; appearance:Appearance }) {
-  return <div className={"collection-banner collection-banner--"+c.variant} style={surfaceVars(appearance.customSurface,appearance.theme)}>
+  return <div className={"collection-banner collection-banner--"+c.variant} data-banner-height={c.bannerHeight || "auto"} style={surfaceVars(appearance.customSurface,appearance.theme)}>
     <div className="collection-banner-copy"><Copy config={c}/>{c.cta && <CtaLink target={c.cta.target} label={c.cta.label} view={view}/>}</div>
     {(c.media || c.texture) && <div className={"collection-banner-media"+(c.texture && c.media?" has-texture":"")}>{c.texture && <MediaImage media={c.texture}/>}<MediaImage media={c.media}/></div>}
   </div>;
@@ -97,7 +98,7 @@ function Block({ block:b, view, promotions, query, lookContext }: { block: Layou
       const rotation=c.rotation || {visibleCount:Math.min(4,c.grid.desktop) as 1|2|3|4,autoplay:false,intervalSec:7 as const,transition:"none" as const,allProducts:false};
       return <div className="collection-feature">
         {c.showBanner && <Banner config={c} view={view} appearance={b.appearance}/>}
-        {c.showProducts && <div className="collection-feature-shelf" style={surfaceVars(c.productSurface,"paper",true)}>
+        {c.showProducts && hasProducts(b,view) && <div className="collection-feature-shelf" style={surfaceVars(c.productSurface,"paper",true)}>
           <CollectionLookRotation key={b.id+":"+view.revision+":"+(lookContext?.kind==="preview"?lookContext.token:JSON.stringify(c.source))+":"+(view.lookPools?.[b.id]?.total ?? products.length)+":"+products.map(p=>p.id).join(",")}
             variant="feature" blockId={b.id} revision={view.revision} context={lookContext} rotation={rotation}
             initialProducts={products} pool={view.lookPools?.[b.id]} promotions={promotions} display={c}
@@ -113,7 +114,7 @@ function Block({ block:b, view, promotions, query, lookContext }: { block: Layou
       const page=view.blockPages?.[b.id];
       const target=p.source.mode==="collection" ? {kind:"collection" as const,id:p.source.collectionId} : undefined;
       return <><>{<Copy config={c}/>}
-          {rail ? <CollectionRail>{cards(p)}</CollectionRail> : <div className="collection-grid" style={gridStyle(p.grid.desktop,p.grid.mobile,p.grid.tablet,p.grid.aspect)}>{cards(p)}</div>}
+          {rail ? <CollectionRail style={gridStyle(p.grid.desktop,p.grid.mobile,p.grid.tablet,p.grid.aspect)}>{cards(p)}</CollectionRail> : <div className="collection-grid" style={gridStyle(p.grid.desktop,p.grid.mobile,p.grid.tablet,p.grid.aspect)}>{cards(p)}</div>}
           {p.showViewAll && target && <CtaLink target={target} label={p.viewAllLabel || "Xem trọn bộ sưu tập"} view={view}/>}
           {page && !view.preview && page.total > page.pageSize && <nav className="collection-pagination" aria-label="Trang sản phẩm">
             {page.page>1 && <a href={pageHref(page.page-1)}>← Trước</a>}<span>Trang {page.page} / {Math.ceil(page.total/page.pageSize)}</span>
@@ -140,13 +141,36 @@ function Block({ block:b, view, promotions, query, lookContext }: { block: Layou
     case "divider": return <div className={b.config.line ? "collection-divider" : ""} style={{paddingTop:space[b.config.spacing]}}/>;
   }
 }
+function hasProducts(block: LayoutBlock, view: CollectionView) {
+  return (view.blockProducts[block.id] || []).some(id=>Boolean(view.productsById[id])) ||
+    (view.lookPools?.[block.id]?.total || 0)>0 || (view.blockPages?.[block.id]?.total || 0)>0;
+}
+function emptyReason(block: LayoutBlock, view: CollectionView): string | undefined {
+  if (block.type==="collection-grid" || block.type==="related-collections") {
+    if (!block.config.collectionIds.some(id=>Boolean(view.collectionsById[id])))
+      return "Chưa có bộ sưu tập nào đủ điều kiện hiển thị. Kiểm tra trạng thái xuất bản và ảnh bìa.";
+  }
+  if ((block.type==="product-grid" || block.type==="product-rail" || block.type==="product-spotlight") && !hasProducts(block,view))
+    return "Chưa có sản phẩm nào đủ điều kiện hiển thị. Kiểm tra nguồn sản phẩm.";
+  if (block.type==="collection-feature" && block.config.showProducts && !hasProducts(block,view))
+    return "Chưa có sản phẩm nào đủ điều kiện hiển thị. Kiểm tra nguồn sản phẩm.";
+}
+function shouldRender(block: LayoutBlock, view: CollectionView) {
+  if (view.preview) return true;
+  if (block.type==="collection-feature")
+    return Boolean((block.config.showBanner && (block.config.media || block.config.texture)) ||
+      (block.config.showProducts && hasProducts(block,view)));
+  if (emptyReason(block,view)) return false;
+  return true;
+}
 export function CollectionRenderer({ view, promotions = [], query="", lookContext }: { view: CollectionView; promotions?: StorePromotion[]; query?:string; lookContext?:LookContext }) {
-  const blocks=view.document.layout.blocks.filter(b=>b.enabled);
+  const blocks=view.document.layout.blocks.filter(b=>b.enabled && shouldRender(b,view));
   const content=<main className="collection-page">
     {!blocks.length && <div className="collection-empty"><h1>Bộ sưu tập</h1><p>Nội dung đang được cập nhật.</p></div>}
     {blocks.map(b=><section key={b.id} id={b.anchor} data-collection-block={b.id} className={["collection-section","collection-width-"+b.appearance.width,"collection-theme-"+b.appearance.theme,"collection-visible-"+b.visibility,"collection-align-"+b.appearance.align,"collection-scale-"+b.appearance.scale, ...(b.type==="collection-banner" || b.type==="collection-feature"?["collection-section--banner"]:b.appearance.customSurface?["collection-section--custom"]:[])].join(" ")}
-      style={{...surfaceVars(b.appearance.customSurface,b.appearance.theme),"--collection-top":space[b.appearance.top],"--collection-bottom":space[b.appearance.bottom],"--block-gap":space[b.appearance.gap]} as CSSProperties}>
+      style={{...surfaceVars(b.appearance.customSurface,b.appearance.theme),"--collection-top":space[b.appearance.top],"--collection-bottom":space[b.appearance.bottom],"--collection-mobile-top":mobileSpace[b.appearance.top],"--collection-mobile-bottom":mobileSpace[b.appearance.bottom],"--block-gap":space[b.appearance.gap]} as CSSProperties}>
       <Block block={b} view={view} promotions={promotions} query={query} lookContext={lookContext}/>
+      {view.preview && emptyReason(b,view) && <p className="collection-preview-warning" role="status">{emptyReason(b,view)}</p>}
     </section>)}
   </main>;
   return view.preview ? <CollectionPreviewGuard>{content}</CollectionPreviewGuard> : content;

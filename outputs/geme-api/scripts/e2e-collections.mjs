@@ -46,12 +46,16 @@ async function seedLookFixtures(db) {
   const media={desktopUrl:"/images/home/geme/01-hero-opal.webp",alt:"Ảnh thử nghiệm",fit:"cover",focusX:50,focusY:50,aspect:"landscape"};
   const ids=Array.from({length:100},(_,i)=>"10000000-0000-4000-8000-"+String(i+1).padStart(12,"0"));
   await db.product.createMany({data:ids.map((id,i)=>({
-    id,sku:"LOOK-E2E-"+i,slug:"look-e2e-"+i,name:"Sản phẩm phong cách "+(i+1),
-    kind:"JEWELRY",status:"ACTIVE",price:100000+i*1000,stock:5
+    id,sku:"LOOK-E2E-"+i,slug:"look-e2e-"+i,name:"Sản phẩm phong cách "+(i+1)+(i===0?" — thiết kế trang sức đá quý với tên dài để kiểm tra bố cục":""),
+    kind:"JEWELRY",status:"ACTIVE",price:100000+i*1000,originalPrice:i===0?125000:undefined,stock:5
   }))});
   await db.productImage.createMany({data:ids.map(productId=>({
     productId,url:"/images/home/geme/01-hero-opal.webp",alt:"Ảnh thử nghiệm",isPrimary:true,sortOrder:0
   }))});
+  await db.product.update({where:{id:ids[0]},data:{variants:{create:[
+    {optionKey:"A",quality:"A",sku:"LOOK-E2E-VARIANT-A",price:100000,stock:5,sortOrder:0},
+    {optionKey:"B",quality:"B",sku:"LOOK-E2E-VARIANT-B",price:100000,stock:5,sortOrder:1}
+  ]}}});
   const d=emptyDocument();d.name="Shop the look E2E";d.slug="shop-the-look-e2e";
   d.membership.productIds=ids;
   const look=createBlock("shop-the-look", "20000000-0000-4000-8000-000000000001");
@@ -67,7 +71,7 @@ async function seedLookFixtures(db) {
   await db.collection.create({data:{slug:d.slug,draft:d,status:"PUBLISHED",publishedVersion:1,publishedAt:new Date(),
     products:{create:ids.map((productId,sortOrder)=>({productId,sortOrder}))},
     revisions:{create:{version:1,snapshot:d}}}});
-  const premium=emptyDocument();premium.name="Collection Studio E2E";premium.slug="collection-studio-e2e";
+  const premium=emptyDocument();premium.name="Collection Studio E2E";premium.slug="collection-studio-e2e";premium.coverUrl=media.desktopUrl;
   premium.membership.productIds=ids;
   const banner=createBlock("collection-banner","30000000-0000-4000-8000-000000000001");
   banner.config={...banner.config,title:"Khởi đầu mới",description:"THE TẾT EDIT",media};
@@ -77,7 +81,20 @@ async function seedLookFixtures(db) {
   feature.appearance.theme="emerald";
   premium.layout.blocks=[banner,feature];
   const premiumError=validateDocument(premium)||validatePublish(premium);if(premiumError)throw new Error(premiumError);
-  await db.collection.create({data:{slug:premium.slug,draft:premium,status:"PUBLISHED",publishedVersion:1,publishedAt:new Date(),
+  const publishedPremium=await db.collection.create({data:{slug:premium.slug,draft:premium,status:"PUBLISHED",publishedVersion:1,publishedAt:new Date(),
     products:{create:ids.map((productId,sortOrder)=>({productId,sortOrder}))},
     revisions:{create:{version:1,snapshot:premium}}}});
+  const editorial=emptyDocument();editorial.name="Editorial layout E2E";editorial.slug="editorial-layout-e2e";
+  const gridEmpty=createBlock("collection-grid",randomUUID());
+  gridEmpty.config.title="Tiêu đề không được xuất hiện";gridEmpty.config.collectionIds=[randomUUID()];
+  const gridMixed=createBlock("collection-grid",randomUUID());
+  gridMixed.config.title="Bộ sưu tập hợp lệ";gridMixed.config.collectionIds=[randomUUID(),publishedPremium.id];
+  const emptyProducts=createBlock("product-grid",randomUUID());
+  emptyProducts.config.title="Sản phẩm rỗng không xuất hiện";emptyProducts.config.source={mode:"manual",productIds:[randomUUID()]};
+  const bannerOnly=createBlock("collection-feature",randomUUID());
+  bannerOnly.config={...bannerOnly.config,title:"Banner không có sản phẩm",media,source:{mode:"manual",productIds:[randomUUID()]}};
+  editorial.layout.blocks=[gridEmpty,gridMixed,emptyProducts,bannerOnly];
+  const editorialError=validateDocument(editorial)||validatePublish(editorial);if(editorialError)throw new Error(editorialError);
+  await db.collection.create({data:{slug:editorial.slug,draft:editorial,status:"PUBLISHED",publishedVersion:1,publishedAt:new Date(),
+    revisions:{create:{version:1,snapshot:editorial}}}});
 }

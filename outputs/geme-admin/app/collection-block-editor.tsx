@@ -87,8 +87,8 @@ export function BlockInspector({block,onChange,onDuplicate,onDelete,onMove,landi
   const updateLook=(patch:Partial<LookRotation>)=>config({rotation:{...look,...patch}});
   const changeType=(type:BlockType)=>{
     const next=createBlock(type,block.id), nc=next.config as unknown as Record<string,unknown>;
-    for(const key of ["eyebrow","title","description","media","source"]) {
-      const accepts=key in nc || (key==="media" && ["collection-banner","collection-feature","shop-the-look","product-spotlight","image-text"].includes(type)) || (key!=="media" && key!=="source" && type!=="divider");
+    for(const key of ["eyebrow","title","description","media","source","bannerHeight"]) {
+      const accepts=key in nc || (key==="media" && ["collection-banner","collection-feature","shop-the-look","product-spotlight","image-text"].includes(type)) || (!["media","source","bannerHeight"].includes(key) && type!=="divider");
       if(key in c && accepts) nc[key]=c[key];
     }
     if(type!=="shop-the-look" && type!=="collection-feature" && nc.source && typeof nc.source==="object") {
@@ -164,6 +164,7 @@ export function BlockInspector({block,onChange,onDuplicate,onDelete,onMove,landi
     </div> : <div className="cs-fields">
       <Select label="Thiết bị" value={block.visibility} options={[["all","Tất cả"],["desktop","Desktop"],["mobile","Mobile"]]} onChange={v=>onChange({...block,visibility:v as LayoutBlock["visibility"]})}/>
       <SurfaceEditor label={block.type==="collection-feature"?"Màu banner": "Màu nền"} value={block.appearance.customSurface} theme={block.appearance.theme} onChange={customSurface=>onChange({...block,appearance:{...block.appearance,customSurface}})}/>
+      {(block.type==="collection-banner" || block.type==="collection-feature") && <Select label="Chiều cao banner" value={block.config.bannerHeight || "auto"} options={[["auto","Tự động"],["compact","Gọn"],["standard","Tiêu chuẩn"],["tall","Lớn"]]} onChange={bannerHeight=>config({bannerHeight})}/>}
       {block.type==="collection-feature" && <SurfaceEditor label="Màu khu sản phẩm" value={block.config.productSurface} theme="paper" onChange={(productSurface:SurfaceStyle|undefined)=>config({productSurface})}/>}
       {([["width",["container","wide","full"]],["top",["none","xs","sm","md","lg","xl"]],["bottom",["none","xs","sm","md","lg","xl"]],["gap",["none","xs","sm","md","lg","xl"]],["align",["left","center","right"]],["scale",["small","normal","large","display"]]] as const).map(([key,options])=><Select key={key} label={{width:"Chiều rộng",top:"Khoảng trên",bottom:"Khoảng dưới",gap:"Khoảng cách",align:"Căn chữ",scale:"Cỡ tiêu đề"}[key]} value={block.appearance[key]} options={[...options]} onChange={v=>appearance(key,v)}/>)}
       <Toggle label="Hiển thị khối" value={block.enabled} onChange={enabled=>onChange({...block,enabled})}/>

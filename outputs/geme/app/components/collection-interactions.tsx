@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode, type CSSProperties } from "react";
 export function CollectionPreviewBridge({ children }: { children: ReactNode }) {
   useEffect(()=>{
     if (window.parent===window) return;
@@ -28,12 +28,12 @@ export function CollectionPreviewBridge({ children }: { children: ReactNode }) {
 export function CollectionPreviewGuard({ children }: { children: ReactNode }) {
   return <div onClickCapture={e=>{
     const target=e.target as Element;
-    if (target.closest(".collection-look-retry")) return;
+    if (target.closest("button[data-rotation-control]")) return;
     if (target.closest("a,button,form")) { e.preventDefault(); e.stopPropagation(); }
   }} onSubmitCapture={e=>e.preventDefault()}>{children}</div>;
 }
-export function CollectionRail({ children }: { children: ReactNode }) {
-  return <div className="collection-rail-wrap"><div className="collection-rail" tabIndex={0} aria-label="Danh sách sản phẩm">{children}</div></div>;
+export function CollectionRail({ children, style }: { children: ReactNode; style?:CSSProperties }) {
+  return <div className="collection-rail-wrap"><div className="collection-rail" style={style} tabIndex={0} aria-label="Danh sách sản phẩm">{children}</div></div>;
 }
 export function CollectionVideo({url,poster,autoplay}: {url:string;poster?:string;autoplay:boolean}) {
   const ref=useRef<HTMLVideoElement>(null);
