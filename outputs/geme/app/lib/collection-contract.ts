@@ -10,7 +10,8 @@ export type Sort = "curated"|"newest"|"price-asc"|"price-desc";
 export type Rules = { kind?: "JEWELRY"|"GEMSTONE"|"OTHER"; categoryId?: string; stoneId?: string; isNew?: boolean; inStock?: boolean };
 export type Membership = { mode: "manual"|"rules"|"hybrid"; productIds: string[]; rules: Rules };
 export type ProductSource = { mode: "manual"; productIds: string[] } | { mode: "collection"; collectionId: string; sort: Sort; limit: number } | { mode: "current-collection"; sort: Sort; limit: number };
-export type LookVisibleCount = 1 | 2 | 3 | 4;
+export type FeatureVisibleCount = 1 | 2 | 3 | 4;
+export type LookVisibleCount = FeatureVisibleCount | 5 | 6;
 export type LookInterval = 5 | 7 | 10 | 15;
 export type HexColor = string;
 export type ColorStop = { hex: HexColor; opacity: number; position: number };
@@ -21,9 +22,9 @@ export type BackgroundStyle =
 export type SurfaceStyle = { background: BackgroundStyle; textColor?: "auto" | HexColor; ctaColor?: "auto" | HexColor };
 export const themeColors: Record<Theme,string> = { paper:"#F7F6F2", white:"#FFFFFF", "soft-sage":"#E4ECE5", "warm-neutral":"#EBE7DF", emerald:"#123F36", charcoal:"#2F2C27" };
 export const hexColor = (v:unknown): v is string => typeof v==="string" && /^#[0-9a-f]{6}$/i.test(v);
-export type RotationConfig = { visibleCount: LookVisibleCount; autoplay: boolean; intervalSec: LookInterval; transition: "fade" | "none"; allProducts: boolean };
+export type RotationConfig<T extends LookVisibleCount = LookVisibleCount> = { visibleCount: T; autoplay: boolean; intervalSec: LookInterval; transition: "fade" | "none"; allProducts: boolean };
 export type LookRotation = RotationConfig;
-export const defaultLookRotation: LookRotation = { visibleCount: 4, autoplay: true, intervalSec: 7, transition: "fade", allProducts: false };
+export const defaultLookRotation: RotationConfig<4> = { visibleCount: 4, autoplay: true, intervalSec: 7, transition: "fade", allProducts: false };
 // Existing snapshots stay static until an editor opts into rotation.
 export function normalizeLookRotation(value?: LookRotation): LookRotation {
   return value ? { ...defaultLookRotation, ...value } : { ...defaultLookRotation, autoplay: false };
@@ -38,7 +39,7 @@ export type BlockConfig = {
   "page-heading": Copy; "rich-text": Copy;
   "collection-grid": Copy & { collectionIds: string[]; desktop: 2|3|4; mobile: 1|2; variant: "grid"|"editorial"|"compact"; showName: boolean; showDescription: boolean; showCount: boolean; showArrow: boolean };
   "collection-banner": Banner;
-  "collection-feature": Banner & Products & { showBanner: boolean; showProducts: boolean; layout: "grid"|"rail"; productTitle?: string; productDescription?: string; rotation?: RotationConfig; productSurface?: SurfaceStyle };
+  "collection-feature": Banner & Products & { showBanner: boolean; showProducts: boolean; layout: "grid"|"rail"; productTitle?: string; productDescription?: string; rotation?: RotationConfig<FeatureVisibleCount>; productSurface?: SurfaceStyle };
   "product-grid": Products; "product-rail": Products;
   "shop-the-look": Copy & { media?: Media; source: ProductSource; side: "left"|"right"; hotspots: Array<{ productId: string; x: number; y: number }>; rotation?: LookRotation };
   "product-spotlight": Copy & { productId: string; media?: Media; side: "left"|"right"; ctaLabel?: string };
@@ -89,8 +90,8 @@ const media = (v: unknown) => object(v) && keys(v,["desktopUrl","mobileUrl","alt
 const target = (v: unknown) => object(v) && (v.kind === "internal" ? keys(v,["kind","href"]) && safeInternal(v.href) : keys(v,["kind","id"]) && one(v.kind,["collection","product"]) && uuid(v.id));
 const cta = (v: unknown) => object(v) && keys(v,["label","target"]) && str(v.label,100) && target(v.target);
 const source = (v: unknown, max = 24) => object(v) && (v.mode === "manual" ? keys(v,["mode","productIds"]) && ids(v.productIds,max) : keys(v,v.mode==="collection"?["mode","collectionId","sort","limit"]:["mode","sort","limit"]) && one(v.mode,["collection","current-collection"]) && (v.mode !== "collection" || uuid(v.collectionId)) && one(v.sort,["curated","newest","price-asc","price-desc"]) && integer(v.limit,1,max));
-const rotation = (v: unknown) => object(v) && keys(v,["visibleCount","autoplay","intervalSec","transition","allProducts"]) &&
-  one(v.visibleCount,[1,2,3,4]) && typeof v.autoplay === "boolean" && one(v.intervalSec,[5,7,10,15]) &&
+const rotation = (v: unknown, max: 4 | 6) => object(v) && keys(v,["visibleCount","autoplay","intervalSec","transition","allProducts"]) &&
+  integer(v.visibleCount,1,max) && typeof v.autoplay === "boolean" && one(v.intervalSec,[5,7,10,15]) &&
   one(v.transition,["fade","none"]) && typeof v.allProducts === "boolean";
 const grid = (v: unknown) => object(v) && keys(v,["desktop","tablet","mobile","aspect"]) && one(v.desktop,[2,3,4,5,6]) && one(v.tablet,[2,3,4]) && one(v.mobile,[1,2]) && one(v.aspect,["square","portrait","landscape"]);
 const products = (v: Record<string, unknown>) => source(v.source) && grid(v.grid) && integer(v.limit,1,24) && ["inStock","showPrice","showWishlist","showQuickAdd","showViewAll"].every(k => typeof v[k] === "boolean") && (v.viewAllLabel === undefined || str(v.viewAllLabel,100));
@@ -183,14 +184,14 @@ export function validateLayout(value: unknown): string | null {
       case "collection-grid": ok = ids(c.collectionIds,100) && one(c.desktop,[2,3,4]) && one(c.mobile,[1,2]) && one(c.variant,["grid","editorial","compact"]) && ["showName","showDescription","showCount","showArrow"].every(k=>typeof c[k]==="boolean"); break;
       case "collection-banner": ok = banner(c); break;
       case "collection-feature": ok = banner(c) && (c.rotation===undefined ? products(c) :
-        rotation(c.rotation) && source(c.source,1000) && grid(c.grid) && integer(c.limit,1,24) &&
+        rotation(c.rotation,4) && source(c.source,1000) && grid(c.grid) && integer(c.limit,1,24) &&
         ["inStock","showPrice","showWishlist","showQuickAdd","showViewAll"].every(k=>typeof c[k]==="boolean") &&
         (c.viewAllLabel===undefined || str(c.viewAllLabel,100))) &&
         (c.productTitle===undefined || str(c.productTitle,180)) && (c.productDescription===undefined || str(c.productDescription,4000)) &&
         (c.productSurface===undefined || surface(c.productSurface)) &&
         typeof c.showBanner === "boolean" && typeof c.showProducts === "boolean" && one(c.layout,["grid","rail"]); break;
       case "product-grid": case "product-rail": ok = products(c); break;
-      case "shop-the-look": ok = (!c.media || media(c.media)) && (c.rotation === undefined || rotation(c.rotation)) && source(c.source,c.rotation === undefined ? 24 : 1000) && one(c.side,["left","right"]) && Array.isArray(c.hotspots) && c.hotspots.length <= 4 && c.hotspots.every(h=>object(h)&&keys(h,["productId","x","y"])&&uuid(h.productId)&&integer(h.x,0,100)&&integer(h.y,0,100)); break;
+      case "shop-the-look": ok = (!c.media || media(c.media)) && (c.rotation === undefined || rotation(c.rotation,6)) && source(c.source,c.rotation === undefined ? 24 : 1000) && one(c.side,["left","right"]) && Array.isArray(c.hotspots) && c.hotspots.length <= 4 && c.hotspots.every(h=>object(h)&&keys(h,["productId","x","y"])&&uuid(h.productId)&&integer(h.x,0,100)&&integer(h.y,0,100)); break;
       case "product-spotlight": ok = (c.productId === "" || uuid(c.productId)) && (!c.media || media(c.media)) && one(c.side,["left","right"]) && (!c.ctaLabel || str(c.ctaLabel,100)); break;
       case "image-text": ok = (!c.media || media(c.media)) && one(c.side,["left","right"]) && (!c.cta || cta(c.cta)); break;
       case "editorial-mosaic": ok = Array.isArray(c.items) && c.items.length <= 4 && c.items.every(i=>object(i)&&keys(i,["media","target"])&&media(i.media)&&(!i.target||target(i.target))); break;

@@ -69,7 +69,8 @@ export function CollectionLookRotation({blockId,revision,context,rotation,initia
   initialProducts:StoreProduct[];pool?:LookPool;promotions:StorePromotion[];
   variant?:"look"|"feature"; display?:{showPrice:boolean;showWishlist:boolean;showQuickAdd:boolean}; heading?:ReactNode;
 }) {
-  const settings=normalizeLookRotation(rotation), k=settings.visibleCount;
+  const settings=normalizeLookRotation(rotation), maxVisible=variant==="feature"?4:6;
+  const k=Math.min(maxVisible,settings.visibleCount);
   const router=useRouter();
   const initial=uniqueLookItems(initialProducts);
   const pageSize=pool?.pageSize || 24;
@@ -158,11 +159,11 @@ export function CollectionLookRotation({blockId,revision,context,rotation,initia
 
   const ensureGroup=useCallback(async (index:number)=>{
     const state=dataRef.current;
-    const offsets=new Set(lookGroupIndices(state.total,k,index)
+    const offsets=new Set(lookGroupIndices(state.total,k,index,maxVisible)
       .filter(i=>!state.items.has(i)).map(i=>Math.floor(i/pageSize)*pageSize));
     const results=await Promise.all([...offsets].map(loadPage));
     return results.every(Boolean);
-  },[k,pageSize,loadPage]);
+  },[k,maxVisible,pageSize,loadPage]);
 
   const go=useCallback(async (direction:number, automatic:boolean):Promise<RotationResult>=>{
     if(!alive.current || (automatic && !canAutoplayRef.current)) return "cancelled";
@@ -241,7 +242,7 @@ export function CollectionLookRotation({blockId,revision,context,rotation,initia
 
   const touchStart=()=>{clearTimeout(touchTimer.current);setTouch(true);};
   const touchEnd=()=>{clearTimeout(touchTimer.current);touchTimer.current=setTimeout(()=>setTouch(false),3000);};
-  const shown=lookGroupIndices(data.total,k,group).flatMap(i=>data.items.has(i)?[data.items.get(i)!]:[]);
+  const shown=lookGroupIndices(data.total,k,group,maxVisible).flatMap(i=>data.items.has(i)?[data.items.get(i)!]:[]);
   const groupCount=Math.ceil(data.total/k);
   return <div ref={root} className={"collection-look-rotation"+(variant==="feature"?" collection-feature-rotation":"")}
     onFocusCapture={e=>{const target=e.target as Element;setFocus(target.matches(":focus-visible") && !target.closest("[data-rotation-control]"));}}

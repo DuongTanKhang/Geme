@@ -45,10 +45,10 @@ test("shop-the-look rotation validates independently of other product blocks", (
   if(look.type!=="shop-the-look") throw new Error("Unexpected block");
   look.config.source={mode:"manual",productIds:Array.from({length:1000},()=>randomUUID())};
   const layout=(block:unknown)=>({schemaVersion:1,blocks:[block]});
-  for(const intervalSec of [5,7,10,15]) for(const visibleCount of [1,2,3,4]) {
+  for(const intervalSec of [5,7,10,15]) for(const visibleCount of [1,2,3,4,5,6]) {
     assert.equal(validateLayout(layout({...look,config:{...look.config,rotation:{...look.config.rotation,intervalSec,visibleCount}}})),null);
   }
-  for(const patch of [{visibleCount:0},{visibleCount:5},{intervalSec:6},{autoplay:1},{allProducts:"yes"},{transition:"slide"},{extra:true}]) {
+  for(const patch of [{visibleCount:0},{visibleCount:7},{visibleCount:2.5},{intervalSec:6},{autoplay:1},{allProducts:"yes"},{transition:"slide"},{extra:true}]) {
     assert.notEqual(validateLayout(layout({...look,config:{...look.config,rotation:{...look.config.rotation,...patch}}})),null);
   }
   const legacy={...look.config};delete legacy.rotation;
@@ -115,8 +115,10 @@ test("feature rotation supports large pools and old snapshots",()=>{
   const old=structuredClone(b);delete old.config.rotation;
   old.config.source={mode:"manual",productIds:[]};old.config.grid.desktop=6;
   assert.equal(validateLayout({schemaVersion:1,blocks:[old]}),null);
-  b.config.rotation!.visibleCount=5 as 4;
-  assert.notEqual(validateLayout({schemaVersion:1,blocks:[b]}),null);
+  for(const visibleCount of [0,5,6,7,2.5]) {
+    const invalid={...b,config:{...b.config,rotation:{...b.config.rotation,visibleCount}}};
+    assert.notEqual(validateLayout({schemaVersion:1,blocks:[invalid]}),null);
+  }
 });
 test("banner heights are optional and validated for both banner types",()=>{
   for(const type of ["collection-banner","collection-feature"] as const) {

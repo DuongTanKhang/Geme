@@ -122,7 +122,7 @@ export function BlockInspector({block,onChange,onDuplicate,onDelete,onMove,landi
       {rotating && <div className="cs-fields"><h4>Bố cục & chuyển sản phẩm</h4>
         {!rotationEnabled ? <><small>Khối cũ đang hiển thị tĩnh.</small><button type="button" onClick={()=>config({rotation:{...defaultLookRotation}})}>Bật cấu hình chuyển sản phẩm</button></> : <>
           {(c.source as ProductSource).mode!=="manual" && <Toggle label="Dùng toàn bộ sản phẩm trong bộ sưu tập" value={Boolean(look?.allProducts)} onChange={allProducts=>updateLook({allProducts})}/>}
-          <Select label="Số ô sản phẩm hiển thị" value={look!.visibleCount} options={[1,2,3,4]} onChange={v=>updateLook({visibleCount:Number(v) as LookRotation["visibleCount"]})}/>
+          <Select label="Số ô sản phẩm hiển thị" value={look!.visibleCount} options={block.type==="shop-the-look"?[1,2,3,4,5,6]:[1,2,3,4]} onChange={v=>updateLook({visibleCount:Number(v) as LookRotation["visibleCount"]})}/>
           <Toggle label="Tự động chuyển sản phẩm" value={look!.autoplay} onChange={autoplay=>updateLook({autoplay})}/>
           <label className="cs-field">Thời gian chuyển<select disabled={!look!.autoplay} value={look!.intervalSec} onChange={e=>updateLook({intervalSec:Number(e.target.value) as LookRotation["intervalSec"]})}>{[5,7,10,15].map(n=><option key={n} value={n}>{n} giây</option>)}</select></label>
           <Select label="Hiệu ứng" value={look!.transition} options={[["fade","Mờ dần"],["none","Không hiệu ứng"]]} onChange={transition=>updateLook({transition:transition as LookRotation["transition"]})}/>
