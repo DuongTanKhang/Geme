@@ -57,6 +57,24 @@ test("feature preview honors typed color and limits product groups",async({page,
   await expect(feature.locator(".product-card").first()).toContainText("Sản phẩm phong cách 1");
   await expect(feature.locator(".product-card")).toHaveCount(4);
 });
+
+test("feature uses the banner CTA without a duplicate collection link",async({page,request})=>{
+  const login=await request.post(api+"/admin/auth/login",{data:{account:"admin@example.invalid",password:"e2e-test-only-password"}});
+  const headers={Authorization:"Bearer "+(await login.json()).accessToken};
+  const list=await request.get(api+"/admin/collections?search=collection-studio-e2e",{headers});
+  const row=(await list.json()).rows[0],document=structuredClone(row.draft),block=document.layout.blocks[1];
+  block.config.source={mode:"collection",collectionId:row.id,sort:"curated",limit:40};
+  block.config.showViewAll=true;
+  block.config.viewAllLabel="Xem trọn bộ sưu tập";
+  block.config.cta={label:"Khám phá bộ sưu tập",target:{kind:"internal",href:"/collections"}};
+  const response=await request.post(api+"/admin/collections/preview",{headers,data:{scope:row.id,document}});
+  expect(response.ok()).toBeTruthy();
+  await page.goto("/collections-preview/"+(await response.json()).token);
+  const feature=page.locator(".collection-feature");
+  await expect(feature.getByRole("link",{name:"Khám phá bộ sưu tập"})).toHaveAttribute("href","/collections");
+  await expect(feature.getByRole("link",{name:"Xem trọn bộ sưu tập"})).toHaveCount(0);
+  await expect(feature.locator(".product-card")).toHaveCount(4);
+});
 test("banner variants preserve media, long copy and CTA on narrow screens",async({page,request})=>{
   test.setTimeout(120_000);
   const login=await request.post(api+"/admin/auth/login",{data:{account:"admin@example.invalid",password:"e2e-test-only-password"}});

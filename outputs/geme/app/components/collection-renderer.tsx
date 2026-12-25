@@ -94,7 +94,6 @@ function Block({ block:b, view, promotions, query, lookContext }: { block: Layou
     case "collection-banner": return <Banner config={b.config} view={view} appearance={b.appearance}/>;
     case "collection-feature": {
       const c=b.config;
-      const target=c.source.mode==="collection" ? {kind:"collection" as const,id:c.source.collectionId} : undefined;
       const rotation=c.rotation || {visibleCount:Math.min(4,c.grid.desktop) as 1|2|3|4,autoplay:false,intervalSec:7 as const,transition:"none" as const,allProducts:false};
       return <div className="collection-feature">
         {c.showBanner && <Banner config={c} view={view} appearance={b.appearance}/>}
@@ -103,7 +102,6 @@ function Block({ block:b, view, promotions, query, lookContext }: { block: Layou
             variant="feature" blockId={b.id} revision={view.revision} context={lookContext} rotation={rotation}
             initialProducts={products} pool={view.lookPools?.[b.id]} promotions={promotions} display={c}
             heading={(c.productTitle || c.productDescription) ? <Copy config={{title:c.productTitle,description:c.productDescription}}/> : undefined}/>
-          {c.showViewAll && target && <div className="collection-feature-view-all"><CtaLink target={target} label={c.viewAllLabel || "Xem trọn bộ sưu tập"} view={view}/></div>}
         </div>}
       </div>;
     }

@@ -153,7 +153,6 @@
 .collection-feature-shelf { background:var(--collection-shelf-bg,#f7f6f2); color:var(--collection-shelf-fg,#123f36); padding:var(--block-gap,24px) 0 0; min-width:0; }
 .collection-feature-shelf-heading .collection-copy { margin-bottom:12px; }
 .collection-feature-shelf .collection-cta { color:var(--collection-shelf-cta); }
-.collection-feature-view-all { text-align:right; }
 .collection-look-rotation { container:look-rotation / inline-size; min-width:0; }
 .collection-feature-rotation .collection-look-products { --rotation-visible-columns:4; grid-template-columns:repeat(var(--rotation-visible-columns),minmax(0,330px)); justify-content:center; align-items:start; gap:clamp(16px,1.4vw,20px); width:100%; min-width:0; }
 .collection-feature-rotation .collection-look-count-1 { --rotation-visible-columns:1; }

@@ -135,7 +135,7 @@ export function BlockInspector({block,onChange,onDuplicate,onDelete,onMove,landi
         {toggle("inStock","Chỉ sản phẩm còn hàng")}{toggle("showPrice","Hiện giá")}{toggle("showWishlist","Hiện yêu thích")}{toggle("showQuickAdd","Hiện thêm giỏ")}{toggle("showViewAll","Hiện xem tất cả")}{text("viewAllLabel","Nhãn xem tất cả")}
       </>}
       {block.type==="collection-feature" && <div className="cs-fields">
-        {toggle("inStock","Chỉ sản phẩm còn hàng")}{toggle("showPrice","Hiện giá")}{toggle("showWishlist","Hiện yêu thích")}{toggle("showQuickAdd","Hiện thêm giỏ")}{toggle("showViewAll","Hiện xem tất cả")}{text("viewAllLabel","Nhãn xem tất cả")}
+        {toggle("inStock","Chỉ sản phẩm còn hàng")}{toggle("showPrice","Hiện giá")}{toggle("showWishlist","Hiện yêu thích")}{toggle("showQuickAdd","Hiện thêm giỏ")}
       </div>}
       {["shop-the-look","image-text","product-spotlight"].includes(block.type) && <>
         <MediaEditor label="Ảnh phong cách" value={c.media as Media|undefined} onChange={media=>config({media})}/>
