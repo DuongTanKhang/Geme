@@ -320,6 +320,10 @@ export class CommerceService implements OnModuleInit, OnModuleDestroy {
     return this.inventoryOperations.releaseOfflinePosDevice();
   }
 
+  async isOfflinePosDeviceRegistered(deviceId: string, registeredAt: string) {
+    return this.inventoryOperations.isOfflinePosDeviceRegistered(deviceId, registeredAt);
+  }
+
   async offlinePosStockReserves() {
     return this.inventoryOperations.offlinePosStockReserves();
   }
@@ -556,6 +560,7 @@ export class CommerceService implements OnModuleInit, OnModuleDestroy {
   private reconcilePendingPos365Payments() { return this.orderManagement.reconcilePendingPos365Payments(); }
 
   async promotions(query: Record<string, string> = {}) {
+    if (query.page !== undefined) return this.adminReads.promotions(query);
     const take = Math.min(Math.max(Number(query.limit) || 500, 1), 500);
     if (query.view === "admin-summary") return this.prisma.promotion.findMany({
       select: { id: true, name: true, code: true, type: true, value: true, status: true, visible: true, startsAt: true, endsAt: true, createdAt: true },

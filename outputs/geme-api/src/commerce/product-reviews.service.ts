@@ -1,6 +1,8 @@
 import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
 import type { AdminIdentity } from "../admin-auth/admin-auth.service.js";
 import { PrismaService } from "../prisma/prisma.service.js";
+import { adminPageResult, parseAdminPage } from "./admin-pagination.js";
+import type { Prisma } from "../generated/prisma/client.js";
 
 const reviewStatuses = ["PENDING", "APPROVED", "REJECTED"] as const;
 
@@ -12,8 +14,7 @@ export class ProductReviewsService {
     const status = String(query.status || "PENDING").toUpperCase();
     if (!reviewStatuses.includes(status as typeof reviewStatuses[number])) throw new BadRequestException("Bộ lọc trạng thái đánh giá không hợp lệ.");
     const search = String(query.search || "").normalize("NFKC").trim().slice(0, 120);
-    const rows = await this.prisma.productReview.findMany({
-      where: {
+    const where = {
         status: status as typeof reviewStatuses[number],
         ...(search ? { OR: [
           { product: { name: { contains: search, mode: "insensitive" } } },
@@ -22,7 +23,10 @@ export class ProductReviewsService {
           { content: { contains: search, mode: "insensitive" } },
           { orderItem: { productSku: { contains: search, mode: "insensitive" } } },
         ] } : {}),
-      },
+      } satisfies Prisma.ProductReviewWhereInput;
+    const pagination = query.page !== undefined ? parseAdminPage(query) : null;
+    const [rows, total] = await Promise.all([this.prisma.productReview.findMany({
+      where,
       select: {
         id: true, rating: true, title: true, content: true, status: true, createdAt: true,
         orderItemId: true,
@@ -30,9 +34,9 @@ export class ProductReviewsService {
         customer: { select: { id: true, name: true, email: true } },
         orderItem: { select: { productName: true, productSku: true, order: { select: { code: true, placedAt: true } } } },
       },
-      orderBy: [{ createdAt: "desc" }], take: 300,
-    });
-    return rows;
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip: pagination?.skip ?? 0, take: pagination?.take ?? 300,
+    }), pagination ? this.prisma.productReview.count({ where }) : Promise.resolve(0)]);
+    return pagination ? adminPageResult(rows, total, pagination.page, pagination.pageSize) : rows;
   }
 
   async moderate(id: string, input: Record<string, unknown>, actor: AdminIdentity) {

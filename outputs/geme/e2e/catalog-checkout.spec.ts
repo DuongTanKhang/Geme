@@ -1,3 +1,4 @@
+import { isolatedAdminHeaders } from "./fixtures/admin-auth";
 import { expect, test } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 
@@ -37,9 +38,7 @@ test("catalog, cart, COD and publication respect the current product state", asy
   const repeat = await place();
   expect(repeat.ok()).toBeTruthy();
   expect((await repeat.json()).id).toBe(order.id);
-  const login = await request.post(api + "/admin/auth/login", { data: { account: "admin@example.invalid", password: "e2e-test-only-password" } });
-  expect(login.ok()).toBeTruthy();
-  const headers = { Authorization: "Bearer " + (await login.json()).accessToken };
+  const headers = await isolatedAdminHeaders(request);
   for (const status of ["ACTIVE", "HIDDEN"]) {
     const update = await request.patch(api + "/products/" + draft + "/publication", { headers, data: { status, reason: "E2E publication test" } });
     expect(update.ok()).toBeTruthy();

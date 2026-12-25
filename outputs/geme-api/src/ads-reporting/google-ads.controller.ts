@@ -13,7 +13,7 @@ export class GoogleAdsController {
 
   @Get("status")
   @RequireAdminPermissions("marketing.read")
-  status() { return this.googleAds.status(); }
+  status() { return this.googleAds.connectionStatus(); }
 
   @Get("accounts")
   @RequireAdminPermissions("marketing.read")

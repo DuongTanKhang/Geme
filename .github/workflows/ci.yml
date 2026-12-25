@@ -44,6 +44,7 @@ jobs:
       - run: pnpm db:generate
       - run: pnpm build
       - run: pnpm test
+      - run: pnpm exec tsx --test src/commerce/offline-pos-grant.spec.ts src/ads-reporting/google-connection-health.spec.ts
       - run: node ../../scripts/sync-collection-contract.mjs --check
       - run: pnpm exec tsx --test src/collections/collection-contract.spec.ts
       - run: pnpm exec tsx --test src/collections/collections-permissions.spec.ts
@@ -132,6 +133,7 @@ jobs:
       - run: pnpm test:product-mapper
       - run: pnpm test:order-payment-qr
       - run: node --experimental-strip-types --test scripts/category-subtree-counts.test.mjs
+      - run: node --experimental-strip-types --test scripts/concurrency-limiter.test.mjs
 
   storefront:
     name: Storefront build and contract tests

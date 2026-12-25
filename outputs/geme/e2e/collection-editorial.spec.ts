@@ -1,3 +1,4 @@
+import { isolatedAdminHeaders } from "./fixtures/admin-auth";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
@@ -6,10 +7,9 @@ import path from "node:path";
 test.skip(process.env.RUN_LOOK_E2E !== "1", "Requires isolated Collection Studio fixtures");
 const api="http://127.0.0.1:4400/api/v1";
 async function fixture(request:APIRequestContext) {
-  const login=await request.post(api+"/admin/auth/login",{data:{account:"admin@example.invalid",password:"e2e-test-only-password"}});
-  expect(login.ok()).toBeTruthy();
-  const headers={Authorization:"Bearer "+(await login.json()).accessToken};
+  const headers = await isolatedAdminHeaders(request);
   const list=await request.get(api+"/admin/collections?search=collection-studio-e2e",{headers});
+  expect(list.ok(), `Collection list returned HTTP ${list.status()}`).toBeTruthy();
   const row=(await list.json()).rows.find((r:{slug:string})=>r.slug==="collection-studio-e2e");
   return {row,headers};
 }
@@ -127,6 +127,7 @@ test("shop looks preserve hotspot coordinates after resizing on both sides",asyn
   test.setTimeout(180_000);
   const f=await fixture(request);
   const list=await request.get(api+"/admin/collections?search=shop-the-look-e2e",{headers:f.headers});
+  expect(list.ok(), `Collection list returned HTTP ${list.status()}`).toBeTruthy();
   const row=(await list.json()).rows[0],d=structuredClone(row.draft),base=d.layout.blocks[0];
   d.layout.blocks=[];
   for(const side of ["left","right"]) for(const slots of [1,2,3,4]) {

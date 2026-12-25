@@ -2,7 +2,8 @@ import { BadRequestException, NotFoundException } from "@nestjs/common";
 import { Prisma } from "../generated/prisma/client.js";
 import type { PrismaService } from "../prisma/prisma.service.js";
 import { adminPageResult, parseAdminPage, vietnamDayRange } from "./admin-pagination.js";
-import { selectAdminProductList } from "./product-read-queries.js";
+import { selectAdminProductList, selectAdminProductSummary } from "./product-read-queries.js";
+import { selectAdminOrder } from "./order-management.service.js";
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const customerListSelect = {
@@ -18,6 +19,33 @@ export function normalizeAdminPhone(value: string) {
 
 export class AdminReadQueries {
   constructor(private readonly db: PrismaService) {}
+
+  async promotions(query: Record<string, string>) {
+    const { page, pageSize, skip, take, search } = parseAdminPage(query);
+    const where: Prisma.PromotionWhereInput = {};
+    const types = ["PERCENTAGE", "FIXED_AMOUNT", "FREE_SHIPPING", "GIFT", "POINTS"];
+    const statuses = ["DRAFT", "SCHEDULED", "ACTIVE", "PAUSED", "ENDED"];
+    if (query.type && !types.includes(query.type)) throw new BadRequestException("Loại khuyến mãi không hợp lệ.");
+    if (query.status && !statuses.includes(query.status)) throw new BadRequestException("Trạng thái khuyến mãi không hợp lệ.");
+    if (query.type) where.type = query.type as Prisma.PromotionWhereInput["type"];
+    if (query.status) where.status = query.status === "PAUSED" ? { in: ["PAUSED", "DRAFT"] } : query.status as Prisma.PromotionWhereInput["status"];
+    if (search) where.OR = [
+      { name: { contains: search, mode: "insensitive" } },
+      { code: { contains: search, mode: "insensitive" } },
+      { description: { contains: search, mode: "insensitive" } },
+    ];
+    const [rows, total, stats] = await Promise.all([
+      this.db.promotion.findMany({ where, skip, take, orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        include: { targets: { include: { category: true, product: true } }, _count: { select: { usages: true } } } }),
+      this.db.promotion.count({ where }),
+      this.db.promotion.groupBy({ by: ["status"], _count: { _all: true } }),
+    ]);
+    const counts = Object.fromEntries(stats.map(row => [row.status, row._count._all]));
+    return { ...adminPageResult(rows, total, page, pageSize), stats: {
+      total: stats.reduce((sum, row) => sum + row._count._all, 0), live: counts.ACTIVE || 0,
+      upcoming: counts.SCHEDULED || 0, ended: counts.ENDED || 0,
+    } };
+  }
 
   async customers(query: Record<string, string>) {
     const { page, pageSize, skip, take, search } = parseAdminPage(query);
@@ -81,7 +109,14 @@ export class AdminReadQueries {
     return { ...row, netCaptured: page.items.find(item => item.id === id)?.netCaptured ?? 0 };
   }
 
-  async orders(query: Record<string, string>) {
+  async order(id: string) {
+    if (!uuid.test(id)) throw new BadRequestException("Mã đơn hàng không hợp lệ.");
+    const row = await this.db.order.findUnique({ where: { id }, select: selectAdminOrder });
+    if (!row) throw new NotFoundException("Không tìm thấy đơn hàng.");
+    return row;
+  }
+
+  async orders(query: Record<string, string>, exportDetails = false) {
     const { page, pageSize, skip, take, search } = parseAdminPage(query);
     const where: Prisma.OrderWhereInput = {};
     if (query.customerId) {
@@ -95,6 +130,11 @@ export class AdminReadQueries {
     }
     if (query.salesChannel) where.salesChannel = query.salesChannel.slice(0, 40);
     if (query.shipping) where.shippingMethod = query.shipping.slice(0, 120);
+    if (query.paymentMethod) {
+      if (!["COD", "BANK_TRANSFER", "MOMO", "CREDIT_CARD", "OTHER"].includes(query.paymentMethod))
+        throw new BadRequestException("Phương thức thanh toán không hợp lệ.");
+      where.payments = { some: { method: query.paymentMethod as Prisma.PaymentWhereInput["method"] } };
+    }
     if (query.payment) {
       const allowed = ["PAID", "PARTIALLY_PAID", "PARTIALLY_REFUNDED", "REFUNDED", "PENDING", "FAILED"];
       if (!allowed.includes(query.payment)) throw new BadRequestException("Trạng thái thanh toán không hợp lệ.");
@@ -137,14 +177,16 @@ export class AdminReadQueries {
         { items: { some: { productSku: { contains: search, mode: "insensitive" } } } },
       ];
     }
+    const counterWhere = { ...where };
+    delete counterWhere.status;
     const [items, total, counters] = await Promise.all([
-      this.db.order.findMany({ where, skip, take, orderBy: [{ placedAt: "desc" }, { id: "desc" }],
+      exportDetails ? this.db.order.findMany({ where, skip, take, orderBy: [{ placedAt: "desc" }, { id: "desc" }], select: selectAdminOrder }) : this.db.order.findMany({ where, skip, take, orderBy: [{ placedAt: "desc" }, { id: "desc" }],
         select: { id: true, code: true, customerName: true, customerPhone: true, customerEmail: true,
           salesChannel: true, status: true, totalAmount: true, placedAt: true, shippingMethod: true,
           items: { take: 1, select: { productName: true, productSku: true } },
           payments: { select: { method: true, status: true, amount: true, paidAt: true, refunds: { select: { amount: true } } } } } }),
       this.db.order.count({ where }),
-      this.db.order.groupBy({ by: ["status"], where, _count: { _all: true } }),
+      this.db.order.groupBy({ by: ["status"], where: counterWhere, _count: { _all: true } }),
     ]);
     return { ...adminPageResult(items, total, page, pageSize), counters };
   }
@@ -179,15 +221,59 @@ export class AdminReadQueries {
       where.categoryId = { in: [...descendants] };
     }
     if (query.new === "true") where.isNew = true;
-    if (search) where.OR = [
+    if (query.stock === "out") where.stock = 0;
+    if (query.stock && query.stock !== "out") throw new BadRequestException("Bộ lọc tồn kho không hợp lệ.");
+    if (query.sphereStoneTypeId) {
+      if (!uuid.test(query.sphereStoneTypeId)) throw new BadRequestException("Mã loại đá không hợp lệ.");
+      where.sphereStoneTypeId = query.sphereStoneTypeId;
+    }
+    if (query.content === "image") {
+      where.images = { none: { url: { not: "" } } };
+      where.variants = { none: { imageUrls: { isEmpty: false } } };
+      where.sphereItems = { none: { imageUrls: { isEmpty: false } } };
+      where.mediaAssets = { none: { tag: "PRODUCT_IMAGE" } };
+    } else if (query.content === "price") {
+      where.OR = [{ price: null }, { price: { lte: 0 } }];
+      where.variants = { none: { price: { gt: 0 } } };
+      where.sphereItems = { none: { price: { gt: 0 } } };
+    } else if (query.content === "description") {
+      const missing = await this.db.$queryRaw<Array<{ id: string }>>`
+        SELECT id::text AS id FROM products
+        WHERE btrim(regexp_replace(coalesce(description, ''), '<[^>]*>', '', 'g')) = ''
+          AND btrim(regexp_replace(coalesce(full_description, ''), '<[^>]*>', '', 'g')) = ''`;
+      where.id = { in: missing.map(row => row.id) };
+    } else if (query.content) throw new BadRequestException("Bộ lọc nội dung không hợp lệ.");
+    if (search) {
+      const textMatch: Prisma.ProductWhereInput = { OR: [
       { name: { contains: search, mode: "insensitive" } }, { sku: { contains: search, mode: "insensitive" } },
       { variants: { some: { sku: { contains: search, mode: "insensitive" } } } },
-    ];
-    const [items, total] = await Promise.all([
-      this.db.product.findMany({ where, select: selectAdminProductList, skip, take,
+      { category: { name: { contains: search, mode: "insensitive" } } },
+      { gemstoneType: { name: { contains: search, mode: "insensitive" } } },
+      { materialOption: { name: { contains: search, mode: "insensitive" } } },
+      { sphereStoneType: { name: { contains: search, mode: "insensitive" } } },
+      ] };
+      where.AND = [textMatch];
+    }
+    const [items, total, counts, emptyCounts, types] = await Promise.all([
+      this.db.product.findMany({ where, select: query.view === "export" ? selectAdminProductSummary : selectAdminProductList, skip, take,
         orderBy: [{ isNew: "desc" }, { createdAt: "desc" }, { id: "asc" }] }),
       this.db.product.count({ where }),
+      query.view === "export" ? Promise.resolve([]) : this.db.product.groupBy({ by: ["kind", "status"], where: { status: { not: "ARCHIVED" } }, _count: { _all: true } }),
+      query.view === "export" ? Promise.resolve([]) : this.db.product.groupBy({ by: ["kind"], where: { status: { not: "ARCHIVED" }, stock: 0 }, _count: { _all: true } }),
+      query.view === "export" ? Promise.resolve([]) : this.db.product.groupBy({ by: ["sphereStoneTypeId", "materialOptionId"], where: {
+        status: { not: "ARCHIVED" }, ...(where.kind ? { kind: where.kind } : {}), ...(where.categoryId ? { categoryId: where.categoryId } : {})
+      } }),
     ]);
-    return adminPageResult(items.map(item => ({ ...item, adminSummary: true })), total, page, pageSize);
+    const typeRows = types as Array<{ sphereStoneTypeId: string | null; materialOptionId: string | null }>;
+    const sphereIds = [...new Set(typeRows.flatMap(t => t.sphereStoneTypeId ? [t.sphereStoneTypeId] : []))];
+    const materialIds = [...new Set(typeRows.flatMap(t => t.materialOptionId ? [t.materialOptionId] : []))];
+    const [spheres, materials] = await Promise.all([
+      sphereIds.length ? this.db.sphereStoneType.findMany({ where: { id: { in: sphereIds } }, select: { id: true, name: true } }) : Promise.resolve([]),
+      materialIds.length ? this.db.materialOption.findMany({ where: { id: { in: materialIds } }, select: { id: true, name: true } }) : Promise.resolve([]),
+    ]);
+    const materialRows = materials as Array<{ id: string; name: string }>;
+    return { ...adminPageResult(items.map(item => ({ ...item, adminSummary: true })), total, page, pageSize),
+      counts, emptyCounts, types: [...spheres.map(s => ({ key: `sphere:${s.id}`, label: s.name })),
+        ...materialRows.filter(m => !typeRows.some(t => t.materialOptionId === m.id && t.sphereStoneTypeId)).map(m => ({ key: `material:${m.id}`, label: m.name }))] };
   }
 }

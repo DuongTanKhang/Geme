@@ -12,12 +12,13 @@ import GooglePlanningPanel from "./google-ads-planning-panel";
 import GoogleAudiencePlanning from "./google-audience-planning";
 import GoogleVisualAssets from "./google-ads-visual-assets";
 import GoogleCustomerMatchPanel from "./google-customer-match-panel";
+import { googleConnectionLabel, googleVerificationTime, type GoogleConnection } from "./google-connection-status";
 import { googleVisualCampaign, type VisualDraft } from "./google-ads-visual-campaign";
 import { GOOGLE_VIETNAM_LOCATION, googleCampaignLocation, GOOGLE_VIEWS, googlePmaxRetailCampaign, googleShoppingCampaign, type GoogleSection } from "./google-ads-manager-utils";
 
 type Request = (path: string, method?: string, body?: unknown) => Promise<any>;
 type Props = { request: Request; canManage: boolean };
-type Status = { configured: boolean; connected: boolean; missing: string[]; customerId: string | null; loginCustomerId: string | null; apiVersion: string; mutationsEnabled: boolean; sensitiveDataEnabled?: boolean; billingOperationsEnabled?: boolean };
+type Status = { configured: boolean; connected: boolean; connection?: GoogleConnection; missing: string[]; customerId: string | null; loginCustomerId: string | null; apiVersion: string; mutationsEnabled: boolean; sensitiveDataEnabled?: boolean; billingOperationsEnabled?: boolean };
 type AdsAccount = { id: string; resourceName: string };
 type ApiMethod = { id: string; service: string; operation: string; description: string; httpMethod: string; path: string; parameters: Record<string, { location?: string; required?: boolean; type?: string; description?: string; enum?: string[] }>; requestSchema: string; responseSchema: string; requestTemplate: string; mutating: boolean; validateOnly: boolean; restriction?: "sensitive" | "billing" | null };
 type Section = SpecialistSection | "overview" | GoogleSection | "productInsights" | "advancedReports" | "shoppingDiagnostics" | "operations" | "planning" | "customerMatch" | "reports" | "api";
@@ -290,7 +291,7 @@ export default function GoogleAdsWorkspace({ request, canManage }: Props) {
   return <section className={styles.shell}>
     <header className={styles.topbar}>
       <div className={styles.brand}><span className={styles.brandIcon}>G</span><span><strong>Google Ads</strong><small>GEME · Kết nối quảng cáo</small></span></div>
-      <div className={styles.topActions}><span className={`${styles.connection} ${status?.connected ? styles.online : ""}`}><i />{statusError ? "Lỗi kết nối API" : status?.connected ? "Đã có thông tin kết nối" : "Chưa kết nối"}</span><a href="https://ads.google.com/" target="_blank" rel="noreferrer">Mở Google Ads ↗</a><button type="button" onClick={() => void loadStatus()}>Làm mới</button></div>
+      <div className={styles.topActions}><span className={`${styles.connection} ${status?.connected ? styles.online : ""}`}><i />{statusError ? "Lỗi kết nối API" : googleConnectionLabel(status?.connection)}</span><a href="https://ads.google.com/" target="_blank" rel="noreferrer">Mở Google Ads ↗</a><button type="button" onClick={() => void loadStatus()}>Làm mới</button></div>
     </header>
 
     <div className={styles.layout}>
@@ -302,6 +303,7 @@ export default function GoogleAdsWorkspace({ request, canManage }: Props) {
       <main className={styles.main}>
         <div className={styles.pageHeading}><div><span className={styles.eyebrow}>QUẢN LÝ QUẢNG CÁO · GEME</span><h1>{heading}</h1><p>{section in GOOGLE_VIEWS ? `Theo dõi và quản lý ${GOOGLE_VIEWS[section as GoogleSection].name.toLocaleLowerCase("vi")} trong tài khoản Google Ads.` : preset?.intro || (section === "api" ? "Tra cứu và thao tác với các phương thức Google Ads nâng cao." : "Tổng hợp trạng thái kết nối và các chỉ số hoạt động của tài khoản.")}</p></div><div className={styles.accountBadge}><label htmlFor="ads-customer-select">Tài khoản Google Ads</label><select id="ads-customer-select" value={selectedCustomerId} onChange={(event) => setSelectedCustomerId(event.target.value)} disabled={!status?.connected}><option value="">Chưa cấu hình</option>{status?.customerId && !accounts.some((account) => account.id === status.customerId) && <option value={status.customerId}>{status.customerId}</option>}{accounts.map((account) => <option key={account.id} value={account.id}>{account.id}</option>)}</select>{status?.loginCustomerId && <small>Truy cập qua MCC {status.loginCustomerId}</small>}</div></div>
 
+        {status && <p>Google Ads · {googleConnectionLabel(status.connection)} · {googleVerificationTime(status.connection)}</p>}
         {status && !status.configured && <section className={styles.setupNotice}><div className={styles.noticeMark}>!</div><div><strong>Cần hoàn tất kết nối Google Ads</strong><p>Thông tin bí mật chỉ được lưu trong môi trường API. Không nhập khóa vào trình duyệt hoặc phần Cài đặt Admin.</p><div className={styles.missing}>{status.missing.map((name) => <code key={name}>{name}</code>)}</div></div></section>}
         {statusError && <div className={styles.error} role="alert">{statusError}</div>}
 

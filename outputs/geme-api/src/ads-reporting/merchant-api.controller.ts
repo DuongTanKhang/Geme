@@ -8,7 +8,7 @@ import { MerchantApiService } from './merchant-api.service.js';
 @UseGuards(AdminAuthGuard)
 export class MerchantApiController {
   constructor(private readonly merchant:MerchantApiService){}
-  @Get('status') @RequireAdminPermissions('marketing.read') status(){return this.merchant.status();}
+  @Get('status') @RequireAdminPermissions('marketing.read') status(){return this.merchant.connectionStatus();}
   @Get('overview') @RequireAdminPermissions('marketing.read') overview(@Query('days') days?: string){return this.merchant.overview(days == null ? 30 : Number(days));}
   @Get('overview-dashboard') @RequireAdminPermissions('marketing.read')
   dashboard(@Query('days') days?: string, @Query('comparison') comparison?: string, @Query('method') method?: string, @Query('statusDays') statusDays?: string) {

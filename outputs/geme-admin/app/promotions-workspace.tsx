@@ -1,6 +1,8 @@
 "use client";
 
 import { useMemo, useState, type FormEvent } from "react";
+import { useAdminPagedList } from "../lib/use-admin-paged-list";
+import { AdminListPagination } from "./admin-list-pagination";
 
 type Promotion = {
   code: string;
@@ -23,8 +25,8 @@ type Promotion = {
 };
 
 type Props = {
-  promotions: Record<string, any>[];
-  onChange: (promotions: Record<string, any>[]) => void;
+  request: (path: string, method?: string, body?: unknown) => Promise<unknown>;
+  mapPromotion: (row: Record<string, any>) => Record<string, any>;
   onCreate: () => void;
   onNotify: (message: string) => void;
   onPersist: (promotion: Promotion) => Promise<Promotion>;
@@ -93,7 +95,7 @@ function PromotionEditor({ initial, onClose, onSave }: { initial?: Promotion; on
   </div>;
 }
 
-export default function PromotionsWorkspace({ promotions, onChange, onCreate, onNotify, onPersist }: Props) {
+export default function PromotionsWorkspace({ request, mapPromotion, onCreate, onNotify, onPersist }: Props) {
   const [query, setQuery] = useState("");
   const [type, setType] = useState("Tất cả loại khuyến mãi");
   const [status, setStatus] = useState("Tất cả trạng thái");
@@ -102,51 +104,42 @@ export default function PromotionsWorkspace({ promotions, onChange, onCreate, on
   const [page, setPage] = useState(1);
   const [editing, setEditing] = useState<Promotion | undefined>();
   const [creating, setCreating] = useState(false);
-  const allPromotions = useMemo(() => campaignRows(promotions), [promotions]);
-  const filtered = useMemo(() => allPromotions.filter((item) => {
-    const text = `${item.name} ${item.code} ${item.description}`.toLocaleLowerCase("vi");
-    return (!query.trim() || text.includes(query.trim().toLocaleLowerCase("vi"))) && (type === "Tất cả loại khuyến mãi" || item.type === type) && (status === "Tất cả trạng thái" || item.status === status);
-  }), [allPromotions, query, type, status]);
-  const pageCount = Math.max(1, Math.ceil(filtered.length / 10));
-  const pageRows = filtered.slice((page - 1) * 10, page * 10);
-  const selected = allPromotions.find((item) => item.code === selectedCode) || filtered[0] || allPromotions[0];
-  const counts = { total: allPromotions.length, live: allPromotions.filter((item) => item.status === "Đang diễn ra").length, upcoming: allPromotions.filter((item) => item.status === "Sắp diễn ra").length, ended: allPromotions.filter((item) => item.status === "Đã kết thúc").length };
-  const commit = (next: Promotion[]) => onChange(next as Record<string, any>[]);
-  const savePromotion = (item: Promotion) => {
-    return onPersist(item).then((saved) => {
-    const exists = allPromotions.some((candidate) => candidate.code === editing?.code || candidate.code === item.code);
-    const next = exists ? allPromotions.map((candidate) => candidate.code === (editing?.code || item.code) ? { ...saved, history: [...(candidate.history || []), { label: editing ? "Thông tin chương trình được cập nhật" : "Chương trình được tạo", date: new Date().toLocaleString("vi-VN") }] } : candidate) : [{ ...saved, history: [{ label: "Chương trình được tạo", date: new Date().toLocaleString("vi-VN") }] }, ...allPromotions];
-    commit(next);
+  const typeCodes: Record<string, string> = { "Giảm giá %": "PERCENTAGE", "Giảm giá theo tiền": "FIXED_AMOUNT", "Miễn phí ship": "FREE_SHIPPING", "Quà tặng": "GIFT", "Tích điểm": "POINTS" };
+  const statusCodes: Record<string, string> = { "Đang diễn ra": "ACTIVE", "Sắp diễn ra": "SCHEDULED", "Đã kết thúc": "ENDED", "Tạm dừng": "PAUSED" };
+  const filters = new URLSearchParams({ search: query.trim(), ...(typeCodes[type] ? { type: typeCodes[type] } : {}), ...(statusCodes[status] ? { status: statusCodes[status] } : {}) });
+  const { items, total, stats, loading, error, refresh, totalPages } = useAdminPagedList<Record<string, any>>(request, "promotions", filters, page, setPage);
+  const pageRows = useMemo(() => campaignRows(items.map(mapPromotion)), [items, mapPromotion]);
+  const selected = pageRows.find((item) => item.code === selectedCode) || pageRows[0];
+  const counts = { total: stats.total || 0, live: stats.live || 0, upcoming: stats.upcoming || 0, ended: stats.ended || 0 };
+  const savePromotion = async (item: Promotion) => {
+    const saved = await onPersist(item);
+    await refresh();
     setSelectedCode(saved.code);
     setCreating(false);
     setEditing(undefined);
     onNotify(editing ? "Đã cập nhật chương trình khuyến mãi vào database." : "Đã tạo chương trình khuyến mãi.");
-    });
   };
-  const updatePromotion = (code: string, changes: Partial<Promotion>, message: string) => {
-    commit(allPromotions.map((item) => item.code === code ? { ...item, ...changes } : item));
-    onNotify(message);
+  const updatePromotion = async (item: Promotion, changes: Partial<Promotion>, message: string) => {
+    try { await onPersist({ ...item, ...changes }); await refresh(); onNotify(message); }
+    catch (cause) { onNotify(cause instanceof Error ? cause.message : "Không thể cập nhật khuyến mãi."); }
   };
   const copyPromotion = (item: Promotion) => {
     if (navigator.clipboard?.writeText) navigator.clipboard.writeText(item.code).then(() => onNotify(`Đã sao chép mã ${item.code}.`)).catch(() => onNotify(`Mã khuyến mãi: ${item.code}`));
     else onNotify(`Mã khuyến mãi: ${item.code}`);
   };
-  const duplicatePromotion = (item: Promotion) => {
-    const base = `${item.code}-COPY`;
-    let code = base;
-    let counter = 2;
-    while (allPromotions.some((row) => row.code === code)) code = `${base}${counter++}`;
-    const copy = { ...item, code, name: `${item.name} (bản sao)`, status: "Tạm dừng", visible: false, uses: 0, history: [{ label: "Sao chép chương trình", date: new Date().toLocaleString("vi-VN") }] };
-    commit([copy, ...allPromotions]);
-    setSelectedCode(code);
-    onNotify(`Đã sao chép chương trình thành mã ${code}.`);
+  const duplicatePromotion = async (item: Promotion) => {
+    const code = `${item.code.slice(0, 35)}-COPY-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
+    const copy = { ...item, apiId: undefined, id: undefined, code, name: `${item.name} (bản sao)`, status: "Tạm dừng", visible: false, uses: 0, history: [] };
+    try { await onPersist(copy); await refresh(); setSelectedCode(code); onNotify(`Đã sao chép chương trình thành mã ${code}.`); }
+    catch (cause) { onNotify(cause instanceof Error ? cause.message : "Không thể sao chép khuyến mãi."); }
   };
-  const deletePromotion = (item: Promotion) => {
+  const deletePromotion = async (item: Promotion) => {
     if (!window.confirm(`Xóa chương trình “${item.name}”?`)) return;
-    commit(allPromotions.filter((row) => row.code !== item.code));
-    const next = allPromotions.find((row) => row.code !== item.code);
-    setSelectedCode(next?.code || "");
-    onNotify("Đã xóa chương trình khuyến mãi.");
+    try {
+      if (!item.apiId) throw new Error("Thiếu mã chương trình.");
+      await request(`promotions/${encodeURIComponent(String(item.apiId))}`, "DELETE");
+      setSelectedCode(""); await refresh(); onNotify("Đã xóa chương trình khuyến mãi.");
+    } catch (cause) { onNotify(cause instanceof Error ? cause.message : "Không thể xóa khuyến mãi."); }
   };
   const submitFilters = (event: FormEvent<HTMLFormElement>) => event.preventDefault();
 
@@ -154,10 +147,10 @@ export default function PromotionsWorkspace({ promotions, onChange, onCreate, on
     <main className="promotions-main">
       <div className="promotions-heading"><div><h1>Khuyến mãi</h1><p>Quản lý các chương trình khuyến mãi, mã giảm giá và ưu đãi dành cho khách hàng.</p></div><button className="button button-primary" onClick={onCreate}><span className="promotion-plus">＋</span>Tạo khuyến mãi mới</button></div>
       <section className="promotion-stats" aria-label="Thống kê khuyến mãi">
-        <button className="promotion-stat" onClick={() => setStatus("Tất cả trạng thái")}><span className="promotion-stat-icon green">◇</span><span><small>Tổng khuyến mãi</small><strong>{counts.total}</strong></span></button>
-        <button className="promotion-stat" onClick={() => setStatus("Đang diễn ra")}><span className="promotion-stat-icon pink">％</span><span><small>Đang diễn ra</small><strong>{counts.live}</strong></span></button>
-        <button className="promotion-stat" onClick={() => setStatus("Sắp diễn ra")}><span className="promotion-stat-icon amber">◷</span><span><small>Sắp diễn ra</small><strong>{counts.upcoming}</strong></span></button>
-        <button className="promotion-stat" onClick={() => setStatus("Đã kết thúc")}><span className="promotion-stat-icon mint">✓</span><span><small>Đã kết thúc</small><strong>{counts.ended}</strong></span></button>
+        <button className="promotion-stat" onClick={() => { setStatus("Tất cả trạng thái"); setPage(1); }}><span className="promotion-stat-icon green">◇</span><span><small>Tổng khuyến mãi</small><strong>{counts.total}</strong></span></button>
+        <button className="promotion-stat" onClick={() => { setStatus("Đang diễn ra"); setPage(1); }}><span className="promotion-stat-icon pink">％</span><span><small>Đang diễn ra</small><strong>{counts.live}</strong></span></button>
+        <button className="promotion-stat" onClick={() => { setStatus("Sắp diễn ra"); setPage(1); }}><span className="promotion-stat-icon amber">◷</span><span><small>Sắp diễn ra</small><strong>{counts.upcoming}</strong></span></button>
+        <button className="promotion-stat" onClick={() => { setStatus("Đã kết thúc"); setPage(1); }}><span className="promotion-stat-icon mint">✓</span><span><small>Đã kết thúc</small><strong>{counts.ended}</strong></span></button>
       </section>
       <section className="promotion-list-panel">
         <form className="promotion-toolbar" onSubmit={submitFilters}>
@@ -167,12 +160,13 @@ export default function PromotionsWorkspace({ promotions, onChange, onCreate, on
           <button className="promotion-date-filter" type="button" onClick={() => onNotify("Bộ lọc ngày sẽ hoạt động khi kết nối dữ liệu.")}><span>▦</span>Lọc theo ngày</button>
           <button className="promotion-filter-button" type="button" aria-label="Bộ lọc nâng cao" onClick={() => onNotify("Bộ lọc nâng cao sẽ có sau khi kết nối dữ liệu.")}>☷</button>
         </form>
+        {error && <p role="alert">{error} <button type="button" onClick={() => void refresh()}>Thử lại</button></p>}
         <div className="promotion-table-scroll"><table className="promotion-table"><thead><tr><th><input type="checkbox" aria-label="Chọn tất cả khuyến mãi"/></th><th>Tên chương trình</th><th>Loại</th><th>Mã giảm giá</th><th>Giá trị</th><th>Thời gian áp dụng</th><th>Trạng thái</th><th>Thao tác</th></tr></thead><tbody>
           {pageRows.length ? pageRows.map((item) => <tr key={item.code} className={selected?.code === item.code ? "selected" : ""} onClick={() => { setSelectedCode(item.code); setTab("Thông tin chung"); }}>
             <td onClick={(event) => event.stopPropagation()}><input type="checkbox" aria-label={`Chọn ${item.name}`}/></td><td><div className="promotion-campaign-cell">{item.image ? <img src={item.image} alt=""/> : <span className="promotion-image-placeholder">◇</span>}<span><strong>{item.name}</strong><small>{item.description}</small></span></div></td><td><span className={`promotion-type ${item.type.includes("ship") ? "ship" : item.type === "Quà tặng" ? "gift" : item.type === "Tích điểm" ? "points" : "discount"}`}>{item.type}</span></td><td className="promotion-code-cell">{item.code}</td><td>{item.discount}</td><td className="promotion-dates-cell">{promotionWindow(item)}</td><td><Status value={item.status}/></td><td onClick={(event) => event.stopPropagation()}><div className="promotion-row-actions"><button aria-label={`Sửa ${item.name}`} onClick={() => { setEditing(item); setCreating(true); }}>✎</button><button aria-label={`Sao chép ${item.name}`} onClick={() => duplicatePromotion(item)}>•••</button></div></td>
-          </tr>) : <tr><td colSpan={8} className="promotion-empty">{allPromotions.length ? "Không tìm thấy chương trình khuyến mãi phù hợp." : "Chưa có chương trình khuyến mãi."}</td></tr>}
+          </tr>) : <tr><td colSpan={8} className="promotion-empty">{loading ? "Đang tải…" : total ? "Không tìm thấy chương trình khuyến mãi phù hợp." : "Chưa có chương trình khuyến mãi."}</td></tr>}
         </tbody></table></div>
-        <div className="promotion-pagination"><span>Hiển thị {filtered.length ? (page - 1) * 10 + 1 : 0} - {Math.min(page * 10, filtered.length)} / {filtered.length} khuyến mãi</span><div><button aria-label="Trang trước" disabled={page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>‹</button>{Array.from({ length: pageCount }, (_, index) => index + 1).map((number) => <button key={number} className={page === number ? "current" : ""} onClick={() => setPage(number)}>{number}</button>)}<button aria-label="Trang sau" disabled={page >= pageCount} onClick={() => setPage((value) => Math.min(pageCount, value + 1))}>›</button></div></div>
+        <AdminListPagination page={page} pages={totalPages} total={total} onPage={setPage}/>
       </section>
     </main>
 
@@ -184,8 +178,8 @@ export default function PromotionsWorkspace({ promotions, onChange, onCreate, on
         {tab === "Thông tin chung" ? <>
           <section className="promotion-detail-card"><h3>Thông tin chung</h3><dl><dt>Loại khuyến mãi</dt><dd><span className="promotion-type discount">{selected.type}</span></dd><dt>Giá trị giảm</dt><dd>{selected.discount}</dd><dt>Mã giảm giá</dt><dd>{selected.code}<button aria-label="Sao chép mã" onClick={() => copyPromotion(selected)}>▢</button></dd><dt>Thời gian áp dụng</dt><dd>{promotionWindow(selected)}</dd><dt>Trạng thái</dt><dd><Status value={selected.status}/></dd></dl></section>
           <section className="promotion-detail-card promotion-conditions"><h3>Điều kiện áp dụng</h3><ul>{selected.conditions.map((condition, index) => <li key={`${condition}-${index}`}>{condition}</li>)}</ul></section>
-          <section className="promotion-visibility"><div><strong>Hiển thị trên website</strong><label className="promotion-switch"><input type="checkbox" checked={selected.visible} onChange={(event) => updatePromotion(selected.code, { visible: event.target.checked }, event.target.checked ? "Đã bật hiển thị chương trình." : "Đã ẩn chương trình trên website.")}/><span/><small>{selected.visible ? "Đang hiển thị" : "Đang ẩn"}</small></label></div></section>
-          <section className="promotion-action-section"><h3>Hành động</h3><div className="promotion-actions"><button onClick={() => { setEditing(selected); setCreating(true); }}>✎ <span>Sửa</span></button><button onClick={() => duplicatePromotion(selected)}>▣ <span>Sao chép</span></button><button onClick={() => updatePromotion(selected.code, { status: selected.status === "Tạm dừng" ? "Đang diễn ra" : "Tạm dừng" }, selected.status === "Tạm dừng" ? "Đã tiếp tục chương trình." : "Đã tạm dừng chương trình.")}>{selected.status === "Tạm dừng" ? "▶" : "Ⅱ"} <span>{selected.status === "Tạm dừng" ? "Tiếp tục" : "Tạm dừng"}</span></button><button className="danger" onClick={() => deletePromotion(selected)}>× <span>Xóa</span></button></div></section>
+          <section className="promotion-visibility"><div><strong>Hiển thị trên website</strong><label className="promotion-switch"><input type="checkbox" checked={selected.visible} onChange={(event) => updatePromotion(selected, { visible: event.target.checked }, event.target.checked ? "Đã bật hiển thị chương trình." : "Đã ẩn chương trình trên website.")}/><span/><small>{selected.visible ? "Đang hiển thị" : "Đang ẩn"}</small></label></div></section>
+          <section className="promotion-action-section"><h3>Hành động</h3><div className="promotion-actions"><button onClick={() => { setEditing(selected); setCreating(true); }}>✎ <span>Sửa</span></button><button onClick={() => duplicatePromotion(selected)}>▣ <span>Sao chép</span></button><button onClick={() => updatePromotion(selected, { status: selected.status === "Tạm dừng" ? "Đang diễn ra" : "Tạm dừng" }, selected.status === "Tạm dừng" ? "Đã tiếp tục chương trình." : "Đã tạm dừng chương trình.")}>{selected.status === "Tạm dừng" ? "▶" : "Ⅱ"} <span>{selected.status === "Tạm dừng" ? "Tiếp tục" : "Tạm dừng"}</span></button><button className="danger" onClick={() => deletePromotion(selected)}>× <span>Xóa</span></button></div></section>
         </> : tab === "Sản phẩm áp dụng" ? <section className="promotion-detail-card promotion-applied-products"><h3>Sản phẩm áp dụng <small>{selected.products.length} nhóm</small></h3>{selected.products.map((product, index) => <div key={`${product}-${index}`}><img src={selected.image} alt=""/><span><strong>{product}</strong><small>{product === "Tất cả sản phẩm" ? "Toàn bộ danh mục" : "Đang áp dụng ưu đãi"}</small></span><b>›</b></div>)}<button className="promotion-outline-button" onClick={() => { setEditing(selected); setCreating(true); }}>Chỉnh sửa phạm vi áp dụng</button></section> : <section className="promotion-detail-card promotion-history"><h3>Lịch sử hoạt động</h3>{selected.history.length ? selected.history.map((entry, index) => <div key={`${entry.label}-${index}`}><i/><span><strong>{entry.label}</strong><small>{entry.date}</small></span></div>) : <p>Chưa có lịch sử cập nhật.</p>}</section>}
       </> : <div className="promotion-detail-empty"><strong>Chọn chương trình</strong><span>Chọn một khuyến mãi để xem chi tiết.</span></div>}
     </aside>

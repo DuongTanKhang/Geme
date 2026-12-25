@@ -42,7 +42,7 @@ export async function retrySerializationConflict<T>(operation: () => Promise<T>,
     }
   }
 }
-const selectAdminOrder = {
+export const selectAdminOrder = {
   id: true, code: true, status: true, customerId: true, customerName: true, customerEmail: true, customerPhone: true,
   salesChannel: true, salesChannelBuyerRef: true, buyerTypeAtCheckout: true,
   shippingAddress: true, shippingMethod: true, trackingCode: true, shippingProvider: true,

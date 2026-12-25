@@ -3,16 +3,17 @@
 import { JewelryDimensions } from "./jewelry-dimensions";
 import { JewelryProductMetadata } from "./jewelry-product-metadata";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useUnsavedChanges } from "../lib/use-unsaved-changes";
 import type { AdminProduct, ProductPriceVariant } from "./products-workspace";
 import type { AdminCategory } from "./categories-workspace";
 import type { MaterialOption } from "./materials-workspace";
 import { uploadProductImage, uploadProductVideo, MAX_PRODUCT_IMAGES, MAX_VARIANT_MEDIA_ITEMS } from "./product-images";
 import { TechnicalImagePicker } from "./technical-image-picker";
-import { apiBaseUrl } from "../lib/api";
 
 type Props = {
   products: AdminProduct[];
+  request: (path: string) => Promise<unknown>;
   categories: AdminCategory[];
   materials: MaterialOption[];
   initialCategory?: AdminCategory;
@@ -84,7 +85,7 @@ const variantMediaKey = (variant: ProductPriceVariant) => JSON.stringify({
   video: String(variant.videoUrl || "").trim(),
 });
 
-export default function ProductCreatePage({ products, categories: categoryRecords, materials, initialCategory, onLoadDetails, onBack, onSave, onNotify }: Props) {
+export default function ProductCreatePage({ request, categories: categoryRecords, materials, initialCategory, onLoadDetails, onBack, onSave, onNotify }: Props) {
   const initialType: "Trang sức" | "Đá quý" = initialCategory?.kind === "Đá quý" ? "Đá quý" : "Trang sức";
   const initialProductCategory = initialCategory?.usage === "stone"
     ? categoryRecords.find((item) => item.kind === "Đá quý" && item.usage === "product" && item.level === 2)
@@ -124,6 +125,8 @@ export default function ProductCreatePage({ products, categories: categoryRecord
     seoTitle: "",
     seoDescription: "",
   });
+  const initialProduct = useRef(product);
+  useUnsavedChanges(product !== initialProduct.current);
   const [imagePreview, setImagePreview] = useState("");
   const [uploadingImages, setUploadingImages] = useState(false);
   const [uploadingCoverVideo, setUploadingCoverVideo] = useState(false);
@@ -132,33 +135,27 @@ export default function ProductCreatePage({ products, categories: categoryRecord
   const [uploadingTechnicalVideo, setUploadingTechnicalVideo] = useState(false);
   const [saving, setSaving] = useState(false);
   const [invalidDimensions, setInvalidDimensions] = useState<Record<string, boolean>>({});
-  const [inventoryProducts, setInventoryProducts] = useState<AdminProduct[]>(products);
+  const [inventoryProducts, setInventoryProducts] = useState<AdminProduct[]>([]);
+  const [inventoryMaterialIds, setInventoryMaterialIds] = useState<string[]>([]);
+  const [inventorySearch, setInventorySearch] = useState("");
+  const [inventoryPage, setInventoryPage] = useState(1);
+  const [inventoryPages, setInventoryPages] = useState(1);
+  const [inventoryRefresh, setInventoryRefresh] = useState(0);
+  const [selectedInventoryProduct, setSelectedInventoryProduct] = useState<AdminProduct>();
   const [inventorySkuRules, setInventorySkuRules] = useState<InventorySkuRule[]>([]);
   const [inventoryLoading, setInventoryLoading] = useState(true);
   const [inventoryError, setInventoryError] = useState("");
   const [selectedInventoryId, setSelectedInventoryId] = useState("");
   const [loadingSkuId, setLoadingSkuId] = useState("");
 
-  const reloadInventory = async () => {
-    setInventoryLoading(true);
-    setInventoryError("");
-    try {
-      const [response, rulesResponse] = await Promise.all([
-        fetch(`${apiBaseUrl}/inventory`, { cache: "no-store" }),
-        fetch(`${apiBaseUrl}/inventory/sku-rules`, { cache: "no-store" }).catch(() => null),
-      ]);
-      if (!response.ok) throw new Error("Không tải được danh sách tồn kho.");
-      const data = await response.json() as { products?: Array<Record<string, any>> };
-      setInventoryProducts((data.products || []).map(fromInventoryProduct));
-      const ruleData = rulesResponse?.ok ? await rulesResponse.json() as { rules?: InventorySkuRule[] } : { rules: [] };
-      setInventorySkuRules(ruleData.rules || []);
-    } catch (error) {
-      setInventoryError(error instanceof Error ? error.message : "Không tải được danh sách tồn kho.");
-      setInventoryProducts(products);
-    } finally { setInventoryLoading(false); }
-  };
-
-  useEffect(() => { void reloadInventory(); }, []);
+  const reloadInventory = () => setInventoryRefresh(value => value + 1);
+  useEffect(() => {
+    let active = true;
+    void request("inventory/sku-rules").then(result => {
+      if (active) setInventorySkuRules((result as { rules?: InventorySkuRule[] }).rules || []);
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, [request]);
 
   const isGemstone = product.productType === "Đá quý";
   const usesQualityPricing = qualityPricing(product.categoryPricingMode);
@@ -186,7 +183,27 @@ export default function ProductCreatePage({ products, categories: categoryRecord
     if (isGemstone) return item.gemstoneTypeId === product.gemstoneTypeId || item.categoryId === selectedCategoryId;
     return item.categoryId === selectedCategoryId || (!item.categoryId && item.category === selectedProductCategory?.name);
   });
-  const availableInventoryMaterialIds = new Set(categoryInventoryProducts.map((item) => item.materialOptionId).filter(Boolean));
+  useEffect(() => {
+    const category = isGemstone ? product.gemstoneTypeId : selectedCategoryId;
+    if (!category) { setInventoryProducts([]); setInventoryMaterialIds([]); setInventoryPages(1); setInventoryLoading(false); return; }
+    let active = true;
+    setInventoryLoading(true); setInventoryError("");
+    const timer = window.setTimeout(() => {
+      const query = new URLSearchParams({ picker: "true", kind: isGemstone ? "GEMSTONE" : "JEWELRY",
+        [isGemstone ? "gemstoneTypeId" : "categoryId"]: category, page: String(inventoryPage), search: inventorySearch });
+      if (!isGemstone && product.materialOptionId) query.set("materialOptionId", product.materialOptionId);
+      void request("inventory/list?" + query).then(result => {
+        if (!active) return;
+        const data = result as { products: Array<Record<string, any>>; materialIds: string[]; totalPages: number };
+        setInventoryProducts(data.products.map(fromInventoryProduct));
+        setInventoryMaterialIds(data.materialIds || []); setInventoryPages(Math.max(1, data.totalPages || 1));
+      }).catch(error => { if (active) { setInventoryProducts([]); setInventoryError(error instanceof Error ? error.message : "Không tải được tồn kho."); } })
+        .finally(() => { if (active) setInventoryLoading(false); });
+    }, 250);
+    return () => { active = false; window.clearTimeout(timer); };
+  }, [request, isGemstone, selectedCategoryId, product.gemstoneTypeId, product.materialOptionId, inventoryPage, inventorySearch, inventoryRefresh]);
+  useEffect(() => { setInventoryPage(1); setInventorySearch(""); }, [selectedCategoryId, product.gemstoneTypeId, product.materialOptionId]);
+  const availableInventoryMaterialIds = new Set(inventoryMaterialIds);
   const availableInventoryStoneNames = new Set(categoryInventoryProducts.map((item) => item.subcategory).filter(Boolean));
   const selectedSkuRule = inventorySkuRules.find((rule) => rule.categoryId === selectedCategoryId);
   const skuRuleMaterialIds = new Set([...(selectedSkuRule?.materialOptionIds || []), ...(selectedSkuRule?.materialPrefixes?.map((item) => item.materialOptionId) || [])]);
@@ -203,7 +220,6 @@ export default function ProductCreatePage({ products, categories: categoryRecord
       : item.stock > 0;
     return hasStock && item.status !== "Đang hoạt động" && (isGemstone ? !product.gemstoneTypeId || item.gemstoneTypeId === product.gemstoneTypeId : !product.materialOptionId || item.materialOptionId === product.materialOptionId || item.subcategory === product.subcategory);
   });
-  const selectedInventoryProduct = inventoryProducts.find((item) => item.apiId === selectedInventoryId);
   const variantRows = useMemo(() => getVariantRows(product), [product]);
   const bangleQualityGroups = useMemo(() => {
     if (!isBangle) return [];
@@ -235,6 +251,7 @@ export default function ProductCreatePage({ products, categories: categoryRecord
 
   const clearInventorySelection = () => {
     setSelectedInventoryId("");
+    setSelectedInventoryProduct(undefined);
     setInvalidDimensions({});
     setProduct((current) => ({
       ...current, id: `SP${String(Date.now()).slice(-6)}`, apiId: undefined, name: "", price: 0, originalPrice: 0,
@@ -271,6 +288,7 @@ export default function ProductCreatePage({ products, categories: categoryRecord
       }
       setInvalidDimensions({});
       setSelectedInventoryId(apiId);
+      setSelectedInventoryProduct(source);
       // Keep the chosen category metadata if a legacy full record lacks it.
       setProduct({
         ...details,
@@ -574,7 +592,7 @@ export default function ProductCreatePage({ products, categories: categoryRecord
                 </>}
               </div>
               {!isGemstone && <JewelryProductMetadata metalMaterial={product.metalMaterial} stoneShape={product.stoneShape} hasStone={Boolean(product.materialOptionId)} compact onChange={(field, value) => update(field, value)}/>}
-              <div className="create-inventory-picker"><div><label className="create-field"><span>Chọn mã SKU còn hàng để đăng bán</span><select value={selectedInventoryId} disabled={inventoryLoading || Boolean(loadingSkuId) || !selectedCategoryId || !availableInventoryProducts.length} onChange={(event) => void selectInventoryProduct(event.target.value)}><option value="">{loadingSkuId ? "Đang tải hồ sơ SKU…" : inventoryLoading ? "Đang tải tồn kho…" : !selectedCategoryId ? "Chọn danh mục trước để lọc SKU" : availableInventoryProducts.length ? "Chọn mã sản phẩm trong kho" : "Không có mã phù hợp đang còn hàng"}</option>{availableInventoryProducts.map((item) => <option key={item.apiId} value={item.apiId}>{item.id} · {item.name} — còn {item.stock}</option>)}</select></label><small>{loadingSkuId ? `Đang tải hồ sơ chi tiết cho SKU ${inventoryProducts.find((item) => item.apiId === loadingSkuId)?.id || "đã chọn"}…` : selectedInventoryProduct ? `Mã ${selectedInventoryProduct.id} còn ${selectedInventoryProduct.stock} sản phẩm trong kho. Số lượng trên website sẽ đồng bộ từ tồn kho.` : !selectedCategoryId ? "Chọn danh mục sản phẩm trước; danh sách SKU sẽ chỉ gồm hàng tồn thuộc danh mục đó." : "Chỉ hiển thị mã chưa đăng bán và còn hàng. Chọn mã này sẽ tải hồ sơ đầy đủ trước khi cho phép lưu."}</small>{inventoryError && <small className="create-inventory-error">{inventoryError}</small>}</div><button type="button" className="button button-quiet" onClick={() => void reloadInventory()} disabled={inventoryLoading || Boolean(loadingSkuId)}>{inventoryLoading ? "Đang tải…" : "↻ Làm mới kho"}</button></div>
+              <div className="create-inventory-picker"><div><input aria-label="Tìm SKU trong kho" placeholder="Tìm tên hoặc SKU trong kho" value={inventorySearch} onChange={event => { setInventorySearch(event.target.value); setInventoryPage(1); }}/><label className="create-field"><span>Chọn mã SKU còn hàng để đăng bán</span><select value={selectedInventoryId} disabled={inventoryLoading || Boolean(loadingSkuId) || !selectedCategoryId || !availableInventoryProducts.length} onChange={(event) => void selectInventoryProduct(event.target.value)}><option value="">{loadingSkuId ? "Đang tải hồ sơ SKU…" : inventoryLoading ? "Đang tải tồn kho…" : !selectedCategoryId ? "Chọn danh mục trước để lọc SKU" : availableInventoryProducts.length ? "Chọn mã sản phẩm trong kho" : "Không có mã phù hợp đang còn hàng"}</option>{availableInventoryProducts.map((item) => <option key={item.apiId} value={item.apiId}>{item.id} · {item.name} — còn {item.stock}</option>)}</select></label><div><button type="button" disabled={inventoryPage <= 1} onClick={() => setInventoryPage(page => page - 1)}>Trước</button> {inventoryPage}/{inventoryPages} <button type="button" disabled={inventoryPage >= inventoryPages} onClick={() => setInventoryPage(page => page + 1)}>Sau</button></div><small>{loadingSkuId ? `Đang tải hồ sơ chi tiết cho SKU ${inventoryProducts.find((item) => item.apiId === loadingSkuId)?.id || "đã chọn"}…` : selectedInventoryProduct ? `Mã ${selectedInventoryProduct.id} còn ${selectedInventoryProduct.stock} sản phẩm trong kho. Số lượng trên website sẽ đồng bộ từ tồn kho.` : !selectedCategoryId ? "Chọn danh mục sản phẩm trước; danh sách SKU sẽ chỉ gồm hàng tồn thuộc danh mục đó." : "Chỉ hiển thị mã chưa đăng bán và còn hàng. Chọn mã này sẽ tải hồ sơ đầy đủ trước khi cho phép lưu."}</small>{inventoryError && <small className="create-inventory-error">{inventoryError}</small>}</div><button type="button" className="button button-quiet" onClick={() => void reloadInventory()} disabled={inventoryLoading || Boolean(loadingSkuId)}>{inventoryLoading ? "Đang tải…" : "↻ Làm mới kho"}</button></div>
               <div className="create-field-row create-brand-row">
                 <label className="create-field"><span>Thương hiệu</span><select defaultValue=""><option value="">GEME</option></select></label>
               </div>

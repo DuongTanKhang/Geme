@@ -7,6 +7,7 @@ import { AdminPermissionService } from '../admin-auth/admin-permissions.js';
 import { PrismaService } from '../prisma/prisma.service.js';
 import { productTextChanges, returnPolicyBody, shippingSettingsBody } from './merchant-settings.js';
 import { filterMerchantProducts, normalizeMerchantProductFilter } from './merchant-product-filter.js';
+import { GoogleConnectionVerifier } from './google-connection-health.js';
 
 type Parameter = { type?: string; location?: string; required?: boolean; pattern?: string; repeated?: boolean; description?: string; enum?: string[] };
 type Property = { type?: string; description?: string; $ref?: string; enum?: string[]; readOnly?: boolean };
@@ -31,6 +32,7 @@ export class MerchantApiService {
   private pending: Promise<NonNullable<MerchantApiService['cached']>> | null = null;
   private tokenCache: { token: string; expires: number } | null = null;
   private tokenLoad: Promise<string> | null = null;
+  private readonly connectionVerifier = new GoogleConnectionVerifier();
   private productStatusCache: { expires: number; values: Map<string, string> } | null = null;
   private productStatusLoad: Promise<Map<string, string>> | null = null;
   private productListCache: { expires: number; products: Record<string, any>[] } | null = null;
@@ -42,6 +44,17 @@ export class MerchantApiService {
     const missing = ['GOOGLE_OAUTH_CLIENT_ID','GOOGLE_OAUTH_CLIENT_SECRET','GMC_REFRESH_TOKEN','GMC_MERCHANT_ID'].filter(key => !process.env[key]?.trim());
     if (process.env.GMC_MERCHANT_ID && !/^\d+$/.test(process.env.GMC_MERCHANT_ID.trim())) missing.push('GMC_MERCHANT_ID (chỉ gồm chữ số)');
     return { configured: !missing.length, merchantId: process.env.GMC_MERCHANT_ID?.trim() || null, missing, mutationsEnabled: enabled('GMC_MUTATIONS_ENABLED'), sensitiveOperationsEnabled: enabled('GMC_SENSITIVE_OPERATIONS_ENABLED') };
+  }
+
+  async connectionStatus() {
+    const status = this.status();
+    const connection = await this.connectionVerifier.verify(status.configured, async () => {
+      const token = await this.accessToken();
+      await this.json(`https://merchantapi.googleapis.com/accounts/v1/accounts/${this.merchantId()}`, {
+        headers: { authorization: `Bearer ${token}` },
+      });
+    });
+    return { ...status, connected: connection.state === 'connected', connection };
   }
 
   async dashboard(input: { days: number; comparison: string; method: string; statusDays: number }) {

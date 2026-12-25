@@ -13,6 +13,7 @@ import { LoyaltyService } from "../loyalty/loyalty.service.js";
 import { OperationsService } from "../operations/operations.service.js";
 import { ProductReviewsService } from "./product-reviews.service.js";
 import { OptionalAegisCustomerGuard, type AegisCustomerIdentity } from "../auth/aegis-customer.guard.js";
+import { issueOfflinePosGrant, verifyOfflinePosGrant } from "./offline-pos-grant.js";
 
 type MediaResponse = { setHeader(name: string, value: string): void; end(data?: Uint8Array): void; redirect(status: number, url: string): unknown };
 type AuthorizationRequest = { headers: { authorization?: string } };
@@ -208,9 +209,23 @@ export class CommerceController {
   @Patch("loyalty/settings") @admin("customers.write") saveLoyaltySettings(@Req() request: AdminRequest, @Body() body: Record<string, unknown>) { return this.loyalty.saveSettings(body, request.adminIdentity); }
   @Post("loyalty/customers/:customerId/adjustment") @admin("customers.write") adjustLoyaltyPoints(@Req() request: AdminRequest, @Param("customerId") customerId: string, @Body() body: Record<string, unknown>) { return this.loyalty.adjustCustomer(customerId, body.points, body.note, request.adminIdentity); }
 
-  @Get("admin/orders/page") @admin("orders.read") @Header("Cache-Control", "private, no-store") adminOrdersPage(@Query() query: Record<string, string>) { return this.commerce.adminReads.orders(query); }
+  @Get("admin/orders/page") @admin("orders.read") @Header("Cache-Control", "private, no-store") adminOrdersPage(@Query() query: Record<string, string>) { return this.commerce.adminReads.orders(query, query.view === "export"); }
+  @Get("admin/orders/:id") @admin("orders.read") @Header("Cache-Control", "private, no-store") adminOrder(@Param("id") id: string) { return this.commerce.adminReads.order(id); }
   @Get("orders") @admin("orders.read") orders(@Query() query: Record<string, string>) { return this.commerce.orders(query); }
-  @Post("admin/pos/offline-device") @admin("orders.write") claimOfflinePosDevice(@Body("deviceId") deviceId: unknown) { return this.commerce.claimOfflinePosDevice(deviceId); }
+  @Post("admin/pos/offline-device") @admin("orders.write") @Header("Cache-Control", "private, no-store")
+  async claimOfflinePosDevice(@Body("deviceId") deviceId: unknown, @Req() request: AdminRequest) {
+    const registration = await this.commerce.claimOfflinePosDevice(deviceId);
+    if (typeof registration.registeredAt !== "string") throw new ConflictException("Không xác minh được thiết bị POS.");
+    return { ...registration, grant: issueOfflinePosGrant(request.adminIdentity.id, registration.deviceId, registration.registeredAt) };
+  }
+  @Post("admin/pos/offline-device/verify") @admin("orders.write") @Header("Cache-Control", "private, no-store")
+  async verifyOfflinePosDevice(@Body("token") token: unknown, @Req() request: AdminRequest) {
+    const grant = verifyOfflinePosGrant(token, request.adminIdentity.id);
+    if (!grant || !await this.commerce.isOfflinePosDeviceRegistered(grant.deviceId, grant.registeredAt)) {
+      throw new ForbiddenException("Quyền POS offline đã hết hạn hoặc bị thu hồi.");
+    }
+    return { authorized: true };
+  }
   @Delete("admin/pos/offline-device") @admin("orders.write") releaseOfflinePosDevice() { return this.commerce.releaseOfflinePosDevice(); }
   @Get("admin/pos/offline-stock-reserves") @admin("orders.read") offlinePosStockReserves() { return this.commerce.offlinePosStockReserves(); }
   @Put("admin/pos/offline-stock-reserves") @admin("inventory.write") saveOfflinePosStockReserves(@Body("reserves") reserves: unknown) { return this.commerce.saveOfflinePosStockReserves(reserves); }
@@ -236,7 +251,16 @@ export class CommerceController {
   @Post("orders") @UseGuards(OptionalAegisCustomerGuard) createStoreOrder(@Req() request: StorefrontOrderRequest, @Body() body: Record<string, any>, @Headers("idempotency-key") idempotencyKey?: string) {
     return this.commerce.createOrder(onlineOrderInput(body), undefined, false, idempotencyKey, request.customerIdentity);
   }
-  @Post("admin/orders") @admin("orders.write") createAdminOrder(@Body() body: Record<string, any>, @Headers("idempotency-key") idempotencyKey?: string) { return this.commerce.createOrder(body, undefined, true, idempotencyKey); }
+  @Post("admin/orders") @admin("orders.write") async createAdminOrder(@Body() body: Record<string, any>, @Req() request: AdminRequest, @Headers("idempotency-key") idempotencyKey?: string) {
+    if (body.offlineClientOrderId) {
+      const grant = verifyOfflinePosGrant(body.offlineGrant, request.adminIdentity.id);
+      if (!grant || !await this.commerce.isOfflinePosDeviceRegistered(grant.deviceId, grant.registeredAt)) {
+        throw new ForbiddenException("Quyền POS offline đã hết hạn hoặc bị thu hồi. Kiểm tra thiết bị trước khi đồng bộ.");
+      }
+    }
+    const { offlineGrant: _grant, ...input } = body;
+    return this.commerce.createOrder(input, undefined, true, idempotencyKey);
+  }
   @Patch("orders/:id/status") @admin("orders.write") orderStatus(@Param("id") id: string, @Req() request: AdminRequest, @Body() body: Record<string, any>) { return this.commerce.updateOrderStatus(id, body.status, request.adminIdentity, body.reason); }
   @Patch("orders/:id/payment") @admin("finance.manage") orderPayment(@Param("id") id: string, @Body() body: Record<string, any>) { return this.commerce.markOrderPaid(id, body.status); }
   @Post("orders/:id/payments") @admin("finance.manage") recordOrderPayment(@Param("id") id: string, @Req() request: AdminRequest, @Body() body: Record<string, any>, @Headers("idempotency-key") idempotencyKey?: string) {

@@ -2,6 +2,7 @@ import { BadGatewayException, BadRequestException, ForbiddenException, Injectabl
 import type { AdminIdentity } from "../admin-auth/admin-auth.service.js";
 import { AdminPermissionService } from "../admin-auth/admin-permissions.js";
 import { PrismaService } from "../prisma/prisma.service.js";
+import { GoogleConnectionVerifier } from "./google-connection-health.js";
 
 type DiscoveryParameter = { type?: string; required?: boolean; description?: string; location?: string; enum?: string[] };
 type DiscoveryMethod = { id: string; description?: string; httpMethod: string; path: string; parameters?: Record<string, DiscoveryParameter>; request?: { $ref?: string }; response?: { $ref?: string } };
@@ -69,6 +70,8 @@ export class GoogleAdsApiService {
   }
   private discoveryCache: { expiresAt: number; document: DiscoveryDocument; methods: CatalogMethod[] } | null = null;
   private accessTokenCache: { token: string; expiresAt: number } | null = null;
+  private tokenLoad: Promise<string> | null = null;
+  private readonly connectionVerifier = new GoogleConnectionVerifier();
 
   constructor(private readonly prisma: PrismaService, private readonly permissions: AdminPermissionService) {}
 
@@ -84,7 +87,7 @@ export class GoogleAdsApiService {
     const version = this.version();
     return {
       configured: missing.length === 0,
-      connected: missing.length === 0,
+      connected: false,
       missing,
       customerId: hasValue("GOOGLE_ADS_CUSTOMER_ID") ? digits(process.env.GOOGLE_ADS_CUSTOMER_ID!) : null,
       loginCustomerId: hasValue("GOOGLE_ADS_LOGIN_CUSTOMER_ID") ? digits(process.env.GOOGLE_ADS_LOGIN_CUSTOMER_ID!) : null,
@@ -94,6 +97,14 @@ export class GoogleAdsApiService {
       billingOperationsEnabled: process.env.GOOGLE_ADS_BILLING_OPERATIONS_ENABLED?.trim().toLowerCase() === "true",
       mode: "read_and_manage_when_enabled",
     };
+  }
+
+  async connectionStatus() {
+    const status = this.status();
+    const connection = await this.connectionVerifier.verify(status.configured, () => this.query({
+      customerId: status.customerId, query: "SELECT customer.id FROM customer LIMIT 1",
+    }));
+    return { ...status, connected: connection.state === "connected", connection };
   }
 
   async accounts() {
@@ -309,6 +320,13 @@ export class GoogleAdsApiService {
 
   private async accessToken() {
     if (this.accessTokenCache && this.accessTokenCache.expiresAt > Date.now() + 30_000) return this.accessTokenCache.token;
+    if (this.tokenLoad) return this.tokenLoad;
+    const pending = this.refreshAccessToken();
+    this.tokenLoad = pending;
+    try { return await pending; } finally { if (this.tokenLoad === pending) this.tokenLoad = null; }
+  }
+
+  private async refreshAccessToken() {
     for (const key of ["GOOGLE_OAUTH_CLIENT_ID", "GOOGLE_OAUTH_CLIENT_SECRET", "GOOGLE_ADS_REFRESH_TOKEN"]) if (!hasValue(key)) throw new ServiceUnavailableException(`Thiếu cấu hình ${key} trong môi trường riêng của API.`);
     const form = new URLSearchParams({ client_id: process.env.GOOGLE_OAUTH_CLIENT_ID!.trim(), client_secret: process.env.GOOGLE_OAUTH_CLIENT_SECRET!.trim(), refresh_token: process.env.GOOGLE_ADS_REFRESH_TOKEN!.trim(), grant_type: "refresh_token" });
     const result = await this.googleJson("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: form.toString() });
@@ -325,6 +343,9 @@ export class GoogleAdsApiService {
     let data: any;
     try { data = await response.json(); } catch { data = null; }
     if (!response.ok) {
+      if (url === "https://oauth2.googleapis.com/token" && data?.error === "invalid_grant") {
+        throw new BadGatewayException({ code: "GOOGLE_ADS_REAUTH_REQUIRED", status: 401 });
+      }
       const fieldLabels: Record<string, string> = { contains_eu_political_advertising: "Khai báo quảng cáo EU", campaign_budget: "Ngân sách", merchant_id: "Tài khoản Merchant Center", feed_label: "Nhãn nguồn hàng", final_urls: "Trang đích", cpc_bid_micros: "Giá thầu", name: "Tên", status: "Trạng thái" };
       const problems = Array.isArray(data?.error?.details) ? data.error.details.flatMap((detail: any) => Array.isArray(detail?.errors) ? detail.errors : []).slice(0, 5) : [];
       const details = problems.map((problem: any) => {

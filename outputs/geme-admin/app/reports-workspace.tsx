@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 type Grain = "day" | "week" | "month" | "quarter" | "year";
 type Report = {
@@ -69,6 +69,12 @@ export default function ReportsWorkspace({ request }: Props) {
   const [customerSearch, setCustomerSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [profitError, setProfitError] = useState("");
+  const [marketingError, setMarketingError] = useState("");
+  const [customerRequested, setCustomerRequested] = useState(false);
+  const customerPanel = useRef<HTMLElement>(null);
+  const generation = useRef(0);
+  const customerGeneration = useRef(0);
   const [showAllProducts, setShowAllProducts] = useState(false);
   const [productKindFilter, setProductKindFilter] = useState("JEWELRY");
   const rangeStart = startFor(anchor, grain);
@@ -83,35 +89,58 @@ export default function ReportsWorkspace({ request }: Props) {
   const isCurrentPeriod = startFor(todayVN(), grain) === rangeStart;
 
   const load = useCallback(async () => {
-    setLoading(true); setError("");
+    const current = ++generation.current;
+    setLoading(true); setError(""); setProfitError(""); setMarketingError("");
+    setReport(null); setProfit(null); setMarketing(null);
     const from = vnMidnight(rangeStart).toISOString();
     const endExclusive = vnMidnight(rangeNext).toISOString();
     const to = new Date(new Date(endExclusive).getTime() - 1).toISOString();
     const marketingTo = endExclusive;
-    try {
-      const [reportData, profitData, marketingData] = await Promise.all([
-        request(`reports/overview?${new URLSearchParams({ from, to })}`),
-        request(`reports/gross-profit?${new URLSearchParams({ grain: "day", from, to })}`),
-        request(`admin/marketing/overview?${new URLSearchParams({ from, to: marketingTo, cohorts: "false" })}`),
-      ]);
-      setReport(reportData as Report); setProfit(profitData as Profit); setMarketing(marketingData as Marketing);
-    } catch (caught) { setError(caught instanceof Error ? caught.message : "Không tải được dữ liệu phân tích."); }
-    finally { setLoading(false); }
+    const message = (caught: unknown) => caught instanceof Error ? caught.message : "Không tải được dữ liệu.";
+    await Promise.all([
+      request(`reports/overview?${new URLSearchParams({ from, to })}`)
+        .then(value => { if (current === generation.current) setReport(value as Report); })
+        .catch(caught => { if (current === generation.current) setError(message(caught)); })
+        .finally(() => { if (current === generation.current) setLoading(false); }),
+      request(`reports/gross-profit?${new URLSearchParams({ grain: "day", from, to })}`)
+        .then(value => { if (current === generation.current) setProfit(value as Profit); })
+        .catch(caught => { if (current === generation.current) setProfitError(message(caught)); }),
+      request(`admin/marketing/overview?${new URLSearchParams({ from, to: marketingTo, cohorts: "false" })}`)
+        .then(value => { if (current === generation.current) setMarketing(value as Marketing); })
+        .catch(caught => { if (current === generation.current) setMarketingError(message(caught)); }),
+    ]);
   }, [request, rangeStart, rangeNext]);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { void load(); return () => { generation.current++; }; }, [load]);
+
+  useEffect(() => {
+    const panel = customerPanel.current;
+    if (!panel || customerRequested) return;
+    if (!("IntersectionObserver" in window)) { setCustomerRequested(true); return; }
+    const observer = new IntersectionObserver(entries => {
+      if (entries.some(entry => entry.isIntersecting)) { setCustomerRequested(true); observer.disconnect(); }
+    }, { rootMargin: "250px" });
+    observer.observe(panel);
+    return () => observer.disconnect();
+  }, [customerRequested]);
 
   const loadCustomerDetail = useCallback(async () => {
+    const current = ++customerGeneration.current;
     setCustomerLoading(true); setCustomerError("");
     const from = vnMidnight(rangeStart).toISOString();
     const endExclusive = vnMidnight(rangeNext).toISOString();
     const to = new Date(new Date(endExclusive).getTime() - 1).toISOString();
     try {
       const params = new URLSearchParams({ from, to, page: String(customerPage), pageSize: "25", search: customerSearch });
-      setCustomerDetail(await request(`reports/customer-detail?${params}`) as CustomerDetail);
-    } catch (caught) { setCustomerError(caught instanceof Error ? caught.message : "Không tải được báo cáo khách hàng."); }
-    finally { setCustomerLoading(false); }
+      const result = await request(`reports/customer-detail?${params}`) as CustomerDetail;
+      if (current === customerGeneration.current) setCustomerDetail(result);
+    } catch (caught) { if (current === customerGeneration.current) setCustomerError(caught instanceof Error ? caught.message : "Không tải được báo cáo khách hàng."); }
+    finally { if (current === customerGeneration.current) setCustomerLoading(false); }
   }, [request, rangeStart, rangeNext, customerPage, customerSearch]);
-  useEffect(() => { void loadCustomerDetail(); }, [loadCustomerDetail]);
+  useEffect(() => {
+    if (!customerRequested) return;
+    void loadCustomerDetail();
+    return () => { customerGeneration.current++; };
+  }, [customerRequested, loadCustomerDetail]);
 
   const chartGrain: Grain = grain === "quarter" || grain === "year" ? grain : "day";
   const trend = useMemo(() => {
@@ -214,7 +243,9 @@ export default function ReportsWorkspace({ request }: Props) {
       <div><span className="eyebrow">GEME · PHÂN TÍCH KINH DOANH</span><h1>Báo cáo thương mại điện tử</h1><p>10 metrics vận hành cùng các biểu đồ doanh thu, lợi nhuận, đơn hàng và khách hàng từ dữ liệu thật. Múi giờ Việt Nam · {rangeLabel}.</p></div>
       <div className="ecommerce-analytics-controls"><div className="report-ranges" role="tablist" aria-label="Chọn kỳ thống kê">{ranges.map(([value, label]) => <button type="button" role="tab" aria-selected={grain === value} className={grain === value ? "active" : ""} key={value} onClick={() => setGrain(value)}>{label}</button>)}</div><div className="ecommerce-period-nav"><button type="button" className="button button-quiet" aria-label="Kỳ trước" onClick={() => setAnchor((value) => shiftPeriod(value, grain, -1))}>‹</button><strong>{rangeLabel}</strong><button type="button" className="button button-quiet" aria-label="Kỳ tiếp theo" onClick={() => setAnchor((value) => shiftPeriod(value, grain, 1))} disabled={isCurrentPeriod}>›</button><button type="button" className="button button-quiet" onClick={() => setAnchor(todayVN())}>Hiện tại</button><button type="button" className="button button-quiet" onClick={() => void load()} disabled={loading}>{loading ? "Đang tải…" : "Làm mới"}</button></div></div>
     </div>
-    {error && <div className="ecommerce-analytics-error" role="alert">Không tải đủ dữ liệu phân tích: {error}</div>}
+    {error && <div className="ecommerce-analytics-error" role="alert">Không tải được báo cáo tổng quan: {error}</div>}
+    {profitError && <div className="ecommerce-analytics-error" role="alert">Không tải được lợi nhuận: {profitError}</div>}
+    {marketingError && <div className="ecommerce-analytics-error" role="alert">Không tải được dữ liệu Marketing: {marketingError}</div>}
 
     <section className="ecommerce-analytics-kpis" aria-label="Chỉ số chính">
       <article><small>Tiền thu thuần</small><strong>{loading ? "Đang tải…" : money(report?.revenue || 0)}</strong><span>Tiền đã nhận trừ tiền hoàn trong kỳ</span></article>
@@ -256,8 +287,8 @@ export default function ReportsWorkspace({ request }: Props) {
       <section className="report-panel ecommerce-analytics-panel"><div className="report-panel-heading"><div><h2>Phương thức thanh toán</h2><p>Tiền thu đã trừ khoản hoàn trong kỳ.</p></div></div>{loading ? <div className="report-empty-state">Đang tải…</div> : report?.payments.length ? <div className="ecommerce-ranking ecommerce-payment-list">{report.payments.map((row) => <div key={row.method}><span>{methodLabel[row.method] || row.method}</span><strong>{money(row.amount)}</strong></div>)}</div> : <div className="report-empty-state">Chưa có khoản thanh toán.</div>}</section>
     </div>
 
-    <section className="report-panel ecommerce-analytics-panel customer-detail-panel" aria-labelledby="customer-detail-title">
-      <div className="report-panel-heading"><div><h2 id="customer-detail-title">Khách mua hàng & chi tiêu theo kênh</h2><p>Khách mới là lần đầu có khoản thanh toán thành công đến hết kỳ; khách quay lại đã có lần mua thành công trước kỳ. Đơn website được ghi nhận là thành viên/khách vãng lai ngay lúc đặt.</p></div><button type="button" onClick={() => void loadCustomerDetail()} disabled={customerLoading}>{customerLoading ? "Đang tải…" : "Làm mới"}</button></div>
+    <section ref={customerPanel} className="report-panel ecommerce-analytics-panel customer-detail-panel" aria-labelledby="customer-detail-title">
+      <div className="report-panel-heading"><div><h2 id="customer-detail-title">Khách mua hàng & chi tiêu theo kênh</h2><p>Khách mới là lần đầu có khoản thanh toán thành công đến hết kỳ; khách quay lại đã có lần mua thành công trước kỳ. Đơn website được ghi nhận là thành viên/khách vãng lai ngay lúc đặt.</p></div><button type="button" onClick={() => customerRequested ? void loadCustomerDetail() : setCustomerRequested(true)} disabled={customerLoading}>{customerLoading ? "Đang tải…" : "Làm mới"}</button></div>
       {customerError && <div className="ecommerce-analytics-error customer-detail-error" role="alert">Không tải được báo cáo khách mua: {customerError}</div>}
       <div className="customer-report-kpis">
         <article><small>Khách có định danh</small><strong>{customerLoading ? "…" : number(customerDetail?.customerTotal || 0)}</strong><span>Khách duy nhất trong kỳ sau khi gộp theo số điện thoại/email</span></article>

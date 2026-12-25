@@ -19,7 +19,7 @@ export class OperationsController {
 
   @Get("returns")
   @RequireAdminPermissions("returns.read")
-  returns(@Query("limit") limit?: string) { return this.operations.listReturns(limit); }
+  returns(@Query() query: Record<string, string>) { return this.operations.listReturns(query.limit, query); }
 
   @Get("returns/exchange-products")
   @RequireAdminPermissions("returns.read")

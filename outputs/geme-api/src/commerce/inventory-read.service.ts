@@ -1,19 +1,21 @@
-import { Injectable } from "@nestjs/common";
+import { BadRequestException, Injectable } from "@nestjs/common";
 import { PrismaService } from "../prisma/prisma.service.js";
 import { usesPhysicalItemInventory } from "./physical-item-inventory.js";
 import { findInventoryStockIssues } from "./stock-reconciliation.js";
 import { chainDisplayName, groupChainDisplayProducts } from "./chain-inventory-display.js";
+import type { Prisma } from "../generated/prisma/client.js";
 
 @Injectable()
 export class InventoryReadService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async inventory() {
+  async inventory(ids?: string[]) {
     const monthStart = new Date();
     monthStart.setDate(1);
     monthStart.setHours(0, 0, 0, 0);
     const [products, soldItems, movements, reservations, sphereReservations] = await Promise.all([
       this.prisma.product.findMany({
+        ...(ids ? { where: { id: { in: ids } } } : {}),
         select: {
           id: true,
           sku: true,
@@ -41,22 +43,22 @@ export class InventoryReadService {
           images: { orderBy: [{ isPrimary: "desc" }, { sortOrder: "asc" }], take: 1, select: { url: true, alt: true } },
           variants: { orderBy: { sortOrder: "asc" }, select: { id: true, sku: true, quality: true, shape: true, beadSize: true, carat: true, gemstoneQuality: true, price: true, stock: true, stockKg: true } },
         },
-        orderBy: [{ updatedAt: "desc" }, { name: "asc" }],
-        take: 5000,
+        orderBy: [{ updatedAt: "desc" }, { name: "asc" }, { id: "asc" }],
+        ...(!ids ? { take: 5000 } : {}),
       }),
       this.prisma.orderItem.groupBy({
         by: ["productId"],
-        where: { order: { placedAt: { gte: monthStart }, status: { not: "CANCELLED" } } },
+        where: { ...(ids ? { productId: { in: ids } } : {}), order: { placedAt: { gte: monthStart }, status: { not: "CANCELLED" } } },
         _sum: { quantity: true, quantityKg: true },
       }),
       this.inventoryMovements("8"),
       this.prisma.inventoryReservation.groupBy({
         by: ["productId", "variantId"],
-        where: { status: "ACTIVE", product: { status: "ACTIVE" } },
+        where: { ...(ids ? { productId: { in: ids } } : {}), status: "ACTIVE", product: { status: "ACTIVE" } },
         _sum: { quantity: true, quantityKg: true },
       }),
       this.prisma.inventoryReservation.findMany({
-        where: { status: "ACTIVE", sphereItemId: { not: null }, product: { status: "ACTIVE" } },
+        where: { ...(ids ? { productId: { in: ids } } : {}), status: "ACTIVE", sphereItemId: { not: null }, product: { status: "ACTIVE" } },
         select: { productId: true, sphereItemId: true, quantity: true, quantityKg: true },
       }),
     ]);
@@ -133,61 +135,142 @@ export class InventoryReadService {
   }
 
   async inventoryProductPage(query: Record<string, string | undefined>) {
-    const inventory = await this.inventory();
-    const products = inventory.products as any[];
+    if (query.picker === "true") return this.inventoryPickerPage(query);
     const kind = String(query.kind || "");
+    if (kind && !["JEWELRY", "GEMSTONE", "OTHER"].includes(kind)) throw new BadRequestException("Loại sản phẩm không hợp lệ.");
     const categoryId = String(query.categoryId || "");
     const stone = String(query.stone || "");
     const status = String(query.status || "");
-    const term = String(query.search || "").trim().toLocaleLowerCase("vi").slice(0, 120);
-    const stoneName = (product: any) => product.kind === "GEMSTONE"
-      ? product.gemstoneType?.name || product.materialOption?.name || ""
-      : product.sphereStoneType?.name || (product.materialOption?.kind === "STONE" ? product.materialOption.name : "");
-    const statusOf = (product: any) => {
-      if (product.stockCarat != null) return Number(product.stockCarat) > 0 ? "Còn hàng" : "Hết hàng";
-      if (usesPhysicalItemInventory(product)) return Number(product.stock) <= 0 || Number(product.stockKg) <= 0 ? "Hết hàng" : "Còn hàng";
-      if (Number(product.stock) <= 0) return "Hết hàng";
-      return Number(product.stock) <= Number(product.minimumStock) ? "Sắp hết" : "Còn hàng";
+    const term = String(query.search || "").trim().slice(0, 120);
+    const kindWhere: Prisma.ProductWhereInput = kind ? { kind: kind as Prisma.ProductWhereInput["kind"] } : {};
+    const categoryWhere: Prisma.ProductWhereInput = categoryId
+      ? { categoryId: categoryId === "__uncategorized__" ? null : categoryId } : {};
+    const where: Prisma.ProductWhereInput = { ...kindWhere, ...categoryWhere };
+    if (term) where.OR = [
+      { name: { contains: term, mode: "insensitive" } },
+      { sku: { contains: term, mode: "insensitive" } },
+      { category: { name: { contains: term, mode: "insensitive" } } },
+      { variants: { some: { sku: { contains: term, mode: "insensitive" } } } },
+    ];
+    // Only lightweight fields are scanned for global counters and legacy chain grouping.
+    // Images, individual physical items and reservation aggregates are loaded for selected IDs.
+    const metadataSelect = {
+      id: true, sku: true, name: true, kind: true, stock: true, stockKg: true, stockCarat: true,
+      minimumStock: true, chainParentSku: true, sphereQuality: true,
+      category: { select: { id: true, name: true } },
+      gemstoneType: { select: { id: true, name: true } },
+      materialOption: { select: { id: true, name: true, kind: true } },
+      sphereStoneType: { select: { id: true, name: true, group: { select: { id: true, name: true } } } },
+      variants: { select: { id: true, sku: true, stock: true } },
+      _count: { select: { sphereItems: true } },
+    } satisfies Prisma.ProductSelect;
+    const [globalRows, kindRows, matchingRows] = await Promise.all([
+      this.prisma.product.findMany({ select: metadataSelect }),
+      this.prisma.product.findMany({ where: kindWhere, select: {
+        category: { select: { id: true, name: true } },
+        gemstoneType: { select: { name: true } }, materialOption: { select: { name: true, kind: true } },
+        sphereStoneType: { select: { name: true } },
+      } }),
+      this.prisma.product.findMany({ where, select: { id: true }, orderBy: [{ updatedAt: "desc" }, { name: "asc" }, { id: "asc" }] }),
+    ]);
+    const byId = new Map(globalRows.map(row => [row.id, row]));
+    const normalized = (row: typeof globalRows[number]) => ({
+      ...row, stock: row.variants.length ? row.variants.reduce((sum, v) => sum + v.stock, 0) : row.stock,
+    });
+    const stoneName = (row: typeof globalRows[number]) => row.kind === "GEMSTONE"
+      ? row.gemstoneType?.name || row.materialOption?.name || ""
+      : row.sphereStoneType?.name || (row.materialOption?.kind === "STONE" ? row.materialOption.name : "");
+    const statusOf = (row: ReturnType<typeof normalized>) => {
+      if (row.stockCarat != null) return Number(row.stockCarat) > 0 ? "Còn hàng" : "Hết hàng";
+      if (usesPhysicalItemInventory(row)) return row.stock <= 0 || Number(row.stockKg) <= 0 ? "Hết hàng" : "Còn hàng";
+      return row.stock <= 0 ? "Hết hàng" : row.stock <= row.minimumStock ? "Sắp hết" : "Còn hàng";
     };
-    const kindRows = products.filter((product) => !kind || product.kind === kind);
-    const categoryOptions = [...new Map(kindRows.map((product) => [product.category?.id || "__uncategorized__", product.category?.name || "Chưa có danh mục"])).entries()]
-      .map(([id, name]) => ({ id, name }))
-      .sort((a, b) => a.name.localeCompare(b.name, "vi"));
-    const categoryRows = kindRows.filter((product) => !categoryId || (product.category?.id || "__uncategorized__") === categoryId);
-    const stoneOptions = [...new Set(categoryRows.map((product) => stoneName(product) || product.materialOption?.name || "").filter(Boolean))]
-      .sort((a, b) => a.localeCompare(b, "vi"));
-    const matching = categoryRows.filter((product) => {
-      const searchable = `${product.name} ${product.sku} ${product.category?.name || ""} ${product.variants.map((variant: any) => variant.sku || "").join(" ")}`.toLocaleLowerCase("vi");
-      return (!term || searchable.includes(term))
-        && (!stone || (stoneName(product) || product.materialOption?.name || "__no_stone__") === stone)
-        && (!status || statusOf(product) === status);
+    const categoryOptions = [...new Map(kindRows.map(row => [row.category?.id || "__uncategorized__", row.category?.name || "Chưa có danh mục"])).entries()]
+      .map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, "vi"));
+    const stoneOptions = [...new Set(globalRows.filter(row => (!kind || row.kind === kind)
+      && (!categoryId || (row.category?.id || "__uncategorized__") === categoryId))
+      .map(row => stoneName(row) || row.materialOption?.name || "").filter(Boolean))].sort((a, b) => a.localeCompare(b, "vi"));
+    const matching = matchingRows.flatMap(({ id }) => {
+      const row = byId.get(id);
+      if (!row) return [];
+      const item = normalized(row);
+      return (!stone || (stoneName(row) || row.materialOption?.name || "__no_stone__") === stone)
+        && (!status || statusOf(item) === status) ? [item] : [];
     });
     const page = Math.max(1, Math.min(10_000, Math.floor(Number(query.page) || 1)));
     const pageSize = 10;
     const all = query.all === "true";
-    const displayGroups = query.groupChains === "true" ? groupChainDisplayProducts(matching) : null;
-    const pageGroups = displayGroups && !all ? displayGroups.slice((page - 1) * pageSize, page * pageSize) : displayGroups;
-    const weightProducts = matching.filter((product) => usesPhysicalItemInventory(product) && (product.sphereStoneType || product.sphereQuality || product.sphereItems?.length));
+    const groups = query.groupChains === "true"
+      ? groupChainDisplayProducts(matching)
+      : matching.map(row => ({ parentSku: null, products: [row] }));
+    const pageGroups = all ? groups : groups.slice((page - 1) * pageSize, page * pageSize);
+    const weightIds = matching.filter(row => usesPhysicalItemInventory(row)
+      && (row.sphereStoneType || row.sphereQuality || row._count.sphereItems)).map(row => row.id);
+    const ids = [...new Set([...pageGroups.flatMap(group => group.products.map(row => row.id)), ...weightIds])];
+    const inventory = await this.inventory(ids);
+    const hydrated = new Map(inventory.products.map(row => [row.id, row]));
+    const hydratedGroups = pageGroups.map(group => ({
+      parentSku: group.parentSku,
+      products: group.products.flatMap(row => { const product = hydrated.get(row.id); return product ? [product] : []; }),
+    })).filter(group => group.products.length);
+    const global = globalRows.map(normalized);
     const summary = {
-      total: products.length,
-      available: products.filter((product) => ["Còn hàng", "Sắp hết"].includes(statusOf(product))).length,
-      low: products.filter((product) => !usesPhysicalItemInventory(product) && product.stock > 0 && product.stock <= product.minimumStock).length,
-      empty: products.filter((product) => statusOf(product) === "Hết hàng").length,
+      total: global.length,
+      available: global.filter(row => ["Còn hàng", "Sắp hết"].includes(statusOf(row))).length,
+      low: global.filter(row => !usesPhysicalItemInventory(row) && row.stock > 0 && row.stock <= row.minimumStock).length,
+      empty: global.filter(row => statusOf(row) === "Hết hàng").length,
     };
     return {
-      products: pageGroups ? pageGroups.map((group) => group.products[0]) : all ? matching : matching.slice((page - 1) * pageSize, page * pageSize),
-      chainGroups: pageGroups?.filter((group) => group.parentSku).map((group) => ({ parentSku: group.parentSku, name: chainDisplayName(group.products), products: group.products })) || [],
-      total: displayGroups?.length ?? matching.length,
-      page,
-      pageSize,
-      weightProducts,
-      categoryOptions,
-      stoneOptions,
-      summary,
+      products: hydratedGroups.map(group => group.products[0]),
+      chainGroups: hydratedGroups.filter(group => group.parentSku).map(group => ({
+        parentSku: group.parentSku!, name: chainDisplayName(group.products), products: group.products,
+      })),
+      total: groups.length, page, pageSize,
+      weightProducts: weightIds.flatMap(id => { const row = hydrated.get(id); return row ? [row] : []; }),
+      categoryOptions, stoneOptions, summary,
       stockConsistency: inventory.stockConsistency,
-      recentMovements: inventory.recentMovements,
-      warehouse: inventory.warehouse,
+      recentMovements: inventory.recentMovements, warehouse: inventory.warehouse,
     };
+  }
+
+  private async inventoryPickerPage(query: Record<string, string | undefined>) {
+    const kind = query.kind;
+    if (kind !== "JEWELRY" && kind !== "GEMSTONE") throw new BadRequestException("Loại sản phẩm không hợp lệ.");
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    for (const id of [query.categoryId, query.gemstoneTypeId, query.materialOptionId]) {
+      if (id && !uuid.test(id)) throw new BadRequestException("Mã danh mục không hợp lệ.");
+    }
+    if (kind === "JEWELRY" && !query.categoryId || kind === "GEMSTONE" && !query.gemstoneTypeId)
+      throw new BadRequestException("Vui lòng chọn danh mục trước.");
+    const scope: Prisma.ProductWhereInput = {
+      kind, status: { not: "ACTIVE" },
+      ...(kind === "JEWELRY" ? { categoryId: query.categoryId } : { gemstoneTypeId: query.gemstoneTypeId }),
+      OR: [{ stock: { gt: 0 } }, { variants: { some: { stock: { gt: 0 } } } }],
+    };
+    const search = String(query.search || "").trim().slice(0, 120);
+    const where: Prisma.ProductWhereInput = {
+      AND: [scope, ...(query.materialOptionId ? [{ materialOptionId: query.materialOptionId }] : []),
+        ...(search ? [{ OR: [{ sku: { contains: search, mode: "insensitive" as const } },
+          { name: { contains: search, mode: "insensitive" as const } }] }] : [])],
+    };
+    const page = Math.max(1, Math.min(10000, Math.floor(Number(query.page) || 1)));
+    const pageSize = 25;
+    const [products, total, materialGroups] = await Promise.all([
+      this.prisma.product.findMany({ where, skip: (page - 1) * pageSize, take: pageSize,
+        orderBy: [{ updatedAt: "desc" }, { id: "asc" }],
+        select: { id: true, sku: true, name: true, kind: true, status: true, stock: true, price: true,
+          categoryId: true, gemstoneTypeId: true, materialOptionId: true, isNew: true,
+          category: { select: { id: true, name: true, pricingMode: true } },
+          gemstoneType: { select: { id: true, name: true } },
+          materialOption: { select: { id: true, name: true } },
+          variants: { select: { id: true, stock: true } } } }),
+      this.prisma.product.count({ where }),
+      this.prisma.product.groupBy({ by: ["materialOptionId"], where: {
+        kind, ...(kind === "JEWELRY" ? { categoryId: query.categoryId } : { gemstoneTypeId: query.gemstoneTypeId }),
+      } }),
+    ]);
+    return { products, total, page, pageSize, totalPages: Math.ceil(total / pageSize),
+      materialIds: materialGroups.flatMap(row => row.materialOptionId ? [row.materialOptionId] : []) };
   }
 
   inventoryMovements(limitInput?: string) {

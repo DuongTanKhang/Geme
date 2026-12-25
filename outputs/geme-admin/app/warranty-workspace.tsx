@@ -1,6 +1,8 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
+import { useAdminPagedList } from "../lib/use-admin-paged-list";
+import { AdminListPagination } from "./admin-list-pagination";
 import styles from "./warranty-workspace.module.css";
 
 type Row = Record<string, any>;
@@ -38,12 +40,12 @@ function formFromCase(row: Row): FormState {
 }
 
 export default function WarrantyWorkspace({ request, canManage, onNotify }: Props) {
-  const [cases, setCases] = useState<Row[]>([]);
   const [categories, setCategories] = useState<Row[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
+  const [page, setPage] = useState(1);
+  const { items: cases, total, stats, totalPages, loading, error, refresh } = useAdminPagedList<Row>(
+    request, "warranty", new URLSearchParams({ search: search.trim(), ...(statusFilter !== "ALL" ? { status: statusFilter } : {}) }), page, setPage);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<Row | null>(null);
   const [detail, setDetail] = useState<Row | null>(null);
@@ -61,17 +63,12 @@ export default function WarrantyWorkspace({ request, canManage, onNotify }: Prop
   const [categoryDraft, setCategoryDraft] = useState({ id: "", name: "", price: "0" });
   const [categorySaving, setCategorySaving] = useState(false);
 
-  const refresh = useCallback(async () => {
-    setLoading(true); setError("");
-    try {
-      const [rows, serviceCategories] = await Promise.all([request("warranty?limit=500"), request("warranty/categories")]);
-      setCases(Array.isArray(rows) ? rows : []);
-      setCategories(Array.isArray(serviceCategories) ? serviceCategories : []);
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Không tải được hồ sơ bảo hành.");
-    } finally { setLoading(false); }
+  useEffect(() => {
+    let active = true;
+    void request("warranty/categories").then(rows => { if (active) setCategories(Array.isArray(rows) ? rows : []); })
+      .catch(() => { if (active) setCategories([]); });
+    return () => { active = false; };
   }, [request]);
-  useEffect(() => { void refresh(); }, [refresh]);
 
   useEffect(() => {
     if (!formOpen || customerSearch.trim().length < 2) { setCustomerOptions([]); return; }
@@ -113,11 +110,8 @@ export default function WarrantyWorkspace({ request, canManage, onNotify }: Prop
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [formOpen, form.customerId, form.customerPhone, form.customerEmail, form.productSku, request]);
 
-  const visibleCases = useMemo(() => cases.filter((row) => {
-    const searchMatch = !search.trim() || `${row.code} ${row.customerName} ${row.customerPhone} ${row.productName} ${row.productSku} ${row.invoiceCode}`.toLocaleLowerCase("vi").includes(search.trim().toLocaleLowerCase("vi"));
-    return searchMatch && (statusFilter === "ALL" || row.status === statusFilter);
-  }), [cases, search, statusFilter]);
-  const counts = useMemo(() => ({ total: cases.length, open: cases.filter((row) => ["RECEIVED", "IN_PROGRESS"].includes(row.status)).length, ready: cases.filter((row) => row.status === "READY").length, confirmed: cases.filter((row) => row.status === "CUSTOMER_CONFIRMED").length }), [cases]);
+  const visibleCases = cases;
+  const counts = { total: Object.values(stats).reduce((sum, n) => sum + n, 0), open: (stats.RECEIVED || 0) + (stats.IN_PROGRESS || 0), ready: stats.READY || 0, confirmed: stats.CUSTOMER_CONFIRMED || 0 };
   const setField = (key: keyof FormState, value: string) => setForm((old) => ({ ...old, [key]: value }));
 
   const openCreate = () => {
@@ -150,7 +144,7 @@ export default function WarrantyWorkspace({ request, canManage, onNotify }: Prop
         serviceFee: Number(form.serviceFee) || 0,
       };
       const saved = await request(editing ? `warranty/${encodeURIComponent(editing.id)}` : "warranty", editing ? "PATCH" : "POST", payload);
-      setCases((old) => editing ? old.map((row) => row.id === saved.id ? saved : row) : [saved, ...old]);
+      await refresh();
       setFormOpen(false); setEditing(null); onNotify(editing ? "Đã cập nhật hồ sơ bảo hành." : `Đã tạo hồ sơ ${saved.code}.`);
     } catch (cause) { onNotify(cause instanceof Error ? cause.message : "Không lưu được hồ sơ bảo hành."); }
     finally { setSaving(false); }
@@ -195,13 +189,14 @@ export default function WarrantyWorkspace({ request, canManage, onNotify }: Prop
 
     <section className={styles.panel}>
       <div className={styles.toolbar}>
-        <label className={styles.search}><span aria-hidden="true">⌕</span><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tìm mã hồ sơ, khách, số điện thoại, SKU, hóa đơn…" /></label>
-        <label className={styles.filter}><span>Trạng thái</span><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="ALL">Tất cả</option>{Object.entries(statusText).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
+        <label className={styles.search}><span aria-hidden="true">⌕</span><input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Tìm mã hồ sơ, khách, số điện thoại, SKU, hóa đơn…" /></label>
+        <label className={styles.filter}><span>Trạng thái</span><select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(1); }}><option value="ALL">Tất cả</option>{Object.entries(statusText).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
         {canManage && <button type="button" className={styles.linkButton} onClick={() => setCategoryManagerOpen(true)}>⚙ Danh mục & phí</button>}
       </div>
       {error ? <div className={styles.error} role="alert">{error}<button type="button" onClick={() => void refresh()}>Thử lại</button></div> : loading ? <div className={styles.empty}>Đang tải hồ sơ bảo hành…</div> : visibleCases.length === 0 ? <div className={styles.empty}><strong>Chưa tìm thấy hồ sơ phù hợp</strong><span>{search ? "Thử đổi nội dung tìm kiếm hoặc trạng thái." : "Khi tiếp nhận sản phẩm bảo hành, tạo hồ sơ đầu tiên tại đây."}</span></div> : <div className={styles.tableWrap}><table className={styles.table}><thead><tr><th>Hồ sơ / khách hàng</th><th>Sản phẩm bảo hành</th><th>Hóa đơn mua</th><th>Thời gian tiếp nhận</th><th>Phí bảo hành</th><th>Trạng thái</th><th /></tr></thead><tbody>{visibleCases.map((row) => <tr key={row.id} onClick={() => setDetail(row)}><td><strong>{row.code}</strong><span>{row.customerName}</span><small>{row.customerPhone || row.customerEmail || "Chưa có thông tin liên hệ"}</small></td><td><strong>{row.productName}</strong><span>{row.categoryName}</span><small>SKU: {row.productSku}</small></td><td>{row.invoiceCode ? <><strong>{row.invoiceCode}</strong><small>{dateLabel(row.order?.placedAt)}</small></> : <span className={styles.muted}>Chưa liên kết hóa đơn</span>}</td><td>{dateLabel(row.receivedAt)}</td><td><strong>{money(row.serviceFee)}</strong><small>{row.serviceCategoryName || "Phí dịch vụ"}</small></td><td><span className={`${styles.status} ${styles[statusClass[row.status] || "received"]}`}>{statusText[row.status] || row.status}</span></td><td><button type="button" className={styles.rowButton} onClick={(event) => { event.stopPropagation(); setDetail(row); }} aria-label={`Xem hồ sơ ${row.code}`}>›</button></td></tr>)}</tbody></table></div>}
     </section>
 
+    <AdminListPagination page={page} pages={totalPages} total={total} onPage={setPage}/>
     {formOpen && <div className={styles.backdrop} role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setFormOpen(false); }}><section className={`${styles.dialog} ${styles.formDialog}`} role="dialog" aria-modal="true" aria-labelledby="warrantyFormTitle">
       <header className={styles.dialogHeader}><div><span className={styles.eyebrow}>{editing ? editing.code : "HỒ SƠ MỚI"}</span><h2 id="warrantyFormTitle">{editing ? "Cập nhật bảo hành" : "Tiếp nhận bảo hành"}</h2></div><button type="button" className={styles.closeButton} onClick={() => setFormOpen(false)} aria-label="Đóng">×</button></header>
       <form onSubmit={(event) => void saveCase(event)} className={styles.form}>

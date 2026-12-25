@@ -1,3 +1,4 @@
+import { isolatedAdminHeaders } from "./fixtures/admin-auth";
 import { expect, test } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
@@ -94,9 +95,9 @@ test("large pool fetches only the needed page and retains the group on failure",
 });
 
 test("preview hides rotation controls and blocks real product actions",async({page,request})=>{
-  const login=await request.post(api+"/admin/auth/login",{data:{account:"admin@example.invalid",password:"e2e-test-only-password"}});
-  const headers={Authorization:"Bearer "+(await login.json()).accessToken};
+  const headers=await isolatedAdminHeaders(request);
   const list=await request.get(api+"/admin/collections?search=shop-the-look-e2e",{headers});
+  expect(list.ok(), `Collection list returned HTTP ${list.status()}`).toBeTruthy();
   const row=(await list.json()).rows.find((r:{slug:string})=>r.slug==="shop-the-look-e2e");
   expect(row).toBeTruthy();
   const document=structuredClone(row.draft);
@@ -118,10 +119,13 @@ test("preview hides rotation controls and blocks real product actions",async({pa
 
 test("preview layouts handle empty, small and multi-page pools with each card count",async({page,request})=>{
   test.setTimeout(90_000);
-  const login=await request.post(api+"/admin/auth/login",{data:{account:"admin@example.invalid",password:"e2e-test-only-password"}});
-  const headers={Authorization:"Bearer "+(await login.json()).accessToken};
+  const headers=await isolatedAdminHeaders(request);
   const list=await request.get(api+"/admin/collections?search=shop-the-look-e2e",{headers});
-  const row=(await list.json()).rows[0];
+  expect(list.ok(), `Collection list returned HTTP ${list.status()}`).toBeTruthy();
+  const result=await list.json();
+  expect(Array.isArray(result.rows)).toBeTruthy();
+  expect(result.rows.length).toBeGreaterThan(0);
+  const row=result.rows[0];
   await page.emulateMedia({reducedMotion:"reduce"});
   for(const [count,k] of [[0,6],[1,6],[2,6],[3,6],[4,6],[5,6],[6,6],[10,6],[12,3],[40,6],[100,6]]) {
     const document=structuredClone(row.draft);
@@ -139,10 +143,13 @@ test("preview layouts handle empty, small and multi-page pools with each card co
 
 test("six-card shop layout responds to the actual preview width",async({page,request})=>{
   test.setTimeout(120_000);
-  const login=await request.post(api+"/admin/auth/login",{data:{account:"admin@example.invalid",password:"e2e-test-only-password"}});
-  const headers={Authorization:"Bearer "+(await login.json()).accessToken};
+  const headers=await isolatedAdminHeaders(request);
   const list=await request.get(api+"/admin/collections?search=shop-the-look-e2e",{headers});
-  const row=(await list.json()).rows[0];
+  expect(list.ok(), `Collection list returned HTTP ${list.status()}`).toBeTruthy();
+  const result=await list.json();
+  expect(Array.isArray(result.rows)).toBeTruthy();
+  expect(result.rows.length).toBeGreaterThan(0);
+  const row=result.rows[0];
   await page.emulateMedia({reducedMotion:"reduce"});
   async function preview(count:number,width:"container"|"wide"|"full") {
     const document=structuredClone(row.draft);
@@ -194,10 +201,13 @@ test("six-card shop layout responds to the actual preview width",async({page,req
 
 test("six-card rotation crosses a page boundary and recovers",async({page,request})=>{
   test.setTimeout(90_000);
-  const login=await request.post(api+"/admin/auth/login",{data:{account:"admin@example.invalid",password:"e2e-test-only-password"}});
-  const headers={Authorization:"Bearer "+(await login.json()).accessToken};
+  const headers=await isolatedAdminHeaders(request);
   const list=await request.get(api+"/admin/collections?search=shop-the-look-e2e",{headers});
-  const row=(await list.json()).rows[0];
+  expect(list.ok(), `Collection list returned HTTP ${list.status()}`).toBeTruthy();
+  const result=await list.json();
+  expect(Array.isArray(result.rows)).toBeTruthy();
+  expect(result.rows.length).toBeGreaterThan(0);
+  const row=result.rows[0];
   const document=structuredClone(row.draft);
   document.layout.blocks=document.layout.blocks.slice(0,1);
   const block=document.layout.blocks[0];

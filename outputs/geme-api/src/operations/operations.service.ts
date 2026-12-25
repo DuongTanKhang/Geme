@@ -4,6 +4,8 @@ import { PrismaService } from "../prisma/prisma.service.js";
 import { LoyaltyService } from "../loyalty/loyalty.service.js";
 import type { AdminIdentity } from "../admin-auth/admin-auth.service.js";
 import { isReturnEligible } from "./return-eligibility.js";
+import { adminPageResult, parseAdminPage } from "../commerce/admin-pagination.js";
+import type { Prisma } from "../generated/prisma/client.js";
 
 type Row = Record<string, any>;
 const hash = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
@@ -53,16 +55,34 @@ export class OperationsService {
     };
   }
 
-  listReturns(limitInput?: string) {
+  async listReturns(limitInput?: string, query: Record<string, string> = {}) {
     const take = Math.min(Math.max(Number(limitInput) || 50, 1), 200);
-    return this.prisma.orderReturn.findMany({
+    const pagination = query.page !== undefined ? parseAdminPage(query) : null;
+    if (pagination && query.status && !["REQUESTED", "APPROVED", "REJECTED", "RECEIVED", "CLOSED"].includes(query.status)) throw new BadRequestException("Trạng thái đổi trả không hợp lệ.");
+    if (pagination && query.type && !["RETURN", "EXCHANGE"].includes(query.type)) throw new BadRequestException("Loại yêu cầu không hợp lệ.");
+    const search = pagination?.search;
+    const where: Prisma.OrderReturnWhereInput = pagination ? {
+      ...(query.status ? { status: query.status } : {}), ...(query.type ? { requestType: query.type } : {}),
+      ...(search ? { OR: [
+        { code: { contains: search, mode: "insensitive" } },
+        { order: { code: { contains: search, mode: "insensitive" } } },
+        { order: { customerName: { contains: search, mode: "insensitive" } } },
+        { order: { customerPhone: { contains: search, mode: "insensitive" } } },
+        { order: { customerEmail: { contains: search, mode: "insensitive" } } },
+        { items: { some: { orderItem: { productSku: { contains: search, mode: "insensitive" } } } } },
+        { items: { some: { orderItem: { productName: { contains: search, mode: "insensitive" } } } } },
+      ] } : {}),
+    } : {};
+    const [rows, total] = await Promise.all([this.prisma.orderReturn.findMany({
+      where,
       include: {
         order: { include: { customer: { select: { id: true, name: true, phone: true, email: true } }, items: true, payments: true } },
         items: { include: { orderItem: true } }, refunds: true,
         exchange: { include: { replacementProduct: { select: { name: true, sku: true } }, replacementVariant: true, replacementSphereItem: true } },
       },
-      orderBy: { createdAt: "desc" }, take,
-    });
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }], ...(pagination ? { skip: pagination.skip, take: pagination.take } : { take }),
+    }), pagination ? this.prisma.orderReturn.count({ where }) : Promise.resolve(0)]);
+    return pagination ? adminPageResult(rows, total, pagination.page, pagination.pageSize) : rows;
   }
 
   async returnEvidenceAttached(id: string, assetId: string) {

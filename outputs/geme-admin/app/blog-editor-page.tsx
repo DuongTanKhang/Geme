@@ -2,6 +2,7 @@
 
 import { useRef, useState, type ChangeEvent, type FormEvent, type MouseEvent } from "react";
 import { compressProductImage } from "./product-images";
+import { useUnsavedChanges } from "../lib/use-unsaved-changes";
 
 type BlogDraft = Record<string, any> & {
   name: string;
@@ -37,6 +38,9 @@ function inlineImages(content: string): string[] {
 
 export default function BlogEditorPage({ post, categories, onBack, onSave, onSaveCategory, onNotify }: Props) {
   const [draft, setDraft] = useState<BlogDraft>(() => ({ ...emptyPost(), ...post, images: Array.isArray(post?.images) ? post.images : [], status: post?.status || "Bản nháp", coverImageUrl: post?.coverImageUrl || post?.images?.[0] || "" }));
+  const initialDraft = useRef(draft);
+  const [bodyDirty, setBodyDirty] = useState(false);
+  useUnsavedChanges(draft !== initialDraft.current || bodyDirty);
   const [categoryOptions, setCategoryOptions] = useState(categories);
   const [categoryName, setCategoryName] = useState("");
   const [addingCategory, setAddingCategory] = useState(false);
@@ -49,7 +53,7 @@ export default function BlogEditorPage({ post, categories, onBack, onSave, onSav
   const coverImageInput = useRef<HTMLInputElement>(null);
 
   const update = (changes: Partial<BlogDraft>) => setDraft((current) => ({ ...current, ...changes }));
-  const updateBody = () => { if (bodyRef.current) bodyContent.current = bodyRef.current.innerHTML; };
+  const updateBody = () => { if (bodyRef.current) { bodyContent.current = bodyRef.current.innerHTML; setBodyDirty(bodyContent.current !== initialDraft.current.content); } };
   const rememberSelection = () => {
     const selection = window.getSelection();
     if (selection?.rangeCount && bodyRef.current?.contains(selection.anchorNode)) savedSelection.current = selection.getRangeAt(0).cloneRange();

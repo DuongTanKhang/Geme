@@ -10,14 +10,15 @@ export function useVisiblePoll(enabled: boolean, interval: number, refresh: () =
     if (!enabled) return;
     let stopped = false;
     let running = false;
+    let failures = 0;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const tick = async () => {
       if (stopped || running || document.hidden || !navigator.onLine) return;
       running = true;
-      try { await latest.current(); } catch { /* The caller owns error presentation. */ }
+      try { await latest.current(); failures = 0; } catch { failures = Math.min(failures + 1, 4); }
       finally {
         running = false;
-        if (!stopped && !document.hidden && navigator.onLine) timer = setTimeout(tick, interval);
+        if (!stopped && !document.hidden && navigator.onLine) timer = setTimeout(tick, Math.min(interval * 2 ** failures, 120_000));
       }
     };
     const wake = () => {

@@ -292,6 +292,12 @@ export class InventoryManagementService {
     return { released: true };
   }
 
+  async isOfflinePosDeviceRegistered(deviceId: string, registeredAt: string) {
+    const setting = await this.prisma.siteSetting.findUnique({ where: { key: "pos.offlineDevice" }, select: { value: true } });
+    const value = setting?.value as { deviceId?: string; registeredAt?: string } | undefined;
+    return value?.deviceId === deviceId && value?.registeredAt === registeredAt;
+  }
+
   async offlinePosStockReserves() {
     const setting = await this.prisma.siteSetting.findUnique({ where: { key: "pos.offlineStockReserves" }, select: { value: true, updatedAt: true } });
     const value = setting?.value as { reserves?: unknown } | undefined;

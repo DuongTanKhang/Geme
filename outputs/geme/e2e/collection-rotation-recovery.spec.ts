@@ -1,3 +1,4 @@
+import { isolatedAdminHeaders } from "./fixtures/admin-auth";
 import { expect, test } from "@playwright/test";
 
 test.skip(process.env.RUN_LOOK_E2E !== "1", "Requires isolated Collection Studio fixtures");
@@ -6,10 +7,10 @@ const api="http://127.0.0.1:4400/api/v1";
 for (const variant of ["feature","look"] as const) {
   test(variant+" completes three cycles and recovers from a failed page without a click",async({page,request})=>{
     test.setTimeout(120_000);
-    const login=await request.post(api+"/admin/auth/login",{data:{account:"admin@example.invalid",password:"e2e-test-only-password"}});
-    const headers={Authorization:"Bearer "+(await login.json()).accessToken};
+    const headers=await isolatedAdminHeaders(request);
     const slug=variant==="feature"?"collection-studio-e2e":"shop-the-look-e2e";
     const list=await request.get(api+"/admin/collections?search="+slug,{headers});
+  expect(list.ok(), `Collection list returned HTTP ${list.status()}`).toBeTruthy();
     const row=(await list.json()).rows.find((r:{slug:string})=>r.slug===slug);
     const document=structuredClone(row.draft);
     const block=document.layout.blocks.find((b:{type:string})=>b.type===(variant==="feature"?"collection-feature":"shop-the-look"));
@@ -48,9 +49,9 @@ for (const variant of ["feature","look"] as const) {
 
 test("clock advances all 40 feature products for three full cycles",async({page,request})=>{
   test.setTimeout(90_000);
-  const login=await request.post(api+"/admin/auth/login",{data:{account:"admin@example.invalid",password:"e2e-test-only-password"}});
-  const headers={Authorization:"Bearer "+(await login.json()).accessToken};
+  const headers=await isolatedAdminHeaders(request);
   const list=await request.get(api+"/admin/collections?search=collection-studio-e2e",{headers});
+  expect(list.ok(), `Collection list returned HTTP ${list.status()}`).toBeTruthy();
   const row=(await list.json()).rows[0], document=structuredClone(row.draft);
   const block=document.layout.blocks.find((b:{type:string})=>b.type==="collection-feature");
   block.config.rotation={visibleCount:4,autoplay:true,intervalSec:7,transition:"none",allProducts:false};

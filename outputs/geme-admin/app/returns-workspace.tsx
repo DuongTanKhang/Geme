@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useState } from "react";
+import { useAdminPagedList } from "../lib/use-admin-paged-list";
+import { AdminListPagination } from "./admin-list-pagination";
 import styles from "./returns-workspace.module.css";
 import { getVietQrImageUrl, type BankQrSettings } from "./bank-qr";
 import { adminPath } from "../lib/api";
@@ -15,14 +17,16 @@ const key = () => `return-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-
 const fileToDataUrl = (file: File) => new Promise<string>((resolve, reject) => { const reader = new FileReader(); reader.onerror = () => reject(new Error(`Không đọc được tệp ${file.name}.`)); reader.onload = () => resolve(String(reader.result || "")); reader.readAsDataURL(file); });
 
 export default function ReturnsWorkspace({ request, permissions, onNotify }: Props) {
-  const [cases, setCases] = useState<Row[]>([]);
-  const [error, setError] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [actionError, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("ALL");
   const [typeFilter, setTypeFilter] = useState("ALL");
+  const [page, setPage] = useState(1);
+  const { items: cases, total, totalPages, loading, error: listError, refresh } = useAdminPagedList<Row>(request, "returns",
+    new URLSearchParams({ search: search.trim(), ...(statusFilter !== "ALL" ? { status: statusFilter } : {}), ...(typeFilter !== "ALL" ? { type: typeFilter } : {}) }), page, setPage);
+  const error = actionError || listError;
   const [orderSearch, setOrderSearch] = useState("");
   const [orders, setOrders] = useState<Row[]>([]);
   const [selectedOrder, setSelectedOrder] = useState<Row | null>(null);
@@ -39,21 +43,7 @@ export default function ReturnsWorkspace({ request, permissions, onNotify }: Pro
   const canCreate = permissions.includes("returns.create") || permissions.includes("returns.manage");
   const canManage = permissions.includes("returns.manage");
 
-  const refresh = useCallback(async () => {
-    setLoading(true); setError("");
-    try { const result = await request("returns?limit=200"); setCases(Array.isArray(result) ? result : []); }
-    catch (cause) { setError(cause instanceof Error ? cause.message : "Không tải được danh sách đổi trả."); }
-    finally { setLoading(false); }
-  }, [request]);
-  useEffect(() => { void refresh(); }, [refresh]);
-
-  const visibleCases = useMemo(() => cases.filter((item) => {
-    if (statusFilter !== "ALL" && item.status !== statusFilter) return false;
-    if (typeFilter !== "ALL" && item.requestType !== typeFilter) return false;
-    const q = search.trim().toLocaleLowerCase("vi");
-    if (!q) return true;
-    return [item.code, item.order?.code, item.order?.customerName, item.order?.customerPhone, item.order?.customerEmail, ...((item.items || []).flatMap((line: Row) => [line.productName, line.productSku]))].some((value) => String(value || "").toLocaleLowerCase("vi").includes(q));
-  }), [cases, search, statusFilter, typeFilter]);
+  const visibleCases = cases;
 
   const findOrders = async (event?: React.FormEvent) => {
     event?.preventDefault(); setError("");
@@ -156,7 +146,7 @@ export default function ReturnsWorkspace({ request, permissions, onNotify }: Pro
 
   return <div className={styles.workspace}>
     <header className={styles.header}><div><span className={styles.eyebrow}>CHĂM SÓC KHÁCH HÀNG</span><h1>Đổi trả hàng</h1><p>Tra đơn trong 24 giờ sau khi giao thành công, duyệt yêu cầu và theo dõi tiền cùng hàng hóa về kho.</p></div>{canCreate && <button className="button button-primary" onClick={() => { setError(""); setCreateOpen(true); }}>＋ Tạo yêu cầu</button>}</header>
-    <section className={styles.toolbar}><input aria-label="Tìm yêu cầu" value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Tìm mã yêu cầu, đơn, khách, SKU…"/><select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}><option value="ALL">Tất cả trạng thái</option>{["REQUESTED", "APPROVED", "REJECTED", "RECEIVED", "CLOSED"].map((value) => <option key={value} value={value}>{labels[value]}</option>)}</select><select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)}><option value="ALL">Hoàn trả và đổi hàng</option><option value="RETURN">Hoàn trả</option><option value="EXCHANGE">Đổi sản phẩm</option></select><button className="button button-quiet" onClick={() => void refresh()} disabled={loading}>Tải lại</button></section>
+    <section className={styles.toolbar}><input aria-label="Tìm yêu cầu" value={search} onChange={(event) => { setSearch(event.target.value); setPage(1); }} placeholder="Tìm mã yêu cầu, đơn, khách, SKU…"/><select value={statusFilter} onChange={(event) => { setStatusFilter(event.target.value); setPage(1); }}><option value="ALL">Tất cả trạng thái</option>{["REQUESTED", "APPROVED", "REJECTED", "RECEIVED", "CLOSED"].map((value) => <option key={value} value={value}>{labels[value]}</option>)}</select><select value={typeFilter} onChange={(event) => { setTypeFilter(event.target.value); setPage(1); }}><option value="ALL">Hoàn trả và đổi hàng</option><option value="RETURN">Hoàn trả</option><option value="EXCHANGE">Đổi sản phẩm</option></select><button className="button button-quiet" onClick={() => void refresh()} disabled={loading}>Tải lại</button></section>
     {error && <div className={styles.error} role="alert">{error}</div>}
     {loading ? <div className={styles.empty}>Đang tải yêu cầu…</div> : visibleCases.length ? <div className={styles.list}>{visibleCases.map((item) => {
       const exchange = item.exchange;
@@ -180,6 +170,7 @@ export default function ReturnsWorkspace({ request, permissions, onNotify }: Pro
         </div>
       </article>;
     })}</div> : <div className={styles.empty}>Chưa có yêu cầu đổi trả phù hợp.</div>}
+    <AdminListPagination page={page} pages={totalPages} total={total} onPage={setPage}/>
 
     {createOpen && <div className={styles.backdrop} role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy && !uploading) setCreateOpen(false); }}><section className={styles.dialog} role="dialog" aria-modal="true" aria-labelledby="return-create-title"><header><div><span className={styles.eyebrow}>GEME ADMIN</span><h2 id="return-create-title">Tạo yêu cầu đổi trả</h2><p>Chỉ chọn đơn đã giao thành công trong vòng 24 giờ gần nhất.</p></div><button className="button button-quiet" type="button" onClick={() => setCreateOpen(false)}>Đóng</button></header>
       <form onSubmit={createRequest} className={styles.form}><div className={styles.searchRow}><input value={orderSearch} onChange={(event) => setOrderSearch(event.target.value)} placeholder="Tên, số điện thoại, email/tài khoản hoặc mã đơn"/><button className="button button-quiet" type="button" disabled={busy} onClick={() => void findOrders()}>Tìm đơn</button></div>

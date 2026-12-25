@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { PrismaService } from "../prisma/prisma.service.js";
 import type { AdminIdentity } from "../admin-auth/admin-auth.service.js";
 import type { Prisma } from "../generated/prisma/client.js";
+import { adminPageResult, parseAdminPage } from "../commerce/admin-pagination.js";
 
 type Input = Record<string, unknown>;
 const normalizePhone = (value: unknown) => {
@@ -37,6 +38,7 @@ export class WarrantyService {
   async list(query: Record<string, string>) {
     const take = Math.min(Math.max(Number(query.limit) || 300, 1), 500);
     const where: any = {};
+    if (query.page !== undefined && query.status && !["RECEIVED", "IN_PROGRESS", "READY", "CUSTOMER_CONFIRMED", "CANCELLED"].includes(query.status)) throw new BadRequestException("Trạng thái bảo hành không hợp lệ.");
     if (["RECEIVED", "IN_PROGRESS", "READY", "CUSTOMER_CONFIRMED", "CANCELLED"].includes(query.status || "")) where.status = query.status;
     const search = String(query.search || "").normalize("NFKC").trim().slice(0, 120);
     if (search) {
@@ -45,13 +47,22 @@ export class WarrantyService {
         { code: { contains: search, mode: "insensitive" } },
         { customerName: { contains: search, mode: "insensitive" } },
         { customerPhone: { contains: digits || search, mode: "insensitive" } },
+        { customerEmail: { contains: search, mode: "insensitive" } },
         { productName: { contains: search, mode: "insensitive" } },
         { productSku: { contains: search, mode: "insensitive" } },
         { invoiceCode: { contains: search, mode: "insensitive" } },
       ];
     }
-    const rows = await this.prisma.warrantyCase.findMany({ where, select: caseSelect, orderBy: [{ receivedAt: "desc" }, { createdAt: "desc" }], take });
-    return rows.map((row) => ({ ...row, serviceFee: Number(row.serviceFee) }));
+    const pagination = query.page !== undefined ? parseAdminPage(query) : null;
+    const [rows, total, statuses] = await Promise.all([
+      this.prisma.warrantyCase.findMany({ where, select: caseSelect, orderBy: [{ receivedAt: "desc" }, { createdAt: "desc" }, { id: "desc" }],
+        ...(pagination ? { skip: pagination.skip, take: pagination.take } : { take }) }),
+      pagination ? this.prisma.warrantyCase.count({ where }) : Promise.resolve(0),
+      pagination ? this.prisma.warrantyCase.groupBy({ by: ["status"], _count: { _all: true } }) : Promise.resolve([]),
+    ]);
+    const items = rows.map((row) => ({ ...row, serviceFee: Number(row.serviceFee) }));
+    return pagination ? { ...adminPageResult(items, total, pagination.page, pagination.pageSize),
+      stats: Object.fromEntries(statuses.map(row => [row.status, row._count._all])) } : items;
   }
 
   async get(id: string) {

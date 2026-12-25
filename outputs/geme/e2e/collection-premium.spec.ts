@@ -1,3 +1,4 @@
+import { isolatedAdminHeaders } from "./fixtures/admin-auth";
 import { expect, test } from "@playwright/test";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
@@ -41,9 +42,9 @@ test("40 products rotate through 10 groups without changing the banner",async({p
   await expect(feature.locator(".collection-look-controls")).toHaveCount(0);
 });
 test("feature preview honors typed color and limits product groups",async({page,request})=>{
-  const login=await request.post(api+"/admin/auth/login",{data:{account:"admin@example.invalid",password:"e2e-test-only-password"}});
-  const headers={Authorization:"Bearer "+(await login.json()).accessToken};
+  const headers=await isolatedAdminHeaders(request);
   const list=await request.get(api+"/admin/collections?search=collection-studio-e2e",{headers});
+  expect(list.ok(), `Collection list returned HTTP ${list.status()}`).toBeTruthy();
   const row=(await list.json()).rows[0],document=structuredClone(row.draft),block=document.layout.blocks[1];
   block.appearance.customSurface={background:{mode:"solid",hex:"#622B32",opacity:100},textColor:"auto",ctaColor:"auto"};
   block.config.productSurface={background:{mode:"gradient",angle:135,stops:[{hex:"#FFFFFF",opacity:100,position:0},{hex:"#E4ECE5",opacity:50,position:100}]}};
@@ -59,9 +60,9 @@ test("feature preview honors typed color and limits product groups",async({page,
 });
 
 test("feature uses the banner CTA without a duplicate collection link",async({page,request})=>{
-  const login=await request.post(api+"/admin/auth/login",{data:{account:"admin@example.invalid",password:"e2e-test-only-password"}});
-  const headers={Authorization:"Bearer "+(await login.json()).accessToken};
+  const headers=await isolatedAdminHeaders(request);
   const list=await request.get(api+"/admin/collections?search=collection-studio-e2e",{headers});
+  expect(list.ok(), `Collection list returned HTTP ${list.status()}`).toBeTruthy();
   const row=(await list.json()).rows[0],document=structuredClone(row.draft),block=document.layout.blocks[1];
   block.config.source={mode:"collection",collectionId:row.id,sort:"curated",limit:40};
   block.config.showViewAll=true;
@@ -77,10 +78,13 @@ test("feature uses the banner CTA without a duplicate collection link",async({pa
 });
 test("banner variants preserve media, long copy and CTA on narrow screens",async({page,request})=>{
   test.setTimeout(120_000);
-  const login=await request.post(api+"/admin/auth/login",{data:{account:"admin@example.invalid",password:"e2e-test-only-password"}});
-  const headers={Authorization:"Bearer "+(await login.json()).accessToken};
+  const headers=await isolatedAdminHeaders(request);
   const list=await request.get(api+"/admin/collections?search=collection-studio-e2e",{headers});
-  const row=(await list.json()).rows[0];
+  expect(list.ok(), `Collection list returned HTTP ${list.status()}`).toBeTruthy();
+  const result=await list.json();
+  expect(Array.isArray(result.rows)).toBeTruthy();
+  expect(result.rows.length).toBeGreaterThan(0);
+  const row=result.rows[0];
   await page.emulateMedia({reducedMotion:"reduce"});
   for(const variant of ["image-right","image-left","full-image","centered"]) {
     const document=structuredClone(row.draft),c=document.layout.blocks[0].config;
