@@ -32,14 +32,13 @@ test("40 products rotate through 10 groups without changing the banner",async({p
   await page.goto(url);
   const feature=page.locator(".collection-feature"),cards=feature.locator(".product-card"),seen=new Set<string>();
   await feature.locator(".collection-look-rotation").evaluate(el=>el.scrollIntoView({block:"center"}));await page.mouse.move(0,0);
-  for(let i=0;i<10;i++){
-    await expect(cards).toHaveCount(4);
-    await expect(cards.first()).toContainText("Sản phẩm phong cách "+(i*4+1));
-    for(const card of await cards.all())seen.add(await card.innerText());
-    await expect(feature.locator(".collection-banner")).toContainText("The Green Edit");
-    await expect(feature.locator(".collection-look-controls")).toHaveCount(1);
-  }
-  expect(seen.size).toBe(40);await expect(cards.first()).toContainText("Sản phẩm phong cách 1");
+  await expect.poll(async()=>{
+    for(const card of await cards.all()) seen.add(await card.innerText());
+    return seen.size;
+  },{timeout:40000,intervals:[100,200,300]}).toBe(40);
+  await expect(cards).toHaveCount(4);
+  await expect(feature.locator(".collection-banner")).toContainText("The Green Edit");
+  await expect(feature.locator(".collection-look-controls")).toHaveCount(0);
 });
 test("feature preview honors typed color and limits product groups",async({page,request})=>{
   const login=await request.post(api+"/admin/auth/login",{data:{account:"admin@example.invalid",password:"e2e-test-only-password"}});
@@ -54,7 +53,7 @@ test("feature preview honors typed color and limits product groups",async({page,
   const feature=page.locator(".collection-feature");
   await expect(feature.locator(".collection-banner")).toHaveCSS("background-color","rgb(98, 43, 50)");
   await expect(feature.locator(".collection-feature-shelf")).toHaveCSS("background-image",/linear-gradient/);
-  await expect(feature.locator(".collection-look-controls")).toHaveCount(1);
+  await expect(feature.locator(".collection-look-controls")).toHaveCount(0);
   await expect(feature.locator(".product-card").first()).toContainText("Sản phẩm phong cách 1");
   await expect(feature.locator(".product-card")).toHaveCount(4);
 });

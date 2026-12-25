@@ -78,19 +78,14 @@ test("public sections omit unavailable references while preview keeps warnings",
   await expect(page.getByRole("status")).toContainText("Chưa có sản phẩm nào đủ điều kiện hiển thị");
 });
 
-test("manual navigation and persistent pause work with reduced motion",async({page})=>{
+test("product feature hides controls and respects reduced motion",async({page})=>{
   await page.emulateMedia({reducedMotion:"reduce"});await page.goto("/collections/collection-studio-e2e");
   const feature=page.locator(".collection-feature"),controls=feature.locator(".collection-look-controls");
-  await controls.getByRole("button",{name:"Nhóm tiếp theo"}).click();
+  await feature.scrollIntoViewIfNeeded();
+  await expect(controls).toHaveCount(0);
+  await expect(feature.locator(".product-card").first()).toContainText("Sản phẩm phong cách 1");
+  await page.emulateMedia({reducedMotion:"no-preference"});
   await expect(feature.locator(".product-card").first()).toContainText("Sản phẩm phong cách 5");
-  await expect(controls).toContainText("02 / 10");
-  await controls.getByRole("button",{name:"Nhóm trước"}).click();
-  await controls.getByRole("button",{name:"Tạm dừng tự động"}).click();
-  await expect(controls.getByRole("button",{name:"Tiếp tục tự động"})).toHaveAttribute("aria-pressed","true");
-  await page.mouse.move(0,0);
-  await expect(controls.getByRole("button",{name:"Tiếp tục tự động"})).toBeVisible();
-  await controls.getByRole("button",{name:"Tiếp tục tự động"}).click();
-  await expect(controls.getByRole("button",{name:"Tạm dừng tự động"})).toHaveAttribute("aria-pressed","false");
 });
 
 test("banner heights, variants and product image ratios honor preview settings",async({page,request})=>{

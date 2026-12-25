@@ -36,16 +36,11 @@ for (const variant of ["feature","look"] as const) {
     await rail.evaluate(el=>el.scrollIntoView({block:"center"}));
     await page.mouse.move(0,0);
     for(let step=0;step<=30;step++) {
-      if(variant==="feature") {
-        await expect(rail.locator(".collection-look-controls").first()).toContainText(String(step%10+1).padStart(2,"0")+" / 10",{timeout:12000});
-      } else {
-        await expect(rail.locator(".collection-look-controls")).toHaveCount(0);
-        await expect(rail.locator(".product-card").first().locator("a[href]").first())
-          .toHaveAttribute("href","/san-pham/look-e2e-"+(((step+1)%10)*4),{timeout:12000});
-      }
+      await expect(rail.locator(".collection-look-controls")).toHaveCount(0);
+      await expect(rail.locator(".product-card").first().locator("a[href]").first())
+        .toHaveAttribute("href","/san-pham/look-e2e-"+(((step+1)%10)*4),{timeout:12000});
       await expect(cards).toHaveCount(4);
       await expect(cards.first().locator("a[href]")).toHaveCount(2);
-      if(variant==="feature") await expect(cards.first().locator("a[href]").first()).toHaveAttribute("href","/san-pham/look-e2e-"+((step%10)*4));
     }
     expect(attempts).toBeGreaterThanOrEqual(3);
   });
@@ -67,12 +62,15 @@ test("clock advances all 40 feature products for three full cycles",async({page,
   await page.goto("/collections-preview/"+(await preview.json()).token);
   const rail=page.locator('[data-collection-block="'+block.id+'"] .collection-look-rotation');
   await rail.evaluate(el=>el.scrollIntoView({block:"center"}));
-  await page.clock.runFor(500);
+  await expect.poll(async()=>{
+    await page.clock.runFor(100);
+    return /Sản phẩm phong cách 5(?:\s|$)/.test(await rail.locator(".product-card").first().innerText());
+  }).toBe(true);
   const seen=new Set<string>();
   for(let step=0;step<=30;step++) {
     const cards=rail.locator(".product-card");
     await expect(cards).toHaveCount(4);
-    await expect(cards.first()).toContainText("Sản phẩm phong cách "+((step%10)*4+1));
+    await expect(cards.first()).toContainText("Sản phẩm phong cách "+(((step+1)%10)*4+1));
     for(const card of await cards.all()) seen.add(await card.innerText());
     if(step===5) await pageLoaded;
     if(step<30) await page.clock.runFor(7001);

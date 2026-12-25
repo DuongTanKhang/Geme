@@ -78,19 +78,15 @@ export function CollectionLookRotation({blockId,revision,context,rotation,initia
   const dataRef=useRef(data), root=useRef<HTMLDivElement>(null);
   const pending=useRef(new Map<number,Promise<boolean>>()), requests=useRef(new Set<AbortController>());
   const alive=useRef(false), operation=useRef<RotationOperation|null>(null);
-  const refreshed=useRef(false), generation=useRef(0), failures=useRef(0), retryDirection=useRef(1);
+  const refreshed=useRef(false), generation=useRef(0), failures=useRef(0);
   const autoTimer=useRef<ReturnType<typeof setTimeout>|null>(null);
-  const touchTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
   const groupRef=useRef(0), goRef=useRef<(direction:number, automatic:boolean)=>Promise<RotationResult>>(async()=>"cancelled");
   const [group,setGroup]=useState(0), [phase,setPhase]=useState<"idle"|"out"|"in">("idle");
   const [inView,setInView]=useState(false), [hidden,setHidden]=useState(false), [reduced,setReduced]=useState(false);
-  const [hover,setHover]=useState(false), [focus,setFocus]=useState(false), [touch,setTouch]=useState(false);
-  const [picker,setPicker]=useState(false), [error,setError]=useState(false);
-  const [pausedByUser,setPausedByUser]=useState(false), [navigating,setNavigating]=useState(false);
-  const [manualEpoch,setManualEpoch]=useState(0);
-  const [announcement,setAnnouncement]=useState("");
-  const canAutoplay=settings.autoplay && !pausedByUser && inView && !hidden && !reduced &&
-    !focus && !picker && (variant==="look" || (!hover && !touch)) && data.total>k;
+  const [focus,setFocus]=useState(false);
+  const [picker,setPicker]=useState(false);
+  const canAutoplay=settings.autoplay && inView && !hidden && !reduced &&
+    !focus && !picker && data.total>k;
   const canAutoplayRef=useRef(canAutoplay);
   canAutoplayRef.current=canAutoplay;
 
@@ -100,7 +96,6 @@ export function CollectionLookRotation({blockId,revision,context,rotation,initia
       alive.current=false;
       operation.current?.controller.abort();operation.current=null;
       requests.current.forEach(r=>r.abort());requests.current.clear();pending.current.clear();
-      clearTimeout(touchTimer.current);
     };
   },[]);
   useEffect(()=>{
@@ -169,37 +164,31 @@ export function CollectionLookRotation({blockId,revision,context,rotation,initia
     if(!alive.current || (automatic && !canAutoplayRef.current)) return "cancelled";
     if(operation.current) return "blocked";
     const op:RotationOperation={controller:new AbortController(),automatic};
-    operation.current=op;setNavigating(true);
+    operation.current=op;
     const valid=()=>alive.current && operation.current===op && !op.controller.signal.aborted &&
       (!automatic || (canAutoplayRef.current && !document.hidden && !matchMedia("(prefers-reduced-motion: reduce)").matches));
     try {
       const total=dataRef.current.total, pages=Math.max(1,Math.ceil(total/k));
       if(total<=k) return "cancelled";
       const next=((groupRef.current+direction)%pages+pages)%pages;
-      retryDirection.current=direction;
       const ready=await waitForGroup(ensureGroup(next),op.controller.signal);
       if(!valid()) return "cancelled";
-      if(!ready) {setError(true);return "failed";}
-      setError(false);
+      if(!ready) return "failed";
       const fade=settings.transition==="fade" && !reduced;
       if(fade) {
         setPhase("out");
         if(!await waitForTransition(150,op.controller.signal) || !valid()) return "cancelled";
       }
       groupRef.current=next;setGroup(next);setPhase(fade?"in":"idle");
-      if(!automatic) {
-        setAnnouncement("Nhóm "+String(next+1).padStart(2,"0")+" / "+String(pages).padStart(2,"0"));
-        setManualEpoch(n=>n+1);
-      }
       if(fade && !await waitForTransition(250,op.controller.signal)) return "cancelled";
       return valid()?"changed":"cancelled";
     } catch {
       if(!valid()) return "cancelled";
-      setError(true);return "failed";
+      return "failed";
     } finally {
       if(operation.current===op) {
         operation.current=null;
-        if(alive.current) {setPhase("idle");setNavigating(false);}
+        if(alive.current) setPhase("idle");
       }
     }
   },[k,ensureGroup,settings.transition,reduced]);
@@ -232,37 +221,22 @@ export function CollectionLookRotation({blockId,revision,context,rotation,initia
         }
       },delay);
     }
-    // Start the first transition as soon as the shop-the-look rail enters view.
-    if(canAutoplay) schedule(variant==="look"?0:settings.intervalSec*1000);
+    // Start the first transition as soon as either product rail enters view.
+    if(canAutoplay) schedule(0);
     return()=>{
       generation.current++;
       if(autoTimer.current!==null) {clearTimeout(autoTimer.current);autoTimer.current=null;}
       if(operation.current?.automatic) operation.current.controller.abort();
     };
-  },[canAutoplay,settings.intervalSec,manualEpoch,variant]);
+  },[canAutoplay,settings.intervalSec]);
 
-  const touchStart=()=>{clearTimeout(touchTimer.current);setTouch(true);};
-  const touchEnd=()=>{clearTimeout(touchTimer.current);touchTimer.current=setTimeout(()=>setTouch(false),3000);};
   const shown=lookGroupIndices(data.total,k,group,maxVisible).flatMap(i=>data.items.has(i)?[data.items.get(i)!]:[]);
-  const groupCount=Math.ceil(data.total/k);
   return <div ref={root} className={"collection-look-rotation"+(variant==="feature"?" collection-feature-rotation":"")}
     onFocusCapture={e=>{const target=e.target as Element;setFocus(target.matches(":focus-visible") && !target.closest("[data-rotation-control]"));}}
     onBlurCapture={e=>{const target=e.relatedTarget as Element|null;setFocus(Boolean(target?.matches?.(":focus-visible") && !target.closest("[data-rotation-control]") && e.currentTarget.contains(target)));}}>
     {variant==="feature" && heading && <div className="collection-feature-shelf-heading">{heading}</div>}
-    <div className={"collection-look-products collection-look-count-"+shown.length+" collection-look-phase-"+phase}
-      onPointerEnter={e=>{if(variant==="feature" && e.pointerType==="mouse")setHover(true);}}
-      onPointerLeave={e=>{if(variant==="feature" && e.pointerType==="mouse")setHover(false);}}
-      onTouchStart={variant==="feature"?touchStart:undefined} onTouchEnd={variant==="feature"?touchEnd:undefined}
-      onTouchCancel={variant==="feature"?touchEnd:undefined}>
+    <div className={"collection-look-products collection-look-count-"+shown.length+" collection-look-phase-"+phase}>
       {shown.map(p=><StoreProductCard key={p.id} product={p} promotions={promotions} compact display={display}/>)}
     </div>
-    {variant==="feature" && groupCount>1 && <div className="collection-look-controls" aria-label="Điều khiển nhóm sản phẩm">
-      {error && <button type="button" data-rotation-control className="collection-look-retry" onClick={()=>void go(retryDirection.current,false)}>Thử lại</button>}
-      <button type="button" data-rotation-control aria-label="Nhóm trước" disabled={navigating} onClick={()=>void go(-1,false)}>‹</button>
-      <span aria-hidden="true">{String(group+1).padStart(2,"0")} / {String(groupCount).padStart(2,"0")}</span>
-      <button type="button" data-rotation-control aria-label="Nhóm tiếp theo" disabled={navigating} onClick={()=>void go(1,false)}>›</button>
-      {settings.autoplay && <button type="button" data-rotation-control aria-label={pausedByUser?"Tiếp tục tự động":"Tạm dừng tự động"} aria-pressed={pausedByUser} onClick={()=>setPausedByUser(p=>!p)}>{pausedByUser?"▶":"Ⅱ"}</button>}
-      <span className="collection-sr-only" aria-live="polite">{announcement}</span>
-    </div>}
   </div>;
 }
